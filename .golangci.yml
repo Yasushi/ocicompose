@@ -1,0 +1,43 @@
+# golangci-lint v2 の設定。
+version: "2"
+
+run:
+  # テストコードも解析の対象にする。
+  tests: true
+
+linters:
+  # standard（errcheck、govet、ineffassign、staticcheck、unused）に加えて有効にする linter。
+  enable:
+    # 標準ライブラリの errors.Is と errors.As を使わないエラーの比較を検出する。
+    - errorlint
+    # 一般的な誤りと非推奨の書き方を検出する。
+    - gocritic
+    # 理由のない nolint ディレクティブと、使われていない nolint ディレクティブを検出する。
+    - nolintlint
+    # 不要な型変換を検出する。
+    - unconvert
+    # 常に同じ値を受け取る引数と、使われない戻り値を検出する。
+    - unparam
+    # セキュリティ上の問題になりうる書き方を検出する。
+    - gosec
+  settings:
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+    govet:
+      enable-all: true
+      disable:
+        # 構造体のフィールドの並べ替えによるメモリ削減は、可読性を損なうので求めない。
+        - fieldalignment
+  exclusions:
+    presets:
+      - std-error-handling
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/Yasushi/ocicompose

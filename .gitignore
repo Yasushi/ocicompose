@@ -1,0 +1,10 @@
+# ビルドの成果物
+/bin/
+
+# 埋め込み用にビルドしたイメージ内用バイナリ（.gitkeep だけをコミットする）
+/internal/embedded/bin/*
+!/internal/embedded/bin/.gitkeep
+
+# テストのカバレッジ
+*.out
+*.test

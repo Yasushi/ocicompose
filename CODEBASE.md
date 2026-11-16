@@ -1,0 +1,128 @@
+# CODEBASE
+
+このリポジトリ固有の開発環境、ビルド手順、コードの配置の約束を記す。
+ツールは mise で版を固定し、ビルドとテストは `make` で行う。
+ホスト用 CLI はイメージ内用バイナリを埋め込むので、`go build` を直接実行しただけでは配布用のバイナリにならない。
+実装の対象と方針は [docs/design.md](docs/design.md) にあり、この文書はそれを実装するための作業上の約束だけを扱う。
+
+## 開発ツールの導入
+
+開発に使うツールの版は [mise.toml](mise.toml) で固定している。
+
+| ツール | 版の指定 | 用途 |
+|---|---|---|
+| `go` | `1.27`（1.27 系の最新） | ビルドとテスト |
+| `golangci-lint` | `2`（v2 系の最新） | 静的解析と整形 |
+
+初回は次のコマンドで導入する。
+
+```sh
+mise trust
+mise install
+```
+
+`go.mod` の `go` ディレクティブは `1.27.0` である。
+mise.toml の Go の系列を上げるときは、`go.mod` の `go` ディレクティブも同じ系列に揃える。
+
+## ビルドとテストのタスク
+
+タスクは [Makefile](Makefile) に定義している。
+mise を有効にしたシェル（`mise activate`）で実行するか、`mise exec -- make <ターゲット>` で実行する。
+
+| ターゲット | 内容 |
+|---|---|
+| `make build` | イメージ内用バイナリをビルドし、それを埋め込んだホスト用 CLI を `bin/ocicompose` に出力する |
+| `make init` | イメージ内用バイナリだけを linux/amd64 と linux/arm64 向けにビルドし、`internal/embedded/bin/` に置く |
+| `make test` | `go test -race ./...` を実行する |
+| `make vet` | `go vet ./...` を実行する |
+| `make lint` | `golangci-lint run` を実行する |
+| `make fmt` | `golangci-lint fmt` でコードを整形する |
+| `make check` | `vet`、`lint`、`test` を順に実行する |
+| `make all` | `check` と `build` を実行する（既定のターゲット） |
+| `make clean` | `bin/` と、埋め込み用にビルドしたイメージ内用バイナリを消す |
+
+
+`go build` には、`make` 経由で常に次のオプションを付ける。
+
+- `CGO_ENABLED=0`：静的リンクにする。イメージ内用バイナリは任意の runner イメージの上で動く必要があり、libc に依存できないためである。
+- `-trimpath`：ビルドしたマシンのパスをバイナリに残さない。
+- `-buildvcs=false`：VCS の情報をバイナリに記録しない。リポジトリの外側にある別の VCS を `go build` が検出し、「multiple VCS detected」でビルドが失敗する環境があるためである。バージョン文字列は次節のとおり `-ldflags` で埋め込むので、VCS の情報には頼らない。
+
+`make` を経由せずに `go build` を実行する場合も、上の環境ではエラーになるので `-buildvcs=false` を付ける。
+
+## イメージ内用バイナリの埋め込み
+
+ホスト用 CLI（`cmd/ocicompose`）は、イメージ内用バイナリ（`cmd/ocicompose-init`）を `go:embed` で埋め込む。
+埋め込みは `internal/embedded` パッケージが受け持ち、`internal/embedded/bin/` の下にある次のファイルを読む。
+
+- `ocicompose-init-linux-amd64`
+- `ocicompose-init-linux-arm64`
+
+これらのファイルは `make init`（`make build` からも呼ばれる）が作り、`.gitignore` でコミットの対象から外している。
+`internal/embedded/bin/` には `.gitkeep` だけをコミットし、`//go:embed all:bin` で `.gitkeep` も埋め込みの対象に含めている。
+この構成により、イメージ内用バイナリをビルドしていない状態でも `go build ./...`、`go test ./...`、`go vet ./...`、`golangci-lint run` が通る。
+
+イメージ内用バイナリを埋め込まずにビルドしたホスト用 CLI では、`embedded.InitBinary` が `embedded.ErrNotEmbedded` を返す。
+`internal/embedded` のテストは、埋め込んでいない状態（`ErrNotEmbedded` を返す）と埋め込んだ状態（ELF 形式のバイナリを返す）の両方を正常として扱う。
+
+対象のアーキテクチャは、`internal/embedded.SupportedArchs` と Makefile の `INIT_ARCHS` の 2 箇所に書いている。
+アーキテクチャを増減するときは、両方を同時に変える。
+
+## バージョン文字列
+
+バージョン文字列は `internal/version` パッケージが提供し、ホスト用 CLI とイメージ内用バイナリの `version` サブコマンドが表示する。
+値は次の順で決まる。
+
+1. リンク時に `-X github.com/Yasushi/ocicompose/internal/version.Version=...` で埋め込んだ値。Makefile は `git describe --tags --always --dirty` の結果を埋め込む。
+2. ビルド情報に記録されたメインモジュールのバージョン。ただし `(devel)` は使わない。
+3. `dev`
+
+## 静的解析と整形
+
+静的解析には golangci-lint v2 を使い、設定は [.golangci.yml](.golangci.yml) に置く。
+standard の linter（`errcheck`、`govet`、`ineffassign`、`staticcheck`、`unused`）に加えて、`errorlint`、`gocritic`、`nolintlint`、`unconvert`、`unparam`、`gosec` を有効にしている。
+
+- `govet` はすべての解析を有効にし、`fieldalignment` だけを外している。フィールドの並べ替えによるメモリの削減より、フィールドの並びの読みやすさを優先するためである。
+- `nolintlint` は、`nolint` ディレクティブに対象の linter 名と理由の両方を求める。
+- 整形は `gofmt` と `goimports` で行う。`goimports` は `github.com/Yasushi/ocicompose` のパッケージを、外部のパッケージと別のグループにまとめる。
+
+エディターの基本設定（文字コード、改行、インデント）は [.editorconfig](.editorconfig) に置く。
+Go のファイルと Makefile はタブでインデントし、それ以外は空白 2 つでインデントする。
+
+## コードの配置
+
+現時点のディレクトリ構成は次のとおりである。
+docs/design.md の「リポジトリの構成」にあるほかのパッケージ（`internal/compose`、`internal/image` など）は、実装に合わせて追加する。
+
+| パス | 内容 |
+|---|---|
+| `cmd/ocicompose/` | ホスト用 CLI。現時点では `version` サブコマンドだけを実装している |
+| `cmd/ocicompose-init/` | イメージ内用バイナリ。統合イメージには `/.ocicompose/ocicompose` の名前で置く。現時点では `version` サブコマンドだけを実装している |
+| `internal/embedded/` | イメージ内用バイナリの埋め込み |
+| `internal/version/` | バージョン文字列 |
+| `docs/` | 設計書などの文書 |
+| `issues/` | issue の Markdown ファイル。運用は issues-workflow スキルに従う |
+
+`internal/version` は docs/design.md の構成にないパッケージである。
+ホスト用 CLI とイメージ内用バイナリの両方が同じバージョン文字列を使うため、共有のパッケージとして設けた。
+
+各 `main` パッケージは、処理の本体を `run(args []string, stdout, stderr io.Writer) int` に置き、`main` は `os.Exit(run(...))` だけを行う。
+テストから引数と出力先を渡して `run` を呼び、終了コードと出力を確かめるためである。
+終了コードは docs/design.md の「終了コード」の表に従い、引数の誤りは 2 にする。
+
+試作（`poc/`）はリポジトリに含めていない。
+手元に置く場合も、Makefile は `./poc/` 以下を再ビルドの判定の対象から外している。
+
+## 変更履歴
+
+変更履歴は [CHANGELOG.md](CHANGELOG.md) に書く。
+各変更は、次の 4 つの分類のどれかに入れる。
+
+| 分類 | 対象 |
+|---|---|
+| UPDATE | 後方互換がある変更 |
+| ADD | 後方互換がある追加 |
+| CHANGE | 後方互換のない変更 |
+| FIX | バグ修正 |
+
+リリース前の変更は `## develop` の見出しの下に書く。

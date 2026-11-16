@@ -1,0 +1,69 @@
+# ocicompose のビルドタスク。
+#
+# ツール（go、golangci-lint）は mise.toml で版を固定している。
+# mise を有効にしたシェル（mise activate）か、`mise exec -- make <target>` で実行する。
+#
+# ビルドの順序は docs/design.md の「リリース成果物」に従う。
+#  1. イメージ内用バイナリを linux/amd64 と linux/arm64 向けにビルドし、internal/embedded/bin/ に置く。
+#  2. 1 を go:embed で埋め込んで、ホスト用 CLI をビルドする。
+
+# 出力先のディレクトリ。
+BIN_DIR := bin
+EMBED_DIR := internal/embedded/bin
+
+# イメージ内用バイナリを埋め込む対象のアーキテクチャ。internal/embedded.SupportedArchs と揃える。
+INIT_ARCHS := amd64 arm64
+
+# バージョン文字列。タグがなければコミットの短縮ハッシュを使う。
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+LDFLAGS := -s -w -X github.com/Yasushi/ocicompose/internal/version.Version=$(VERSION)
+
+# ビルドの再現性のため、パスの埋め込みを避け、cgo を使わない静的リンクにする。
+# VCS スタンプは無効にする。リポジトリの外側にある別の VCS を go build が検出してビルドが失敗する環境があり、
+# バージョン文字列は上の LDFLAGS で埋め込むので、VCS スタンプに頼る必要がないためである。
+GO_BUILD := CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags '$(LDFLAGS)'
+
+# Go のソースが変わったら再ビルドする。
+GO_SOURCES := go.mod $(shell find . -name '*.go' -not -path './poc/*')
+
+INIT_BINARIES := $(addprefix $(EMBED_DIR)/ocicompose-init-linux-,$(INIT_ARCHS))
+
+.PHONY: all build init test lint fmt vet check clean
+
+# all: lint、テスト、ビルドをすべて行う
+all: check build
+
+# build: イメージ内用バイナリを埋め込んだホスト用 CLI をビルドする
+build: $(BIN_DIR)/ocicompose
+
+# init: イメージ内用バイナリをビルドして埋め込み用のディレクトリに置く
+init: $(INIT_BINARIES)
+
+$(BIN_DIR)/ocicompose: $(INIT_BINARIES) $(GO_SOURCES)
+	$(GO_BUILD) -o $@ ./cmd/ocicompose
+
+$(EMBED_DIR)/ocicompose-init-linux-%: $(GO_SOURCES)
+	GOOS=linux GOARCH=$* $(GO_BUILD) -o $@ ./cmd/ocicompose-init
+
+# test: 単体テストを実行する
+test:
+	go test -race ./...
+
+# lint: golangci-lint で静的解析を行う
+lint:
+	golangci-lint run
+
+# fmt: コードを整形する
+fmt:
+	golangci-lint fmt
+
+# vet: go vet を実行する
+vet:
+	go vet ./...
+
+# check: vet、lint、テストをまとめて行う
+check: vet lint test
+
+# clean: ビルドの成果物を消す
+clean:
+	rm -rf $(BIN_DIR) $(INIT_BINARIES)
