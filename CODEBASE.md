@@ -126,3 +126,10 @@ docs/design.md の「リポジトリの構成」にあるほかのパッケー�
 | FIX | バグ修正 |
 
 リリース前の変更は `## develop` の見出しの下に書く。
+この見出しの名前はリリース前の変更を表すだけで、ブランチの名前とは関係しない。
+
+## ブランチと issue
+
+統合ブランチは `main` であり、`develop` ブランチは作らない。
+issues-workflow スキルの規約は統合ブランチを `develop` と想定しているので、このリポジトリでは `main` と読み替える。
+issue の起票、polish、refresh、pending 化などは `main` 上で行い、実装は `feature/*` ブランチで行う。
