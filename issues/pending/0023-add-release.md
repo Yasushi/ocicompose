@@ -1,0 +1,57 @@
+# GoReleaser で GitHub Releases に配布する
+
+- Priority: Medium
+- Created: 2026-11-16
+- Completed: {YYYY-MM-DD}
+- Model: Opus 5.5
+- Branch: feature/add-release
+- Polished: {YYYY-MM-DD}
+
+## 前提となる issue
+
+- `0001`（pending）: CI の構成にリリースのワークフローを加えるため。
+- `0005`（open）: 配布する build サブコマンドを持たせるため。
+
+## 目的
+
+docs/design.md の「配布」に従い、タグの push で GitHub Releases に成果物を公開し、`mise use github:Yasushi/ocicompose` でインストールできるようにする。
+
+## 優先度根拠
+
+公開の前提だが、機能がそろうまでリリースはしない。
+
+## 現状
+
+- `.goreleaser.yaml` とリリースのワークフローは存在しない。
+- Makefile の `init` と `build` が、イメージ内用バイナリを先にビルドしてからホスト用 CLI に埋め込む。
+
+## 設計方針
+
+- GoReleaser の `before` フックで、linux/amd64 と linux/arm64 のイメージ内用バイナリを `internal/embedded/bin/` にビルドする。
+- ホスト用 CLI を darwin と linux の amd64、arm64 向けにビルドし、`ocicompose_<version>_<os>_<arch>.tar.gz` と `checksums.txt` を公開する。
+- バージョン文字列は Makefile と同じ `internal/version.Version` に埋め込む。
+- `go install` には対応しない。
+- リリースのたびに、CI で検証した Docker Engine の版を README と CHANGELOG に記載する手順を CODEBASE.md に書く。
+
+## テスト方針
+
+- `goreleaser release --snapshot --clean` を CI で実行し、4 種類の成果物ができることと、各成果物の `ocicompose version` を確かめる。
+- 初回のタグで、`mise use github:Yasushi/ocicompose` でインストールできることを手元で確かめる。
+
+## 完了条件
+
+- `.goreleaser.yaml` とリリースのワークフローがある。
+- スナップショットのビルドが CI で通る。
+- CODEBASE.md にリリースの手順を書いている。
+
+## pending にした理由
+
+リリースは GitHub Actions のワークフローで行う方針であり、前提の `0001`（CI）を pending にしているためである。
+0001 は、private リポジトリでの GitHub Actions の利用枠の消費を抑えるため、ある程度形になるまで CI を使わないという理由で pending にしている。
+
+## Pending 解除条件
+
+- `0001` の pending が解除されたこと。
+
+## 解決方法
+
