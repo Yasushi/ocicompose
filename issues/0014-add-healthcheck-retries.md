@@ -1,0 +1,45 @@
+# healthcheck.retries に対応する
+
+- Priority: Medium
+- Created: 2026-11-16
+- Completed: {YYYY-MM-DD}
+- Model: Opus 5.5
+- Branch: feature/add-healthcheck-retries
+- Polished: {YYYY-MM-DD}
+
+## 前提となる issue
+
+- `0003`（open）: compose ファイルの解析に加えるため。
+- `0007`（open）: init のヘルスチェックに加えるため。
+
+## 目的
+
+docs/design.md の「対応する項目」に従い、`healthcheck.retries` に対応する。
+
+## 優先度根拠
+
+unhealthy なサービスを準備完了の待ち時間（既定 180 秒）より早く検出できる。
+
+## 現状
+
+- 試作の `Health`（`poc/ocicompose-poc/spec.go`）は `retries` を持たず、`healthLoop` は回数の上限なしに試し続ける。
+
+## 設計方針
+
+- `start_period` を過ぎてから連続で失敗した回数が `retries` に達したら、そのサービスを unhealthy とみなし、init は準備完了を待たずに終了コード 1 で終わる。
+- 省略した場合は回数の上限を設けない。Docker の既定値（3）とは異なる。初期化に時間のかかる DB が、`start_period` を書いていない compose.yml で unhealthy と判定されるのを避けるためである。
+- `services.json` の `Health` に `Retries` を加える。
+
+## テスト方針
+
+- 単体テスト：連続失敗の数え方（成功で 0 に戻る、`start_period` 中は数えない）、省略時に上限がないこと。
+- E2E テスト：必ず失敗するヘルスチェックと `retries` を持つサービスで、コンテナが終了コード 1 で終わること。
+
+## 完了条件
+
+- 上記が実装され、単体テストが `make check` で、E2E テストが `make e2e` で通る。
+- `make check` と `make e2e` を実行した環境（ホストの OS とアーキテクチャ、Docker の種類と版）を `## 解決方法` に書いている。
+- CHANGELOG.md の `## develop` に `ADD` として `healthcheck.retries` を記載している。
+
+## 解決方法
+
