@@ -1,0 +1,51 @@
+# packslip による署名付きの配布に対応する
+
+- Priority: Low
+- Created: 2026-11-16
+- Completed: {YYYY-MM-DD}
+- Model: Opus 5.5
+- Branch: feature/add-packslip
+- Polished: {YYYY-MM-DD}
+
+## 前提となる issue
+
+- `0023`（pending）: GitHub Releases での配布ができてから追加するため（docs/design.md の「mise でのインストール」）。
+
+## 目的
+
+リリースのワークフローに `jdx/packslip` の GitHub Action を加え、`packslip.sigstore.json` を公開して、`mise use packslip:Yasushi/ocicompose` でインストールできるようにする。
+
+## 優先度根拠
+
+docs/design.md は packslip に「可能な範囲で対応する」と定めている。GitHub Releases での配布で利用はできる。
+
+## 現状
+
+- リリースのワークフローは 0023 で作る予定である。
+
+## 設計方針
+
+- Action に渡す入力（成果物の glob、`bin` の名前）と必要な権限（`contents: write`、`id-token: write`、`attestations: write`）は、packslip の公開手順に従う。
+- 署名は、ワークフローの OIDC の身元で sigstore により行う。署名鍵は作らない。
+
+## テスト方針
+
+- リリースのタグで `packslip.sigstore.json` が公開されること、`mise use packslip:Yasushi/ocicompose` で署名の検証を通ってインストールできることを手元で確かめる。
+
+## 完了条件
+
+- リリースに `packslip.sigstore.json` が含まれる。
+- `mise use packslip:Yasushi/ocicompose` でインストールできることを確かめた結果を `## 解決方法` に書いている。
+- README のインストールの節に packslip の方法を加えている。
+
+## pending にした理由
+
+前提の `0023`（GitHub Releases での配布）を pending にしているためである。
+0023 は、リリースのワークフローが前提とする `0001`（CI）を pending にしているので pending にしている。
+
+## Pending 解除条件
+
+- `0023` の pending が解除されたこと。
+
+## 解決方法
+
