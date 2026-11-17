@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "services": [
+    {
+      "name": "cache",
+      "root": "/svc/cache",
+      "argv": [
+        "redis-server"
+      ],
+      "env": []
+    },
+    {
+      "name": "db",
+      "root": "/svc/db",
+      "argv": [
+        "mysqld"
+      ],
+      "env": [],
+      "health": {
+        "test": [
+          "mysqladmin",
+          "ping"
+        ],
+        "interval": "2s",
+        "timeout": "5s"
+      }
+    }
+  ],
+  "runner": {}
+}

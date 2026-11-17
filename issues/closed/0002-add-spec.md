@@ -2,7 +2,7 @@
 
 - Priority: High
 - Created: 2026-11-16
-- Completed: {YYYY-MM-DD}
+- Completed: 2026-11-17
 - Model: Opus 5.5
 - Branch: feature/add-spec
 - Polished: 2026-11-16
@@ -154,3 +154,30 @@ compose の解析（0003）も、この型への変換を前提にしている�
 
 ## 解決方法
 
+`internal/spec` を新設し、設計方針のとおりに型、定数、`Marshal`、`Decode`、`Load`、`ErrUnsupportedSchemaVersion` を実装した。
+
+### 実装
+
+- `internal/spec/spec.go`
+  - 型 `Spec`、`Runner`、`Service`、`Health`、`Condition`（`ConditionStarted`、`ConditionHealthy`）、`Duration` と、定数 `SchemaVersion = 1` を定義した。JSON のキーは lowerCamelCase で、省略できるフィールドに `omitempty` を付けた。
+  - パスの定数 `Dir`、`BinPath`、`SpecPath`、`RunDir`、`ReadyPath` を定義した。
+  - `Duration` は `time.Duration.String` の形式の文字列で書き出し、`time.ParseDuration` で読む。文字列でない値、解析できない値、負の値はエラーにする。
+  - `Marshal` は `json.Encoder` に 2 空白の字下げを設定して書き出し、末尾に改行を付ける。`SetEscapeHTML(false)` により、ヘルスチェックのコマンドの `&&` などを `\u0026` に置き換えずに残す。`services.json` を人が読めるようにするという設計方針の目的に沿わせるためである。`s.SchemaVersion` が一致しない場合は `ErrUnsupportedSchemaVersion` を包んだエラーを返し、`nil` を渡した場合もエラーにする。
+  - `Decode` は、入力全体を 1 つの JSON の値として読み、その後に空白以外が続けばエラーにする。次に `schemaVersion` だけを読んで版を検査し、一致した場合に限り `DisallowUnknownFields` で全体を読む。版の検査を未知のキーの検査より先にしたのは、新しい版の `services.json` を古いイメージ内用バイナリが読んだときに、未知のキーではなく版の不一致を原因として伝えるためである。
+  - `Load` は `os.Open` で開いて `Decode` に渡し、エラーにパスを含める。
+- `internal/spec/spec_test.go`、`internal/spec/testdata/full.json`、`internal/spec/testdata/omitted.json`：テスト方針の単体テストを置いた。加えて、`Marshal(nil)`、時間が数値の入力、末尾に空白だけが続く入力、空の入力、版の誤りのエラーメッセージ（`got 7`、`want 1` を含む）、パスの定数の値、`Duration` の値ごとの往復も確かめる。
+- `CHANGELOG.md`：`## develop` に ADD のエントリを加えた。
+- `CODEBASE.md`：「コードの配置」の表に `internal/spec/` を加えた。
+
+### 検証
+
+- 実行環境：Linux x86_64、Go 1.27.0、golangci-lint 2.15.0（Go 1.27.0 でビルドしたもの）
+- `make check`（`go vet ./...`、`golangci-lint run`、`go test -race ./...`）が通った。
+- 環境に入っていた golangci-lint は Go 1.25 でビルドされており、`go.mod` の `go 1.27.0` を対象にできずに失敗した。`GOTOOLCHAIN=go1.27.0 go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest` で入れ直して実行した。
+
+### PR
+
+- ブランチ：`feature/add-spec`
+- PR：https://github.com/Yasushi/ocicompose/pull/2
+  - 最初は作業環境が指定した `claude/stoic-babbage-otr6s7` で https://github.com/Yasushi/ocicompose/pull/1 を作ったが、issue の `Branch:` に合わせるため `feature/add-spec` に移し、#1 は閉じた。
+- マージコミット：{マージ後に記入}

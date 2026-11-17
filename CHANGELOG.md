@@ -11,3 +11,5 @@
 
 ## develop
 
+- ADD
+  - 統合イメージの起動設定 `/.ocicompose/services.json` の型と読み書きを `internal/spec` に定義した
