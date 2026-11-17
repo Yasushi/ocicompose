@@ -236,7 +236,14 @@ v2 は、nil のスライスとマップを、標準の動作では `null` で�
 
 - `testdata/full.json` と `testdata/omitted.json` を変えずに、既存のテストと追加のテストがすべて通った。
 - `make check`（`go vet`、`golangci-lint run`、`go test -race ./...`）が通った。実行環境は macOS arm64、Go 1.27.4、golangci-lint 2.15.0（go1.27.0 でビルドしたもの）である。
-- Claude Code のサンドボックスの中で `golangci-lint run` を実行すると、gocritic の初期化で `cannot decode "fmt", export data version 5 is greater than maximum supported version 4` の panic になった。同じバイナリと同じ GOROOT をサンドボックスの外で実行すると panic にならず、`0 issues.` になった。`main` でも同じ結果だったので、この変更とは関係しない。サンドボックスのどの制限が原因かは特定していない。
+- Claude Code のサンドボックスの中で `golangci-lint run` を実行すると、gocritic の初期化で `cannot decode "fmt", export data version 5 is greater than maximum supported version 4` の panic になった。同じバイナリと同じ GOROOT をサンドボックスの外で実行すると panic にならず、`0 issues.` になった。`main` でも同じ結果だったので、この変更とは関係しない。
+  - 原因は次のとおりである。
+    1. サンドボックスでは `~/Library/Application Support/go/telemetry` を読めない。このため `go` コマンドは telemetry のモードを既定の `local` として扱い、stderr に `error acquiring upload taken: ...` を出す。
+    2. gocritic が使う go-ruleguard v0.4.5 の `internal/goenv.Read` は、`go env GOROOT GOPATH GOARCH GOOS CGO_ENABLED` の出力を `CombinedOutput()` で受け取り、行の位置で値を割り当てる。stderr の 1 行で値がずれ、build context の `GOROOT` にエラーメッセージの文字列が入る。
+    3. go-ruleguard は `fmt` の型をソースから読み込もうとするが、この build context では失敗する。失敗すると、`importer.Default()` による export data の読み込みに切り替える。
+    4. golangci-lint 2.15.0 は go1.27.0 でビルドされていて、組み込みの decoder は版 4 までの export data しか読めない。Go 1.27.4 が書く `fmt` の export data は版 5 なので、ここで panic する。
+  - サンドボックスの外では stderr に何も出ないので、`GOROOT` が正しく読まれ、ソースからの読み込みが成功する。export data は読まれず、panic しない。
+  - サンドボックスの読み取りの許可に `~/Library/Application Support/go/telemetry` を加え、`go telemetry off` を設定したところ、stderr の出力が消えた。この状態では、サンドボックスの中でも `make check` が通った。
 
 ### PR とマージコミット
 
