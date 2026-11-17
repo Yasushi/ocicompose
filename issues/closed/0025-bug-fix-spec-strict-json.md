@@ -240,4 +240,8 @@ v2 は、nil のスライスとマップを、標準の動作では `null` で�
 
 ### PR とマージコミット
 
-PR の作成とマージの後に追記する。
+- ブランチ：`feature/fix-spec-strict-json`
+- PR：https://github.com/Yasushi/ocicompose/pull/4
+  - close の後に、コメントの推敲のコミット `87c9e05`（`0025 internal/spec のコメントを推敲する`）を加えた。
+  - polish のコミット `9fa77e9` は `main` に push していなかったので、squash merge でこの PR に含まれた。
+- マージコミット：`863e624`（`0025 services.json の読み書きを encoding/json/v2 で厳密にする (#4)`）
