@@ -2,7 +2,7 @@
 
 - Priority: High
 - Created: 2026-11-17
-- Completed: {YYYY-MM-DD}
+- Completed: 2026-11-17
 - Model: Opus 5.5
 - Branch: feature/fix-spec-strict-json
 - Polished: 2026-11-17
@@ -207,3 +207,37 @@ v2 は、nil のスライスとマップを、標準の動作では `null` で�
 - 時間が 0 であること（`interval: 0s` など）の扱い。compose での意味が絡むので、0003 と 0014 で扱う。
 
 ## 解決方法
+
+ブランチ `feature/fix-spec-strict-json` の実装のコミット `c655a70` で、次のように変えた。
+
+### 変更内容
+
+- `internal/spec/spec.go`
+  - 読み書きを `encoding/json`（v1）から `encoding/json/v2` と `encoding/json/jsontext` に移した。
+  - `Decode` は入力を `io.ReadAll` で `[]byte` に読み、`schemaVersion` だけを持つ構造体へ `RejectUnknownMembers` を付けずに読んで版を確かめる。版が一致したら、`json.RejectUnknownMembers(true)` を付けて全体を読む。`json.RawMessage` と `dec.Token()` による末尾の検査と、その 2 つの分岐は消した。
+  - `Marshal` は `json.Deterministic(true)` と `jsontext.WithIndent("  ")` を付けて書き出し、末尾に改行を付ける。
+  - `Condition` に `MarshalJSON` と `UnmarshalJSON` を加え、`service_started` と `service_healthy` 以外の値を読み書きの両方でエラーにした。エラーメッセージには、読んだ値と受け入れる 2 つの値を含める。`null` は空文字列として扱い、未知の条件としてエラーにする。
+  - `Duration.MarshalJSON` で負の値をエラーにした。
+  - `Decode` と `Marshal` の doc コメントを、v2 での動作とエラーにする場合に合わせて書き直した。`Argv` と `Env` のコメントに、nil を `[]` として書き出すことを書いた。
+- `internal/spec/spec_test.go`
+  - `TestDecodeErrors` に、テスト方針に挙げた入力（大文字と小文字だけが違うキー 3 種、重複したキー、`dependsOn` のキーの重複、未知の条件 4 種、UTF-8 として不正なバイト）、`"SchemaVersion": 1` だけを持つ入力、再現手順 1 の入力を加えた。
+  - `TestMarshalRejectsInvalidValues`、`TestMarshalNilSlices`、`TestMarshalNilServices`、`TestMarshalOmitsEmptyDependsOn`、`TestDurationMarshalNegative`、`TestConditionJSON`、`TestConditionUnmarshalNonString`、`TestConditionErrorMessage` を加えた。
+- `CHANGELOG.md` の `## develop` に、完了条件の FIX のエントリを加えた。
+
+### 省略できるフィールドのタグ
+
+- `privileged` と `startPeriod` は `omitzero` にした。
+- `workDir`、`user`、`dependsOn`、`health`、`runner.user` は `omitempty` に揃えた。
+  `dependsOn` を `omitzero` にすると、nil ではない空のマップが `{}` として書き出され、0002 の JSON の形と一致しなくなるためである。
+  `omitempty` なら、nil のマップと空のマップの両方を省く。この性質は `TestMarshalOmitsEmptyDependsOn` で確かめている。
+  ほかのフィールドは、どちらでも同じ出力になるので、`dependsOn` に揃えた。
+
+### 検証結果
+
+- `testdata/full.json` と `testdata/omitted.json` を変えずに、既存のテストと追加のテストがすべて通った。
+- `make check`（`go vet`、`golangci-lint run`、`go test -race ./...`）が通った。実行環境は macOS arm64、Go 1.27.4、golangci-lint 2.15.0（go1.27.0 でビルドしたもの）である。
+- Claude Code のサンドボックスの中で `golangci-lint run` を実行すると、gocritic の初期化で `cannot decode "fmt", export data version 5 is greater than maximum supported version 4` の panic になった。同じバイナリと同じ GOROOT をサンドボックスの外で実行すると panic にならず、`0 issues.` になった。`main` でも同じ結果だったので、この変更とは関係しない。サンドボックスのどの制限が原因かは特定していない。
+
+### PR とマージコミット
+
+PR の作成とマージの後に追記する。
