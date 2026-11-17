@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "services": [
+    {
+      "name": "app",
+      "root": "/svc/app",
+      "argv": [
+        "/app/server",
+        "--port",
+        "8080"
+      ],
+      "env": [
+        "PATH=/usr/local/bin:/usr/bin:/bin",
+        "DB_HOST=db"
+      ],
+      "workDir": "/app",
+      "user": "1000:1000",
+      "dependsOn": {
+        "cache": "service_started",
+        "db": "service_healthy"
+      }
+    },
+    {
+      "name": "cache",
+      "root": "/svc/cache",
+      "argv": [
+        "redis-server"
+      ],
+      "env": [
+        "PATH=/usr/local/bin:/usr/bin:/bin"
+      ]
+    },
+    {
+      "name": "db",
+      "root": "/svc/db",
+      "argv": [
+        "docker-entrypoint.sh",
+        "mysqld"
+      ],
+      "env": [
+        "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+        "MYSQL_DATABASE=app"
+      ],
+      "workDir": "/var/lib/mysql",
+      "user": "mysql",
+      "health": {
+        "test": [
+          "/bin/sh",
+          "-c",
+          "mysqladmin ping -h 127.0.0.1 && echo ok"
+        ],
+        "interval": "2s",
+        "timeout": "5s",
+        "startPeriod": "1m30s"
+      }
+    }
+  ],
+  "runner": {
+    "user": "1000:1000",
+    "privileged": true
+  }
+}
