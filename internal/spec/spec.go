@@ -6,8 +6,8 @@
 package spec
 
 import (
-	"bytes"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -38,6 +38,13 @@ const (
 var ErrUnsupportedSchemaVersion = errors.New("unsupported schemaVersion")
 
 // Spec は services.json の全体である。
+//
+// 省略できるフィールドの JSON タグは、型によって omitempty と omitzero を使い分ける。
+// encoding/json/v2 の omitempty は、JSON として空の値（""、null、[]、{}）になるフィールドだけを省き、false、0、"0s" は省かない。
+//   - bool と Duration のフィールドは omitzero で省く。
+//   - マップのフィールドは omitempty で省く。omitzero は nil のマップだけを省き、nil ではない空のマップを {} として書き出すためである。
+//     omitempty は、nil のマップと空のマップの両方を省く。
+//   - 文字列とポインタのフィールドは、omitempty と omitzero のどちらでも出力が同じなので、マップと同じ omitempty に揃える。
 type Spec struct {
 	// SchemaVersion は services.json の版である。SchemaVersion 定数と一致しなければならない。
 	SchemaVersion int `json:"schemaVersion"`
@@ -52,7 +59,7 @@ type Runner struct {
 	// User はテストコマンドを動かすユーザーである。空なら root で、ケーパビリティは落とす。
 	User string `json:"user,omitempty"`
 	// Privileged が true なら、テストコマンドのケーパビリティを落とさない（x-ocicompose.privileged）。
-	Privileged bool `json:"privileged,omitempty"`
+	Privileged bool `json:"privileged,omitzero"`
 }
 
 // Service は 1 つのサービスの起動設定である。
@@ -63,9 +70,11 @@ type Service struct {
 	Root string `json:"root"`
 	// Argv は起動するコマンドの引数である。
 	// イメージの ENTRYPOINT と CMD を compose の値で上書きした結果を入れる。
+	// nil は空の配列 [] として書き出し、読み込むと空のスライスになる。
 	Argv []string `json:"argv"`
 	// Env は KEY=VALUE の形の環境変数である。
 	// イメージの ENV に compose の environment を重ねた結果を入れる。
+	// nil は空の配列 [] として書き出し、読み込むと空のスライスになる。
 	Env []string `json:"env"`
 	// WorkDir は作業ディレクトリである。
 	WorkDir string `json:"workDir,omitempty"`
@@ -78,6 +87,7 @@ type Service struct {
 }
 
 // Condition は depends_on の起動を待つ条件である。
+// JSON では ConditionStarted と ConditionHealthy のどちらかの文字列だけを読み書きし、それ以外の値はエラーにする。
 type Condition string
 
 const (
@@ -86,6 +96,43 @@ const (
 	// ConditionHealthy は、依存先のサービスのヘルスチェックが成功したら待ちを終える条件である。
 	ConditionHealthy Condition = "service_healthy"
 )
+
+// valid は c が ConditionStarted と ConditionHealthy のどちらかであるかどうかを返す。
+func (c Condition) valid() bool {
+	return c == ConditionStarted || c == ConditionHealthy
+}
+
+// errUnknownCondition は、c が ConditionStarted と ConditionHealthy のどちらでもないことを示すエラーを返す。
+// メッセージには、読んだ値と受け入れる 2 つの値を含める。利用者がメッセージだけから修正後の値を決められるようにするためである。
+func errUnknownCondition(c Condition) error {
+	return fmt.Errorf("unknown dependsOn condition %q: must be %q or %q", string(c), ConditionStarted, ConditionHealthy)
+}
+
+// MarshalJSON は条件を文字列として書き出す。
+// ConditionStarted と ConditionHealthy 以外の値はエラーにする。
+// UnmarshalJSON はそれらの値を拒否するので、書き出すと Decode が読めない services.json になるためである。
+func (c Condition) MarshalJSON() ([]byte, error) {
+	if !c.valid() {
+		return nil, errUnknownCondition(c)
+	}
+	return json.Marshal(string(c))
+}
+
+// UnmarshalJSON は ConditionStarted と ConditionHealthy のどちらかの文字列を読み込む。
+// 文字列でない値と、ConditionStarted と ConditionHealthy 以外の文字列はエラーにする。
+// null は空文字列として読むので、未知の条件としてエラーになる。
+func (c *Condition) UnmarshalJSON(b []byte) error {
+	var s string
+	if err := json.Unmarshal(b, &s); err != nil {
+		return fmt.Errorf("dependsOn condition must be a string: %w", err)
+	}
+	v := Condition(s)
+	if !v.valid() {
+		return errUnknownCondition(v)
+	}
+	*c = v
+	return nil
+}
 
 // Health はヘルスチェックの設定である。
 type Health struct {
@@ -97,7 +144,7 @@ type Health struct {
 	// Timeout は 1 回のヘルスチェックの制限時間である。
 	Timeout Duration `json:"timeout"`
 	// StartPeriod は、失敗を数えない起動直後の猶予である。
-	StartPeriod Duration `json:"startPeriod,omitempty"`
+	StartPeriod Duration `json:"startPeriod,omitzero"`
 }
 
 // Duration は JSON で time.Duration.String の形式の文字列（例："2s"、"1m30s"）として読み書きする時間である。
@@ -105,7 +152,12 @@ type Health struct {
 type Duration time.Duration
 
 // MarshalJSON は時間を time.Duration.String の形式の文字列として書き出す。
+// 負の値はエラーにする。
+// UnmarshalJSON は負の値を拒否するので、書き出すと Decode が読めない services.json になるためである。
 func (d Duration) MarshalJSON() ([]byte, error) {
+	if d < 0 {
+		return nil, fmt.Errorf("duration must not be negative: %q", time.Duration(d).String())
+	}
 	return json.Marshal(time.Duration(d).String())
 }
 
@@ -129,10 +181,20 @@ func (d *Duration) UnmarshalJSON(b []byte) error {
 
 // Marshal は s を services.json の形のバイト列にする。
 //
-// 2 空白で字下げした JSON の末尾に改行を付けて返す。
-// マップのキーは encoding/json が並べ替えるので、同じ値からは同じバイト列ができる。
+// encoding/json/v2 で、2 空白で字下げした JSON を書き出し、末尾に改行を付けて返す。
+// マップのキーは json.Deterministic(true) で並べ替えるので、同じ値からは同じバイト列ができる。
 // スライスの順序は呼び出し側が決める。
-// s.SchemaVersion が SchemaVersion と一致しなければエラーにする。版を設定し忘れたイメージを作らないためである。
+// &、<、> などの文字は HTML 向けにエスケープしない（encoding/json/v2 の標準の動作）。
+// nil のスライスは null ではなく空の配列 [] として書き出す（encoding/json/v2 の標準の動作）。
+//
+// 次の場合はエラーにする。
+//   - s が nil である
+//   - s.SchemaVersion と SchemaVersion が不一致である（ErrUnsupportedSchemaVersion を包む）。
+//     版を設定し忘れたイメージを作らないためである
+//   - 時間が負である。Decode が読めない services.json になるためである
+//   - 依存の条件が ConditionStarted と ConditionHealthy のどちらでもない。Decode が読めない services.json になるためである
+//   - 文字列に UTF-8 として不正なバイト列が含まれる。
+//     U+FFFD に置き換えて書き出すと、compose に書いた値と異なる値が統合イメージに入るためである
 func Marshal(s *Spec) ([]byte, error) {
 	if s == nil {
 		return nil, errors.New("spec must not be nil")
@@ -140,47 +202,41 @@ func Marshal(s *Spec) ([]byte, error) {
 	if s.SchemaVersion != SchemaVersion {
 		return nil, fmt.Errorf("%w: got %d, want %d", ErrUnsupportedSchemaVersion, s.SchemaVersion, SchemaVersion)
 	}
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	// ヘルスチェックのコマンドなどに含まれる &、<、> を & などに置き換えず、人が読める形で残す。
-	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
-	// Encoder.Encode は末尾に改行を付ける。
-	if err := enc.Encode(s); err != nil {
+	b, err := json.Marshal(s, json.Deterministic(true), jsontext.WithIndent("  "))
+	if err != nil {
 		return nil, fmt.Errorf("encode spec: %w", err)
 	}
-	return buf.Bytes(), nil
+	return append(b, '\n'), nil
 }
 
 // Decode は r から services.json を読み込む。
 //
+// encoding/json/v2 で読み込み、キーは大文字と小文字を区別して対応付ける。
 // 次の場合はエラーにする。
-//   - schemaVersion がない、または SchemaVersion と一致しない（ErrUnsupportedSchemaVersion を包む）
-//   - 未知のキーがある
-//   - 時間の文字列が解析できない、または負である
-//   - JSON の値のあとに、さらに値が続く
+//   - schemaVersion がない、または SchemaVersion と不一致である（ErrUnsupportedSchemaVersion を包む）。
+//     大文字と小文字だけが違うキー（"SchemaVersion" など）は schemaVersion として扱わないので、版がない場合にあたる
+//   - 未知のキーがある。大文字と小文字だけが違うキー（"WorkDir" など）も未知のキーとして扱う
+//   - 同じオブジェクトの中に同じキーが重複している
+//   - 時間が文字列でない、時間の文字列が解析できない、または時間が負である
+//   - 依存の条件が ConditionStarted と ConditionHealthy のどちらでもない
+//   - 文字列に UTF-8 として不正なバイト列が含まれる。U+FFFD に置き換えて読むことはしない
+//   - JSON の値のあとに、空白以外のデータが続く
 //
-// サービス名の重複など、中身の意味の検査はしない。書き出す側の compose の解析で検査するためである。
+// サービス名の重複など、複数の値を突き合わせる中身の意味の検査はしない。書き出す側の compose の解析で検査するためである。
 func Decode(r io.Reader) (*Spec, error) {
-	// 入力全体が 1 つの JSON の値であることを先に確かめる。
-	dec := json.NewDecoder(r)
-	var raw json.RawMessage
-	if err := dec.Decode(&raw); err != nil {
-		return nil, fmt.Errorf("decode spec: %w", err)
-	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		if err != nil {
-			return nil, fmt.Errorf("decode spec: unexpected data after JSON value: %w", err)
-		}
-		return nil, errors.New("decode spec: unexpected data after JSON value")
+	b, err := io.ReadAll(r)
+	if err != nil {
+		return nil, fmt.Errorf("read spec: %w", err)
 	}
 
 	// 版を先に確かめる。新しい版の services.json はフィールドが増えている可能性があり、
 	// 未知のキーのエラーより、版が対応していないことを伝えるほうが原因を特定しやすいためである。
+	// この読み込みは未知のキーを許す。
+	// JSON の構文の誤り、キーの重複、UTF-8 として不正なバイト列、末尾に続くデータは、この時点で encoding/json/v2 がエラーにする。
 	var header struct {
 		SchemaVersion int `json:"schemaVersion"`
 	}
-	if err := json.Unmarshal(raw, &header); err != nil {
+	if err := json.Unmarshal(b, &header); err != nil {
 		return nil, fmt.Errorf("decode spec: %w", err)
 	}
 	if header.SchemaVersion != SchemaVersion {
@@ -188,10 +244,8 @@ func Decode(r io.Reader) (*Spec, error) {
 	}
 
 	// 版が一致したら、未知のキーを許さずに全体を読む。
-	strict := json.NewDecoder(bytes.NewReader(raw))
-	strict.DisallowUnknownFields()
 	var s Spec
-	if err := strict.Decode(&s); err != nil {
+	if err := json.Unmarshal(b, &s, json.RejectUnknownMembers(true)); err != nil {
 		return nil, fmt.Errorf("decode spec: %w", err)
 	}
 	return &s, nil

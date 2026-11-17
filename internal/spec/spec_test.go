@@ -292,6 +292,74 @@ func TestDecodeErrors(t *testing.T) {
 			wantVersionErr: false,
 		},
 		{
+			// 大文字と小文字だけが違うキーは、未知のキーとして扱う。
+			name:           "最上位のキーの大文字と小文字だけが違う",
+			input:          `{"schemaVersion": 1, "Services": [], "runner": {}}`,
+			wantVersionErr: false,
+		},
+		{
+			name:           "サービスのキーの大文字と小文字だけが違う",
+			input:          `{"schemaVersion": 1, "services": [{"name": "db", "root": "/svc/db", "argv": [], "env": [], "WorkDir": "/x"}], "runner": {}}`,
+			wantVersionErr: false,
+		},
+		{
+			name:           "ヘルスチェックのキーの大文字と小文字だけが違う",
+			input:          `{"schemaVersion": 1, "services": [{"name": "db", "root": "/svc/db", "argv": [], "env": [], "health": {"test": [], "Interval": "2s", "timeout": "5s"}}], "runner": {}}`,
+			wantVersionErr: false,
+		},
+		{
+			// 最後の値だけを残して読むと、それより前の値が失われる。
+			name:           "同じキーが重複している",
+			input:          `{"schemaVersion": 1, "services": [{"name": "db", "root": "/svc/db", "argv": [], "env": [], "workDir": "/x", "workDir": "/y"}], "runner": {}}`,
+			wantVersionErr: false,
+		},
+		{
+			name:           "dependsOn のキーが重複している",
+			input:          `{"schemaVersion": 1, "services": [{"name": "app", "root": "/svc/app", "argv": [], "env": [], "dependsOn": {"db": "service_started", "db": "service_healthy"}}], "runner": {}}`,
+			wantVersionErr: false,
+		},
+		{
+			name:           "dependsOn の値が未知の条件である",
+			input:          `{"schemaVersion": 1, "services": [{"name": "app", "root": "/svc/app", "argv": [], "env": [], "dependsOn": {"db": "bogus"}}], "runner": {}}`,
+			wantVersionErr: false,
+		},
+		{
+			name:           "dependsOn の値が空文字列である",
+			input:          `{"schemaVersion": 1, "services": [{"name": "app", "root": "/svc/app", "argv": [], "env": [], "dependsOn": {"db": ""}}], "runner": {}}`,
+			wantVersionErr: false,
+		},
+		{
+			// null は空文字列として読むので、未知の条件としてエラーになる。
+			name:           "dependsOn の値が null である",
+			input:          `{"schemaVersion": 1, "services": [{"name": "app", "root": "/svc/app", "argv": [], "env": [], "dependsOn": {"db": null}}], "runner": {}}`,
+			wantVersionErr: false,
+		},
+		{
+			name:           "dependsOn の値が数値である",
+			input:          `{"schemaVersion": 1, "services": [{"name": "app", "root": "/svc/app", "argv": [], "env": [], "dependsOn": {"db": 1}}], "runner": {}}`,
+			wantVersionErr: false,
+		},
+		{
+			// U+FFFD に置き換えて読むと、書いた値と異なる値になる。
+			name:           "文字列に UTF-8 として不正なバイトが含まれる",
+			input:          "{\"schemaVersion\": 1, \"services\": [{\"name\": \"a\xff\", \"root\": \"/svc/a\", \"argv\": [], \"env\": []}], \"runner\": {}}",
+			wantVersionErr: false,
+		},
+		{
+			// issue 0025 の再現手順の入力である。大文字と小文字の違い、キーの重複、未知の条件を含む。
+			// "SCHEMAVERSION" は schemaVersion として扱わないので、版の検査の時点で、版がない場合としてエラーになる。
+			// 大文字と小文字の違い、キーの重複、未知の条件それぞれの検査は、ほかの場合で確かめる。
+			name:           "大文字と小文字の違い、重複、未知の条件を同時に含む",
+			input:          `{"SCHEMAVERSION":1,"Services":[{"NAME":"db","root":"/svc/db","argv":[],"env":[],"WorkDir":"/x","workdir":"/y","dependsOn":{"a":"bogus"}}],"runner":{}}`,
+			wantVersionErr: true,
+		},
+		{
+			// 大文字と小文字だけが違う "SchemaVersion" は schemaVersion として扱わないので、版がない場合にあたる。
+			name:           "schemaVersion のキーの大文字と小文字だけが違う",
+			input:          `{"SchemaVersion": 1}`,
+			wantVersionErr: true,
+		},
+		{
 			name:           "入力が空である",
 			input:          ``,
 			wantVersionErr: false,
@@ -439,5 +507,185 @@ func TestDurationJSON(t *testing.T) {
 				t.Errorf("UnmarshalJSON = %v、期待値は %v", time.Duration(got), tc.d)
 			}
 		})
+	}
+}
+
+// TestMarshalRejectsInvalidValues は、次の Spec の書き出しがエラーになることを確かめる。
+//   - 負の時間、または未知の依存の条件を持つ。書き出すと Decode が読めず、起動時に init が止まる統合イメージになる
+//   - UTF-8 として不正なバイト列を含む。U+FFFD に置き換えて書き出すと、compose に書いた値と異なる値が統合イメージに入る
+//
+// どちらも build の時点でエラーにする。
+func TestMarshalRejectsInvalidValues(t *testing.T) {
+	cases := []struct {
+		name string
+		// modify は fullSpec の値を書き換えて不正にする。
+		modify func(s *Spec)
+	}{
+		{name: "Interval が負である", modify: func(s *Spec) { s.Services[2].Health.Interval = Duration(-2 * time.Second) }},
+		{name: "Timeout が負である", modify: func(s *Spec) { s.Services[2].Health.Timeout = Duration(-1) }},
+		{name: "StartPeriod が負である", modify: func(s *Spec) { s.Services[2].Health.StartPeriod = Duration(-time.Minute) }},
+		{name: "DependsOn の値が未知の条件である", modify: func(s *Spec) { s.Services[0].DependsOn["db"] = "bogus" }},
+		{name: "DependsOn の値が空文字列である", modify: func(s *Spec) { s.Services[0].DependsOn["db"] = "" }},
+		{name: "Name に UTF-8 として不正なバイトが含まれる", modify: func(s *Spec) { s.Services[0].Name = "a\xff" }},
+		{name: "Argv に UTF-8 として不正なバイトが含まれる", modify: func(s *Spec) { s.Services[0].Argv[1] = "--p\xffort" }},
+		{name: "Env に UTF-8 として不正なバイトが含まれる", modify: func(s *Spec) { s.Services[0].Env[1] = "DB_HOST=\xfe" }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := fullSpec()
+			tc.modify(s)
+			b, err := Marshal(s)
+			if err == nil {
+				t.Fatalf("エラーを期待したが、次の出力が返った\n%s", b)
+			}
+			if errors.Is(err, ErrUnsupportedSchemaVersion) {
+				t.Errorf("版の誤りではないのに ErrUnsupportedSchemaVersion が返った: %v", err)
+			}
+		})
+	}
+}
+
+// TestMarshalNilSlices は、argv と env が nil の Spec を書き出すと空の配列 [] になり、
+// それを読み込むと空のスライス（nil ではない）になることを確かめる。
+// issue 0002 の実装（encoding/json v1）は null を書き出していた。issue 0025 で encoding/json/v2 に移し、[] に変えた。
+func TestMarshalNilSlices(t *testing.T) {
+	s := &Spec{
+		SchemaVersion: SchemaVersion,
+		Services:      []Service{{Name: "db", Root: "/svc/db"}},
+	}
+	b, err := Marshal(s)
+	if err != nil {
+		t.Fatalf("Marshal が失敗した: %v", err)
+	}
+	out := string(b)
+	for _, want := range []string{`"argv": []`, `"env": []`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("出力に %s が含まれていない\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "null") {
+		t.Errorf("出力に null が含まれている\n%s", out)
+	}
+	got, err := Decode(bytes.NewReader(b))
+	if err != nil {
+		t.Fatalf("Decode が失敗した: %v", err)
+	}
+	svc := got.Services[0]
+	if svc.Argv == nil || len(svc.Argv) != 0 {
+		t.Errorf("Argv = %#v、期待値は空のスライス", svc.Argv)
+	}
+	if svc.Env == nil || len(svc.Env) != 0 {
+		t.Errorf("Env = %#v、期待値は空のスライス", svc.Env)
+	}
+}
+
+// TestMarshalNilServices は、Services が nil の Spec を書き出すと "services": [] になることを確かめる。
+func TestMarshalNilServices(t *testing.T) {
+	b, err := Marshal(&Spec{SchemaVersion: SchemaVersion})
+	if err != nil {
+		t.Fatalf("Marshal が失敗した: %v", err)
+	}
+	if !strings.Contains(string(b), `"services": []`) {
+		t.Errorf(`出力に "services": [] が含まれていない`+"\n%s", b)
+	}
+}
+
+// TestMarshalOmitsEmptyDependsOn は、nil ではない空の DependsOn のキーが出力に含まれないことを確かめる。
+// dependsOn のタグを omitempty にした理由はこの性質である。omitzero では、空のマップが {} として書き出される。
+func TestMarshalOmitsEmptyDependsOn(t *testing.T) {
+	s := omittedSpec()
+	s.Services[0].DependsOn = map[string]Condition{}
+	b, err := Marshal(s)
+	if err != nil {
+		t.Fatalf("Marshal が失敗した: %v", err)
+	}
+	if want := readTestdata(t, "omitted.json"); !bytes.Equal(b, want) {
+		t.Errorf("空の DependsOn を持つ Spec の出力が testdata/omitted.json と一致しない\n得られた出力:\n%s", b)
+	}
+}
+
+// TestDurationMarshalNegative は、負の Duration の MarshalJSON がエラーになることを確かめる。
+func TestDurationMarshalNegative(t *testing.T) {
+	for _, d := range []time.Duration{-1, -2 * time.Second} {
+		if b, err := Duration(d).MarshalJSON(); err == nil {
+			t.Errorf("%v でエラーを期待したが、%s が返った", d, b)
+		}
+	}
+}
+
+// TestConditionJSON は、Condition の JSON の読み書きを値ごとに確かめる。
+// ConditionStarted と ConditionHealthy は往復して元の値に戻り、それ以外の値は読み書きの両方でエラーになる。
+func TestConditionJSON(t *testing.T) {
+	cases := []struct {
+		name string
+		c    Condition
+		// wantErr は、読み書きがエラーになるべきかどうかである。
+		wantErr bool
+	}{
+		{name: "service_started", c: ConditionStarted, wantErr: false},
+		{name: "service_healthy", c: ConditionHealthy, wantErr: false},
+		{name: "未知の値", c: "bogus", wantErr: true},
+		{name: "空文字列", c: "", wantErr: true},
+		{name: "大文字と小文字だけが違う", c: "Service_Started", wantErr: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			b, err := tc.c.MarshalJSON()
+			if tc.wantErr {
+				if err == nil {
+					t.Errorf("MarshalJSON でエラーを期待したが、%s が返った", b)
+				}
+			} else if err != nil {
+				t.Fatalf("MarshalJSON が失敗した: %v", err)
+			} else if want := `"` + string(tc.c) + `"`; string(b) != want {
+				t.Errorf("MarshalJSON = %s、期待値は %s", b, want)
+			}
+
+			// 読み込みは、MarshalJSON の結果ではなく、値をそのまま JSON の文字列にしたものを渡して確かめる。
+			var got Condition
+			err = got.UnmarshalJSON([]byte(`"` + string(tc.c) + `"`))
+			if tc.wantErr {
+				if err == nil {
+					t.Errorf("UnmarshalJSON でエラーを期待したが、%q が返った", got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("UnmarshalJSON が失敗した: %v", err)
+			}
+			if got != tc.c {
+				t.Errorf("UnmarshalJSON = %q、期待値は %q", got, tc.c)
+			}
+		})
+	}
+}
+
+// TestConditionUnmarshalNonString は、文字列でない値の Condition の読み込みがエラーになることを確かめる。
+// null は空文字列として読むので、未知の条件としてエラーになる。
+func TestConditionUnmarshalNonString(t *testing.T) {
+	for _, in := range []string{`null`, `1`, `true`, `["service_started"]`, `{}`} {
+		var c Condition
+		if err := c.UnmarshalJSON([]byte(in)); err == nil {
+			t.Errorf("%s でエラーを期待したが、%q が返った", in, c)
+		}
+	}
+}
+
+// TestConditionErrorMessage は、未知の条件のエラーメッセージに、読んだ値と受け入れる 2 つの値が含まれることを確かめる。
+// 利用者がメッセージだけから修正後の値を決められるようにするためである。
+func TestConditionErrorMessage(t *testing.T) {
+	var c Condition
+	unmarshalErr := c.UnmarshalJSON([]byte(`"bogus"`))
+	_, marshalErr := Condition("bogus").MarshalJSON()
+	for name, err := range map[string]error{"UnmarshalJSON": unmarshalErr, "MarshalJSON": marshalErr} {
+		if err == nil {
+			t.Errorf("%s でエラーを期待したが、エラーにならなかった", name)
+			continue
+		}
+		for _, want := range []string{"bogus", "service_started", "service_healthy"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%s のエラーメッセージに %q が含まれていない: %v", name, want, err)
+			}
+		}
 	}
 }

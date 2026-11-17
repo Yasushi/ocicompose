@@ -2,10 +2,10 @@
 
 - Priority: High
 - Created: 2026-11-17
-- Completed: {YYYY-MM-DD}
+- Completed: 2026-11-17
 - Model: Opus 5.5
 - Branch: feature/fix-spec-strict-json
-- Polished: {YYYY-MM-DD}
+- Polished: 2026-11-17
 
 ## 関連 issue
 
@@ -27,6 +27,9 @@
 `Marshal` は、負の時間をそのまま書き出す。
 `Decode` は負の時間をエラーにするので、build は成功するのに、起動時に init が止まる統合イメージができる。
 
+また、`Decode` と `Marshal` はどちらも、UTF-8 として不正なバイト列を U+FFFD に置き換えて処理を続ける。
+エラーにならないまま値が変わるので、これも「黙って無視しない」という 0002 の方針に反する。
+
 ## 優先度根拠
 
 `services.json` の形式の検査は、書く側（0005）と読む側（0007）の両方が前提にする。
@@ -36,6 +39,7 @@
 ## 再現手順
 
 環境: Linux x86_64、Go 1.27.0、`main` の `fd096db`。
+polish の時点（2026-11-17）で、macOS arm64、Go 1.27.4、`main` の `fe20c70` でも同じ結果になることを確かめた。`fd096db` から `fe20c70` までに `internal/` の変更はない。
 
 1. 次の入力を `spec.Decode` に渡す。
 
@@ -55,6 +59,8 @@
 
 3. `Health.Interval` に `Duration(-2 * time.Second)` を入れた `Spec` を `spec.Marshal` に渡す。エラーにならず、`"interval": "-2s"` を書き出す。
 4. 3 の出力を `spec.Decode` に渡す。`duration must not be negative` のエラーになる。
+5. `Name` に `"a\xff"`（UTF-8 として不正なバイトを含む文字列）を入れた `Spec` を `spec.Marshal` に渡す。エラーにならず、`"name": "a�"` に当たるバイト列（U+FFFD を UTF-8 で表したもの）を書き出す。
+   `spec.Decode` に UTF-8 として不正なバイトを含む文字列を渡した場合も、エラーにならず U+FFFD に置き換わる。
 
 ## 現状
 
@@ -63,12 +69,17 @@
 - `internal/spec/spec.go` は `encoding/json`（v1）で読み書きする。
 - v1 は、JSON のキーと構造体のフィールド名を、大文字と小文字を区別せずに対応付ける。`DisallowUnknownFields` は、大文字と小文字だけが違うキーを未知のキーとして扱わない。
 - v1 は、同じキーの重複をエラーにしない。
+- v1 は、読み込みでも書き出しでも、UTF-8 として不正なバイト列を U+FFFD に置き換え、エラーにしない。
+- `Decode` の doc コメント（`internal/spec/spec.go` の 155 行目から）は、エラーにする場合として「schemaVersion がない、または一致しない」「未知のキーがある」「時間の文字列が解析できない、または負である」「JSON の値のあとに、さらに値が続く」の 4 つを挙げている。
+- `Marshal` の doc コメントは「マップのキーは encoding/json が並べ替える」と書いている。
 - `Decode` は、版の検査のために `schemaVersion` だけを持つ構造体へ `json.Unmarshal` し、そのあと `DisallowUnknownFields` を付けた `json.Decoder` で全体を読み直す。
 - `Decode` の末尾のデータの検査は、入力を `json.RawMessage` に読んだあと、`dec.Token()` が `io.EOF` を返すかどうかで行う。`err` が `nil` かどうかで 2 つの分岐に分かれ、どちらもほぼ同じメッセージのエラーを返す。
 - `Condition` は `string` を基にした型で、`UnmarshalJSON` を持たない。どの文字列でも読み込める。
 - `Duration.UnmarshalJSON` は負の値をエラーにするが、`Duration.MarshalJSON` は値の符号を調べない。
 - `Marshal` は `json.Encoder` に `SetEscapeHTML(false)` と `SetIndent("", "  ")` を設定して書き出す。v1 はマップのキーを並べ替えて書き出すので、出力は決定的である。
-- `internal/spec/spec_test.go` の `TestDecodeErrors` には、大文字と小文字だけが違うキー、重複したキー、未知の `Condition` の値を確かめる場合がない。
+- `internal/spec/spec_test.go` の `TestDecodeErrors` には、大文字と小文字だけが違うキー、重複したキー、未知の `Condition` の値、UTF-8 として不正なバイト列を確かめる場合がない。
+- `internal/spec/spec_test.go` は `encoding/json` を import していない。`TestDurationJSON` は `Duration.MarshalJSON` と `Duration.UnmarshalJSON` を直接呼んで確かめている。
+- `TestDecodeAcceptsTrailingWhitespace` は、JSON の値のあとに空白と改行だけが続く入力を受け入れることを確かめている。
 
 ### encoding/json/v2 の動作の確認結果
 
@@ -78,6 +89,14 @@ Go 1.27 では、`GOEXPERIMENT` を指定しなくても `encoding/json/v2` を�
 - `json.Unmarshal(..., json.RejectUnknownMembers(true))` は、`{"WorkDir":"/x"}` を `unknown object member name "WorkDir"` でエラーにする。
 - 同じキーの重複を `duplicate object member name` でエラーにする。
 - 末尾に続く値を `invalid character '{' after top-level value` でエラーにする。
+
+polish の時点で、macOS arm64、Go 1.27.4 で次のことを追加で確かめた。
+
+- マップ（`dependsOn` に当たる `map[string]string`）のキーの重複も、`jsontext: duplicate object member name "a" within "/m"` でエラーにする。
+- 読み込みで、UTF-8 として不正なバイト列を `jsontext: invalid UTF-8 within "/s"` でエラーにする。書き出しでも、UTF-8 として不正なバイト列を含む Go の文字列を同じ種類のエラーにする。
+- 値が `null` のとき、`UnmarshalJSON` を持つ非ポインタの型（`Duration` に当たる型）の `UnmarshalJSON` に `null` を渡す。v1 と同じ動作である。
+- `schemaVersion` だけを持つ構造体に `RejectUnknownMembers` を付けずに `{"SchemaVersion":1,...}` を読むと、エラーにならず版は 0 のままになる。
+- JSON の値のあとに空白と改行だけが続く入力はエラーにしない。
 
 作業用のディレクトリで、`internal/spec/spec.go` を設計方針のとおりに v2 へ置き換える試作もした。試作はリポジトリに入れていない。
 
@@ -108,6 +127,11 @@ v1 で大文字と小文字の違いと重複を検出するには、トーク�
 - v2 は、標準の動作ではマップのキーを並べ替えない。`json.Deterministic(true)` はそのために付ける。
 - v2 は、標準の動作で HTML 向けのエスケープをしない。`SetEscapeHTML(false)` に当たる設定は要らない。
 
+`Decode` と `Marshal` の doc コメントを、v2 での動作に合わせて書き直す。
+
+- `Decode` のエラーにする場合に、大文字と小文字だけが違うキー（未知のキーとして扱う）、重複したキー、未知の依存の条件、UTF-8 として不正なバイト列を加える。
+- `Marshal` の「マップのキーは encoding/json が並べ替える」を、`json.Deterministic(true)` で並べ替えることに改める。エラーにする場合として、負の時間、未知の依存の条件、UTF-8 として不正なバイト列を加える。
+
 v2 では `omitempty` の意味が v1 と違う。v2 の `omitempty` は JSON として空の値（`""`、`null`、`[]`、`{}`）だけを省き、`false`、`0`、`"0s"` は省かない。
 0002 の JSON の形を変えないように、タグを次のように付け直す。
 
@@ -123,9 +147,16 @@ v2 は、nil のスライスとマップを、標準の動作では `null` で�
 
 `testdata/full.json` と `testdata/omitted.json` は変えない。0002 の JSON の形を保ったことは、この 2 つが変更の前後で同じバイト列であることで確かめる。
 
+### UTF-8 として不正なバイト列の扱い
+
+- v2 の標準の動作をそのまま使い、読み込みでも書き出しでも、UTF-8 として不正なバイト列をエラーにする。`jsontext.AllowInvalidUTF8(true)` は付けない。
+- v1 の U+FFFD への置き換えは、エラーにならないまま値を変える。書き出しでの置き換えは、サービス名、引数、環境変数が、compose に書いた値と違う値で統合イメージに入ることを意味する。
+- 書き出す値の元になる compose ファイルとイメージの設定は、どちらも UTF-8 の文書なので、正しく解析した値に不正なバイト列は含まれない。含まれていれば解析の不備なので、build の時点でエラーにする。
+
 ### Condition の値の検査
 
 - `Condition` に `UnmarshalJSON` を持たせ、`service_started` と `service_healthy` 以外の値をエラーにする。エラーメッセージには、読んだ値と受け入れる値の両方を含める。
+- 値が `null` の場合も `UnmarshalJSON` が呼ばれる。`null` は空文字列として扱い、未知の条件としてエラーにする。文字列でない値（数値など）もエラーにする。
 - `Condition` に `MarshalJSON` を持たせ、`Marshal` も同じ条件でエラーにする。
 
 ### Duration の書き出しの検査
@@ -146,12 +177,17 @@ v2 は、nil のスライスとマップを、標準の動作では `null` で�
   - サービスのキーの大文字と小文字だけが違う（`"WorkDir"`）
   - ヘルスチェックのキーの大文字と小文字だけが違う（`"Interval"`）
   - 同じキーが重複している（`"workDir"` を 2 回）
-  - `dependsOn` の値が未知の条件である（`"bogus"`、空文字列）
+  - `dependsOn` のキーが重複している（同じサービス名を 2 回）
+  - `dependsOn` の値が未知の条件である（`"bogus"`、空文字列、`null`、数値）
+  - 文字列に UTF-8 として不正なバイトが含まれる（`"name"` の値に `\xff`）
 - `"SchemaVersion": 1`（大文字と小文字だけが違う）だけを持つ入力が、`ErrUnsupportedSchemaVersion` になることを確かめる。
 - 次の `Spec` が、`Marshal` でエラーになることを確かめる。
   - `Interval`、`Timeout`、`StartPeriod` のいずれかが負である
-  - `DependsOn` の値が未知の条件である
-- 既存のテスト（往復、決定性、`testdata/` との比較、省略キー）が、`testdata/` を変えずに通ることを確かめる。
+  - `DependsOn` の値が未知の条件である（`"bogus"`、空文字列）
+  - `Name`、`Argv`、`Env` のいずれかに UTF-8 として不正なバイトが含まれる
+- `Duration.MarshalJSON` を負の値で直接呼ぶとエラーになることを、`TestDurationJSON` と同じく直接呼んで確かめる。
+- `Condition` の `MarshalJSON` と `UnmarshalJSON` を、`ConditionStarted`、`ConditionHealthy`、未知の値の表で確かめる。未知の値のエラーメッセージに、その値と受け入れる 2 つの値が含まれることも確かめる。
+- 既存のテスト（往復、決定性、`testdata/` との比較、省略キー、末尾の空白の受け入れ）が、`testdata/` を変えずに通ることを確かめる。
 - `argv` と `env` が nil の `Spec` を `Marshal` すると `"argv": []` と `"env": []` になり、それを `Decode` すると空のスライスになることを確かめる。
 
 ## 完了条件
@@ -159,9 +195,11 @@ v2 は、nil のスライスとマップを、標準の動作では `null` で�
 - `internal/spec` が `encoding/json`（v1）を使わず、`encoding/json/v2` と `encoding/json/jsontext` で読み書きしている。
 - 再現手順の 1 の入力が、`Decode` でエラーになる。
 - 負の時間を持つ `Spec` と、未知の `Condition` を持つ `Spec` が、`Marshal` でエラーになる。
+- UTF-8 として不正なバイト列が、`Decode` と `Marshal` の両方でエラーになる。
+- `Decode` と `Marshal` の doc コメントが、v2 での動作とエラーにする場合を正しく書いている。
 - `testdata/full.json` と `testdata/omitted.json` を変えずに、既存のテストと追加のテストが通り、`make check` が通る。
 - `make check` を実行した環境（ホストの OS とアーキテクチャ）を `## 解決方法` に書いている。
-- `CHANGELOG.md` の `## develop` に、FIX のエントリ「`services.json` の読み込みで、大文字と小文字だけが違うキー、重複したキー、未知の依存の条件を拒否するようにした。負の時間を書き出さないようにした」を加えている。
+- `CHANGELOG.md` の `## develop` に、FIX のエントリ「`services.json` の読み込みで、大文字と小文字だけが違うキー、重複したキー、未知の依存の条件を拒否するようにした。負の時間と未知の依存の条件を書き出さないようにした。読み込みと書き出しで、UTF-8 として不正なバイト列を U+FFFD に置き換えずに拒否するようにした」を加えている。
 
 ## スコープ外
 
@@ -169,3 +207,37 @@ v2 は、nil のスライスとマップを、標準の動作では `null` で�
 - 時間が 0 であること（`interval: 0s` など）の扱い。compose での意味が絡むので、0003 と 0014 で扱う。
 
 ## 解決方法
+
+ブランチ `feature/fix-spec-strict-json` の実装のコミット `c655a70` で、次のように変えた。
+
+### 変更内容
+
+- `internal/spec/spec.go`
+  - 読み書きを `encoding/json`（v1）から `encoding/json/v2` と `encoding/json/jsontext` に移した。
+  - `Decode` は入力を `io.ReadAll` で `[]byte` に読み、`schemaVersion` だけを持つ構造体へ `RejectUnknownMembers` を付けずに読んで版を確かめる。版が一致したら、`json.RejectUnknownMembers(true)` を付けて全体を読む。`json.RawMessage` と `dec.Token()` による末尾の検査と、その 2 つの分岐は消した。
+  - `Marshal` は `json.Deterministic(true)` と `jsontext.WithIndent("  ")` を付けて書き出し、末尾に改行を付ける。
+  - `Condition` に `MarshalJSON` と `UnmarshalJSON` を加え、`service_started` と `service_healthy` 以外の値を読み書きの両方でエラーにした。エラーメッセージには、読んだ値と受け入れる 2 つの値を含める。`null` は空文字列として扱い、未知の条件としてエラーにする。
+  - `Duration.MarshalJSON` で負の値をエラーにした。
+  - `Decode` と `Marshal` の doc コメントを、v2 での動作とエラーにする場合に合わせて書き直した。`Argv` と `Env` のコメントに、nil を `[]` として書き出すことを書いた。
+- `internal/spec/spec_test.go`
+  - `TestDecodeErrors` に、テスト方針に挙げた入力（大文字と小文字だけが違うキー 3 種、重複したキー、`dependsOn` のキーの重複、未知の条件 4 種、UTF-8 として不正なバイト）、`"SchemaVersion": 1` だけを持つ入力、再現手順 1 の入力を加えた。
+  - `TestMarshalRejectsInvalidValues`、`TestMarshalNilSlices`、`TestMarshalNilServices`、`TestMarshalOmitsEmptyDependsOn`、`TestDurationMarshalNegative`、`TestConditionJSON`、`TestConditionUnmarshalNonString`、`TestConditionErrorMessage` を加えた。
+- `CHANGELOG.md` の `## develop` に、完了条件の FIX のエントリを加えた。
+
+### 省略できるフィールドのタグ
+
+- `privileged` と `startPeriod` は `omitzero` にした。
+- `workDir`、`user`、`dependsOn`、`health`、`runner.user` は `omitempty` に揃えた。
+  `dependsOn` を `omitzero` にすると、nil ではない空のマップが `{}` として書き出され、0002 の JSON の形と一致しなくなるためである。
+  `omitempty` なら、nil のマップと空のマップの両方を省く。この性質は `TestMarshalOmitsEmptyDependsOn` で確かめている。
+  ほかのフィールドは、どちらでも同じ出力になるので、`dependsOn` に揃えた。
+
+### 検証結果
+
+- `testdata/full.json` と `testdata/omitted.json` を変えずに、既存のテストと追加のテストがすべて通った。
+- `make check`（`go vet`、`golangci-lint run`、`go test -race ./...`）が通った。実行環境は macOS arm64、Go 1.27.4、golangci-lint 2.15.0（go1.27.0 でビルドしたもの）である。
+- Claude Code のサンドボックスの中で `golangci-lint run` を実行すると、gocritic の初期化で `cannot decode "fmt", export data version 5 is greater than maximum supported version 4` の panic になった。同じバイナリと同じ GOROOT をサンドボックスの外で実行すると panic にならず、`0 issues.` になった。`main` でも同じ結果だったので、この変更とは関係しない。サンドボックスのどの制限が原因かは特定していない。
+
+### PR とマージコミット
+
+PR の作成とマージの後に追記する。
