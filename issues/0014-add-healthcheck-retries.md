@@ -41,5 +41,13 @@ unhealthy なサービスを準備完了の待ち時間（既定 180 秒）よ�
 - `make check` と `make e2e` を実行した環境（ホストの OS とアーキテクチャ、Docker の種類と版）を `## 解決方法` に書いている。
 - CHANGELOG.md の `## develop` に `ADD` として `healthcheck.retries` を記載している。
 
+## 判断待ち
+
+- Q1: compose で `retries` を省略し、イメージの `HEALTHCHECK` に `retries` がある場合に、イメージの値を使うか。
+  - A（推奨）：compose の値、イメージの値、上限なしの順に決める。Docker Engine は、コンテナの設定の `Retries` が 0 ならイメージの値を使う（moby の `daemon/commit.go` の `merge`）。0005 は `Interval`、`Timeout`、`StartPeriod` をこの規則でイメージから引き継ぐと決めており、`retries` も同じ規則にすれば、イメージの作者が `interval` と `start_period` に合わせて決めた `retries` がそのまま組で使われる。
+  - B：イメージの値は使わず、compose で書いた場合だけ上限を設ける（現在の設計方針）。イメージの `retries` が小さいと、初期化に時間のかかる DB が準備完了の前に unhealthy と判定されうるが、B ならその判定は compose に書いた場合だけに限られる。
+  - 影響: 設計方針（省略時の扱いと、合成を 0005 の build で行うこと）、テスト方針（イメージの `retries` を引き継ぐ場合と引き継がない場合の確認）。
+  - 回答:
+
 ## 解決方法
 
