@@ -177,6 +177,7 @@ compose の解析（0003）も、この型への変換を前提にしている�
 
 ### PR
 
-- ブランチ：`claude/stoic-babbage-otr6s7`（作業環境の指定により、`Branch:` の `feature/add-spec` ではなくこのブランチを使った）
-- PR：https://github.com/Yasushi/ocicompose/pull/1
+- ブランチ：`feature/add-spec`
+- PR：https://github.com/Yasushi/ocicompose/pull/2
+  - 最初は作業環境が指定した `claude/stoic-babbage-otr6s7` で https://github.com/Yasushi/ocicompose/pull/1 を作ったが、issue の `Branch:` に合わせるため `feature/add-spec` に移し、#1 は閉じた。
 - マージコミット：{マージ後に記入}
