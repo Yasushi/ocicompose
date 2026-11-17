@@ -6,10 +6,11 @@
 - Model: Opus 5.5
 - Branch: feature/add-init-supervisor
 - Polished: {YYYY-MM-DD}
+- Refreshed: 2026-11-17
 
 ## 前提となる issue
 
-- `0002`（open）: `services.json` を読むため。
+- `0002`（完了 2026-11-17）: `services.json` を読むため。
 - `0006`（open）: chroot 先のコマンドとユーザーを解決するため。
 
 ## 目的
