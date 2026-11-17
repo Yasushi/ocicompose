@@ -6,10 +6,11 @@
 - Model: Opus 5.5
 - Branch: feature/add-compose-parser
 - Polished: {YYYY-MM-DD}
+- Refreshed: 2026-11-17
 
 ## 前提となる issue
 
-- `0002`（open）: 解析結果を `services.json` の型に変換するため。
+- `0002`（完了 2026-11-17）: 解析結果を `services.json` の型に変換するため。
 
 ## 目的
 
