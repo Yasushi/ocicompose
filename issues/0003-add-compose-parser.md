@@ -5,17 +5,17 @@
 - Completed: {YYYY-MM-DD}
 - Model: Opus 5.5
 - Branch: feature/add-compose-parser
-- Polished: {YYYY-MM-DD}
+- Polished: 2026-11-17
 - Refreshed: 2026-11-17
 
 ## 前提となる issue
 
-- `0002`（完了 2026-11-17）: 解析結果を `services.json` の型に変換するため。
+- `0002`（完了 2026-11-17）: 解析結果を `services.json` の型に変換するため。依存の条件は `internal/spec` の `spec.Condition` を使う。
 
 ## 目的
 
-compose ファイルを読み、試作が対応していた項目を `internal/compose` で解析する。
-docs/design.md の「対応する項目」の前半（試作で対応していた項目）が対象である。
+compose ファイルを読み、docs/design.md の「対応する項目」のうち試作で対応していた項目を、`internal/compose` パッケージで解析する。
+解析結果は、build（0005）がイメージの設定と合成して `services.json` を作るための入力になる。
 
 ## 優先度根拠
 
@@ -24,27 +24,144 @@ build（0005）の入力になる。以降の compose の拡張（0011、0013、
 ## 現状
 
 - `internal/compose` は存在しない。
-- 試作は `poc/ocicompose-poc/build.go` の `composeFile`、`composeService` と、`strOrList`、`envNode`、`dependsNode`、`health`、`dur`、`mergeEnv`、`shellSplit` で解析している。エラーは `must` と `log.Fatal` で即座に終了する。
+- `go.mod` に外部のモジュールへの依存はない。
+- 解析結果の変換先の型は `internal/spec` にある（`spec.Service`、`spec.Health`、`spec.Condition`、`spec.Runner`）。`spec.Health.Test` は「compose の `CMD` と `CMD-SHELL` の形は、書き出す前に実行する引数へ解決しておく」と定めており、この解決は 0005 で行う。
 
 ## 設計方針
 
-- 対象の項目は、`image`、`entrypoint`、`command`、`environment`、`user`、`working_dir`、`depends_on`（リスト形式と、`condition` が `service_started` か `service_healthy` のマップ形式）、`healthcheck`（`test`、`interval`、`timeout`、`start_period`、`disable`）、トップレベルの `x-ocicompose`（`base`、`user`、`privileged`）である。
-- YAML の解析には試作と同じく `gopkg.in/yaml.v3` を使う。
-- エラーは呼び出し元に返し、ファイル名とサービス名を含める。終了コードは呼び出し側が 2 にする（docs/design.md の「終了コード」）。
-- `depends_on` に存在しないサービスを書いた場合と、依存が循環している場合はエラーにする。
-- イメージの設定（`ENTRYPOINT`、`CMD`、`ENV`、`HEALTHCHECK` など）との合成は、イメージを取得したあとでしかできないので、このパッケージでは compose ファイルの値だけを表す型を返す。合成は 0005 で行う。
-- 未対応の項目の警告は 0011 で扱う。この issue では未対応の項目を読み飛ばす。
+### 対象の項目
+
+- サービスの `image`、`entrypoint`、`command`、`environment`、`user`、`working_dir`、`depends_on`、`healthcheck`（`test`、`interval`、`timeout`、`start_period`、`disable`）。
+- トップレベルの `services` と `x-ocicompose`（`base`、`user`、`privileged`）。
+- 上記以外のキーは、トップレベル、サービス、`healthcheck`、`depends_on` のマップ形式の各要素、`x-ocicompose` のどの階層でも読み飛ばす。未対応の項目の警告は 0011 で扱う。
+
+### YAML の読み込み
+
+- YAML のライブラリは `go.yaml.in/yaml/v4` を使う。試作が使っていた `gopkg.in/yaml.v3` は、リポジトリの README で保守の終了が明記されている。`go.yaml.in/yaml/v4` は YAML の組織が保守する後継で、0016 で使う compose-go（v2.17.0）も依存している。同じ用途のライブラリを 2 つ持たないために v4 を選ぶ。
+- ファイル全体を `yaml.Node` として読み、既知のキーを辿って値を取り出す。構造体へ直接読み込む方式は採らない。0011 で未対応の項目を「既知のキーに含まれないもの」として警告するとき、読み飛ばしている箇所に警告を加えるだけで済むようにするためである。
+- アンカーとエイリアスは参照先の値として扱う。マージキー `<<` は YAML 1.1 の merge の意味で展開する（そのマップに明示したキーが優先し、`<<` に列を書いた場合は先の要素が優先する）。compose ファイルでは `x-` の項目にアンカーを置いて共通の設定を流用する書き方が一般的であり、展開しないとその設定が読み飛ばされるためである。
+- 同じマップの中のキーの重複はエラーにする。マージキーで取り込んだキーと明示したキーが同じ名前であることは重複として扱わない。
+- 1 つのファイルに 2 つ目の YAML 文書があればエラーにする。空のファイルと、トップレベルがマップでないファイルもエラーにする。
+
+### 解析結果の型
+
+compose ファイルに書かれた値だけを表す。イメージの設定（`ENTRYPOINT`、`CMD`、`ENV`、`WORKDIR`、`USER`、`HEALTHCHECK`）との合成と、ヘルスチェックの既定値の適用は、イメージを取得したあとでしかできないので 0005 で行う。
+
+```go
+// Project は compose ファイル全体の解析結果である。
+type Project struct {
+	Services []Service  // サービス名の昇順
+	X        XOcicompose // x-ocicompose
+}
+
+type XOcicompose struct {
+	Base       string
+	User       string
+	Privileged bool
+}
+
+type Service struct {
+	Name        string
+	Image       string
+	Entrypoint  []string // nil は省略。長さ 0 の非 nil は空を指定したこと
+	Command     []string // Entrypoint と同じ
+	Environment []EnvVar // ファイルに書いた順
+	User        string
+	WorkingDir  string
+	DependsOn   map[string]spec.Condition
+	Healthcheck *Healthcheck // nil は省略
+}
+
+// EnvVar は environment の 1 要素である。Value が nil なら値なしで書いた変数である。
+type EnvVar struct {
+	Name  string
+	Value *string
+}
+
+type Healthcheck struct {
+	Test        []string      // nil は省略（イメージの HEALTHCHECK を使う）。それ以外は先頭が NONE、CMD、CMD-SHELL のどれか
+	Interval    time.Duration // 0 は省略
+	Timeout     time.Duration // 0 は省略
+	StartPeriod time.Duration // 0 は省略
+}
+```
+
+- 型名とフィールド名は実装時に変えてよいが、上のコメントにある区別（省略と空の指定、値なしと空文字列）は保つ。
+- 公開する関数は `Load(path string) (*Project, error)` と `Parse(data []byte, filename string) (*Project, error)` とする。`Load` はファイルを読んで `Parse` に渡す。`filename` はエラーメッセージに使う。
+
+### 各項目の解析
+
+- スカラーは、YAML のタグによらず書かれた文字列のまま取り出す（`user: 1000` は `"1000"`、`command: [sleep, 10]` は `["sleep", "10"]`）。文字列を期待する位置にマップや列があればエラーにする。null は省略と同じに扱う。
+- サービス名は `^[a-zA-Z0-9][a-zA-Z0-9_.-]*$` に一致しなければエラーにする。サービス名は統合イメージの中のパス `/svc/<サービス名>` と `/etc/hosts` のホスト名に使うので、`..` や `/` を含む名前を通すと rootfs の外を指せるためである。
+- `services` がない場合と、サービスが 1 つもない場合はエラーにする。
+- `image` がない、または空文字列のサービスはエラーにする。
+- `working_dir` は、指定した場合は絶対パスでなければエラーにする。
+- `entrypoint` と `command` は、文字列なら下記の単語分割で列にし、列ならそのまま使う。空文字列と空の列は、空を指定したものとして長さ 0 の非 nil の列にする。
+- 単語分割は、空白（スペース、タブ、改行）で区切り、引用符とバックスラッシュを POSIX sh の規則で解釈する。シングルクォートの中はすべて文字どおり、ダブルクォートの中のバックスラッシュは `$`、`` ` ``、`"`、`\`、改行の前でだけエスケープとして働く。変数展開、コマンド置換、グロブは行わない。閉じていない引用符と、末尾のバックスラッシュはエラーにする。`""` は空文字列の単語 1 つになる。
+- `environment` は次のとおりにする。
+  - 列の形式は、各要素を最初の `=` で名前と値に分ける。`=` を含まない要素は値なし（`Value` が nil）にする。
+  - マップの形式は、値が null の要素を値なしにし、空文字列は空文字列の値にする。
+  - 名前が空の要素と、同じ名前が 2 回出てくる場合はエラーにする。マップの形式でのキーの重複は YAML の読み込みの段階でエラーになるので、列の形式でも同じ扱いに揃える。
+  - 値なしの変数の起動時の扱い（`services.json` への記録、init での値の補完）は 0015 で行う。この issue では区別して保持するだけにする。
+- `depends_on` は次のとおりにする。
+  - 列の形式は、各要素を `service_started` の依存にする。
+  - マップの形式は、`condition` を省略した要素を `service_started` にし、`service_started` と `service_healthy` はそのまま使う。
+  - `service_completed_successfully` の要素は読み飛ばす（依存に含めない）。docs/design.md はこの値を「未対応の項目と同じく警告する」としており、警告は 0011 で加える。
+  - それ以外の `condition` の値はエラーにする。
+  - 存在しないサービスへの依存と、依存の循環（自分自身への依存を含む）はエラーにする。循環のエラーには、循環をなすサービス名の並び（例：`a -> b -> a`）を含める。探索はサービス名の昇順で行い、同じ入力から同じメッセージが出るようにする。
+- `healthcheck` は次のとおりにする。
+  - `test` が文字列なら `["CMD-SHELL", <文字列>]` にする。列なら、先頭が `NONE` で長さが 1、先頭が `CMD` で長さが 2 以上、先頭が `CMD-SHELL` で長さがちょうど 2 のどれかでなければエラーにする。空の列もエラーにする。
+  - `disable: true` は `Test` を `["NONE"]` にする。`disable: true` と `test` を同時に書いた場合はエラーにする。`disable` に真偽値以外を書いた場合もエラーにする。
+  - `interval`、`timeout`、`start_period` は `time.ParseDuration` で解析し、解析できない値と負の値はエラーにする。`0s` は省略と同じに扱う。
+  - 既定値（試作の `interval` 2 秒、`timeout` 5 秒）は 0005 で適用する。
+- `x-ocicompose` の `base` と `user` は文字列、`privileged` は真偽値として読む。`privileged` に真偽値以外を書いた場合はエラーにする。
+
+### エラー
+
+- エラーは呼び出し元に返す。試作のように `log.Fatal` で終了しない。終了コードを 2 にするのは呼び出し側（0005）の役目である（docs/design.md の「終了コード」）。`Load` が返すエラーは、ファイルを読めない場合も含めてすべて「compose ファイルや引数の誤り」にあたる。
+- エラーメッセージは英語で、`<ファイル名>:<行>:<列>: <キーの位置>: <理由>` の形にする。キーの位置は `services.db.healthcheck.interval` のようにトップレベルからのキーをドットでつなぎ、サービス名を含める。行と列は、原因となった YAML のノードの位置を使う。ファイルを読めない場合など、ノードがない場合は行と列を省く。
+- 最初に見つけた誤りで止めて返す。
 
 ## テスト方針
 
-- 単体テスト：各項目の両方の書式（文字列とリスト、リストとマップ）、`shellSplit` の引用符とバックスラッシュ、`depends_on` の未知のサービスと循環のエラー、`healthcheck.disable`。
-- テストの入力は `testdata/` に compose ファイルとして置く。
+- 単体テストで確かめる。モックやスタブは使わない。
+- 正常系の入力は `internal/compose/testdata/` に compose ファイルとして置き、`Load` で読む。異常系の入力は、テストの表に短い YAML を直接書き、`Parse` で読んでよい。
+- 正常系で確かめること:
+  - 全項目を書いたファイルの解析結果が、期待する `Project` と一致する。
+  - `entrypoint` と `command` の文字列と列の両方の形式、省略（nil）と空の指定（長さ 0）の区別。
+  - 単語分割の引用符（シングル、ダブル、空の引用符）とバックスラッシュ。
+  - `environment` の列とマップの両方の形式、値なし（列の `=` なしの要素、マップの null）と空文字列の区別、ファイルに書いた順の保持。
+  - `depends_on` の列とマップの両方の形式、`condition` の省略、`service_completed_successfully` の読み飛ばし。
+  - `healthcheck` の `test` の文字列と列の形式、`disable: true` が `["NONE"]` になること、時間の解析。
+  - スカラーのタグによらない取り出し（数値の `user`、数値を含む `command` の列）。
+  - アンカー、エイリアス、マージキーで共通の設定を流用したファイル。明示したキーがマージキーの値より優先すること。
+  - サービスがサービス名の昇順に並ぶこと。
+  - 未知のキーを読み飛ばすこと。
+- 異常系で確かめること（エラーメッセージにファイル名、行、キーの位置が含まれることも確かめる）:
+  - 空のファイル、トップレベルがマップでないファイル、2 つ目の文書があるファイル、キーの重複。
+  - `services` がない、サービスが 1 つもない、サービス名が規則に合わない、`image` がない。
+  - `working_dir` が相対パス。
+  - 閉じていない引用符、末尾のバックスラッシュ。
+  - `environment` の名前が空、名前の重複。
+  - `depends_on` の未知の `condition`、存在しないサービスへの依存、自分自身への依存、3 つ以上のサービスにまたがる循環（メッセージに `a -> b -> c -> a` の形の並びを含む）。
+  - `healthcheck.test` の不正な列（空、先頭が不明、`NONE` に続く要素、`CMD` だけ、`CMD-SHELL` の要素が 3 つ以上）、`disable` と `test` の同時指定、解析できない時間、負の時間。
+  - 文字列を期待する位置のマップと列、真偽値を期待する位置の文字列。
+- `Load` に存在しないパスを渡した場合のエラー。
 
 ## 完了条件
 
-- `internal/compose` が上記の項目を解析し、誤りをエラーとして返す。
+- `internal/compose` に `Load`、`Parse` と解析結果の型があり、上記の設計方針のとおりに解析し、誤りをエラーとして返す。
+- `go.mod` が `go.yaml.in/yaml/v4` に依存し、`gopkg.in/yaml.v3` に依存していない。
 - 上記の単体テストがあり、`make check` が通る。
 - `make check` を実行した環境（ホストの OS とアーキテクチャ）を `## 解決方法` に書いている。
+- `CHANGELOG.md` の `## develop` の ADD に「compose ファイルの解析を `internal/compose` に実装した」旨のエントリがある。
+- `CODEBASE.md` の「コードの配置」の表に `internal/compose/` がある。
+
+## スコープ外
+
+- イメージの設定との合成、ヘルスチェックの既定値の適用、`services.json` への変換（0005）。
+- 未対応の項目と `service_completed_successfully` の警告、`--strict`（0011）。
+- `env_file`（0013）、`healthcheck.retries`（0014）、値なしの変数の起動時の扱い（0015）、変数展開（0016）、`volumes` の bind（0017）。
 
 ## 解決方法
 
