@@ -27,13 +27,17 @@ docs/design.md の「ホスト用 CLI」と「統合イメージの構造」の�
 
 - `cmd/ocicompose/main.go` の `run` は `version` だけを受け付ける。
 - `internal/embedded.InitBinary` は、埋め込んだイメージ内用バイナリを返す。
-- 試作は `poc/ocicompose-poc/build.go` の `cmdBuild`、`controlLayer`、`resolveInit` と、`poc/ocicompose-poc/daemon.go` の `daemonLoad` で実装している。
+- 0003 で、`internal/compose.Load` が compose ファイルの値だけを表す `compose.Project` を返す予定である。イメージの設定との合成と、ヘルスチェックの既定値の適用は 0003 では行わず、この issue で行う。
 
 ## 設計方針
 
 - オプションは `-f`、`-t`、`--load`、`-o`、`--platform` を実装する。`--pull`、`--interpolate`、`--env-file`、`--bake-binds`、`--strict` はそれぞれの issue で加える。
 - CLI は標準ライブラリの `flag` で実装する。
 - イメージの設定とサービスの起動設定の合成は試作と同じにする（`entrypoint` を上書きしたら `CMD` を捨てる、`environment` をイメージの `ENV` に重ねる、`HEALTHCHECK` を引き継ぐ）。
+- ヘルスチェックは試作と同じく、`compose.Healthcheck` とイメージの `HEALTHCHECK` から次のとおりに決め、`spec.Health` に変換する。
+  - `Test` が nil ならイメージの `HEALTHCHECK` の `Test` を使う。結果が空か先頭が `NONE` ならヘルスチェックをしない（`spec.Service.Health` を nil にする）。
+  - 先頭が `CMD` なら残りの要素を、`CMD-SHELL` なら `["/bin/sh", "-c", <コマンド>]` を `spec.Health.Test` にする。
+  - `interval` は compose の値、イメージの `HEALTHCHECK` の値（0 より大きい場合）、既定値 2 秒の順に決める。`timeout` は compose の値、既定値 5 秒の順に、`start_period` は compose の値、0 の順に決める。
 - 最上位のレイヤーに、`internal/embedded.InitBinary` から得たイメージ内用バイナリと `services.json` を置く。環境変数 `OCICOMPOSE_INIT_BINARY` が設定されていれば、そのファイルを代わりに使う。
 - 試作の `-init` オプションは実装しない。
 - イメージの設定は、`ENTRYPOINT` を `["/.ocicompose/ocicompose", "init", "--"]`、`CMD` と `USER` を空にし、`ENV` と `WORKDIR` を runner イメージから引き継ぎ、`EXPOSE` を全イメージの和にする。
