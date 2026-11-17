@@ -308,7 +308,7 @@ func TestDecodeErrors(t *testing.T) {
 			wantVersionErr: false,
 		},
 		{
-			// encoding/json（v1）は最後の値だけを残して、それより前の値を黙って捨てていた。
+			// 最後の値だけを残して読むと、それより前の値が失われる。
 			name:           "同じキーが重複している",
 			input:          `{"schemaVersion": 1, "services": [{"name": "db", "root": "/svc/db", "argv": [], "env": [], "workDir": "/x", "workDir": "/y"}], "runner": {}}`,
 			wantVersionErr: false,
@@ -329,7 +329,7 @@ func TestDecodeErrors(t *testing.T) {
 			wantVersionErr: false,
 		},
 		{
-			// null は空文字列として扱い、未知の条件としてエラーにする。
+			// null は空文字列として読むので、未知の条件としてエラーになる。
 			name:           "dependsOn の値が null である",
 			input:          `{"schemaVersion": 1, "services": [{"name": "app", "root": "/svc/app", "argv": [], "env": [], "dependsOn": {"db": null}}], "runner": {}}`,
 			wantVersionErr: false,
@@ -340,14 +340,15 @@ func TestDecodeErrors(t *testing.T) {
 			wantVersionErr: false,
 		},
 		{
-			// encoding/json（v1）は不正なバイトを U+FFFD に置き換えて、エラーにしなかった。
+			// U+FFFD に置き換えて読むと、書いた値と異なる値になる。
 			name:           "文字列に UTF-8 として不正なバイトが含まれる",
 			input:          "{\"schemaVersion\": 1, \"services\": [{\"name\": \"a\xff\", \"root\": \"/svc/a\", \"argv\": [], \"env\": []}], \"runner\": {}}",
 			wantVersionErr: false,
 		},
 		{
-			// 0025 の再現手順の入力である。大文字と小文字の違い、キーの重複、未知の条件をすべて含む。
-			// "SCHEMAVERSION" は schemaVersion として扱わないので、版がない場合としてエラーになる。
+			// issue 0025 の再現手順の入力である。大文字と小文字の違い、キーの重複、未知の条件を含む。
+			// "SCHEMAVERSION" は schemaVersion として扱わないので、版の検査の時点で、版がない場合としてエラーになる。
+			// 大文字と小文字の違い、キーの重複、未知の条件それぞれの検査は、ほかの場合で確かめる。
 			name:           "大文字と小文字の違い、重複、未知の条件を同時に含む",
 			input:          `{"SCHEMAVERSION":1,"Services":[{"NAME":"db","root":"/svc/db","argv":[],"env":[],"WorkDir":"/x","workdir":"/y","dependsOn":{"a":"bogus"}}],"runner":{}}`,
 			wantVersionErr: true,
@@ -509,8 +510,11 @@ func TestDurationJSON(t *testing.T) {
 	}
 }
 
-// TestMarshalRejectsInvalidValues は、Decode が読めない、または値の変わる services.json になる Spec の書き出しをエラーにすることを確かめる。
-// build の時点でエラーにして、起動時に init が止まる統合イメージや、compose に書いた値と違う値を持つ統合イメージを作らないためである。
+// TestMarshalRejectsInvalidValues は、次の Spec の書き出しがエラーになることを確かめる。
+//   - 負の時間、または未知の依存の条件を持つ。書き出すと Decode が読めず、起動時に init が止まる統合イメージになる
+//   - UTF-8 として不正なバイト列を含む。U+FFFD に置き換えて書き出すと、compose に書いた値と異なる値が統合イメージに入る
+//
+// どちらも build の時点でエラーにする。
 func TestMarshalRejectsInvalidValues(t *testing.T) {
 	cases := []struct {
 		name string
@@ -543,7 +547,7 @@ func TestMarshalRejectsInvalidValues(t *testing.T) {
 
 // TestMarshalNilSlices は、argv と env が nil の Spec を書き出すと空の配列 [] になり、
 // それを読み込むと空のスライス（nil ではない）になることを確かめる。
-// 0025 で encoding/json/v2 に移したことにより、0002 の null から変わった動作である。
+// issue 0002 の実装（encoding/json v1）は null を書き出していた。issue 0025 で encoding/json/v2 に移し、[] に変えた。
 func TestMarshalNilSlices(t *testing.T) {
 	s := &Spec{
 		SchemaVersion: SchemaVersion,
@@ -587,7 +591,7 @@ func TestMarshalNilServices(t *testing.T) {
 }
 
 // TestMarshalOmitsEmptyDependsOn は、nil ではない空の DependsOn のキーが出力に含まれないことを確かめる。
-// dependsOn のタグを omitzero ではなく omitempty にした理由にあたる性質である。
+// dependsOn のタグを omitempty にした理由はこの性質である。omitzero では、空のマップが {} として書き出される。
 func TestMarshalOmitsEmptyDependsOn(t *testing.T) {
 	s := omittedSpec()
 	s.Services[0].DependsOn = map[string]Condition{}
@@ -657,7 +661,7 @@ func TestConditionJSON(t *testing.T) {
 }
 
 // TestConditionUnmarshalNonString は、文字列でない値の Condition の読み込みがエラーになることを確かめる。
-// null は空文字列として扱うので、未知の条件としてエラーになる。
+// null は空文字列として読むので、未知の条件としてエラーになる。
 func TestConditionUnmarshalNonString(t *testing.T) {
 	for _, in := range []string{`null`, `1`, `true`, `["service_started"]`, `{}`} {
 		var c Condition
@@ -668,7 +672,7 @@ func TestConditionUnmarshalNonString(t *testing.T) {
 }
 
 // TestConditionErrorMessage は、未知の条件のエラーメッセージに、読んだ値と受け入れる 2 つの値が含まれることを確かめる。
-// どの値をどう直せばよいかを、エラーメッセージから判断できるようにするためである。
+// 利用者がメッセージだけから修正後の値を決められるようにするためである。
 func TestConditionErrorMessage(t *testing.T) {
 	var c Condition
 	unmarshalErr := c.UnmarshalJSON([]byte(`"bogus"`))
