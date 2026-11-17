@@ -56,5 +56,20 @@ init と run の動作は Linux のコンテナの中でしか確かめられな
 - CODEBASE.md に `make e2e` の使い方を書いている。
 - CHANGELOG.md の `## develop` に `ADD` として例と E2E テストを記載している。
 
+## 判断待ち
+
+- Q1: 0018 で `--pull missing` が既定になったあとも、レジストリから取得する経路（Docker Hub の接続先を `registry-1.docker.io` に書き換える処理を含む）を E2E テストで通すために、`--pull always` でビルドする場合を加えるか。
+  - 前提: 0018 の前は、接頭辞なしの参照（`mysql:8.0` など）は常にレジストリから取得するので、この E2E テストはレジストリの経路を通る。0018 のあとは、手元の Docker に同じイメージがあればそれを使うので、レジストリの経路を通るかどうかが手元の状態で変わる。
+  - A（推奨）：0018 で、`--pull always` でビルドする場合を E2E テストに加える。既定の `missing` のビルドはそのまま残す。
+  - B：加えない。レジストリの経路は、手元の Docker にイメージがない場合だけ通る。
+  - 影響: 0018 のテスト方針と、この issue の設計方針（0018 で加える観点の一覧）。
+  - 回答:
+- Q2: 0004 と 0005 が E2E テストで確かめるとした `docker-daemon:` での取得と `--load` を、この issue の観点に含めるか。
+  - 前提: 現在の設計方針の「確かめる観点」には、この 2 つがない。0018 の前は、接頭辞なしの参照をレジストリから取得するので、手元で `docker build` した `examples/runner-debian` のイメージを `x-ocicompose.base` に書くには `docker-daemon:` を使う必要がある。統合イメージを `docker run` するには、`--load` か `-o` と `docker load` が必要である。
+  - A（推奨）：含める。`examples/mysql-redis/compose.yml` の `x-ocicompose.base` に `docker-daemon:<runner-debian のタグ>` を書き、`make e2e` は `--load` でビルドする。0018 で接頭辞なしの参照がローカルの Docker を探すようになったあとも、`docker-daemon:` の経路を確かめるために、この書き方を残す。
+  - B：含めない。`docker-daemon:` と `--load` を確かめる issue を別に起票する。
+  - 影響: 設計方針（確かめる観点、`examples/mysql-redis/compose.yml` の書き方、`make e2e` のビルドのオプション）、完了条件。
+  - 回答:
+
 ## 解決方法
 
