@@ -216,4 +216,4 @@ type Healthcheck struct {
 
 - ブランチ：`feature/add-compose-parser`
 - PR：https://github.com/Yasushi/ocicompose/pull/5
-- マージコミット：未マージ（マージ後に追記する）
+- マージコミット：`6187835`（`0003 compose ファイルを試作の範囲で解析する (#5)`）
