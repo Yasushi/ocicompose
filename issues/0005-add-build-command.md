@@ -2,7 +2,7 @@
 
 - Priority: High
 - Created: 2026-11-16
-- Completed: {YYYY-MM-DD}
+- Completed: 2026-11-18
 - Model: Opus 5.5
 - Branch: feature/add-build-command
 - Polished: 2026-11-17
@@ -147,3 +147,96 @@ docs/design.md の「ホスト用 CLI」と「統合イメージの構造」の�
 
 ## 解決方法
 
+ホスト用 CLI に `build` サブコマンドを実装した。
+compose ファイルのイメージを取得して平坦化し、統合イメージを組み立てて、`-o` で tar に書き出すか `--load` で Docker に読み込む。
+実装中に、`CMD-SHELL` のヘルスチェックを実行するシェルの設計方針を変えた（後述）。
+完了条件はすべて満たした。
+ただし、`--load` で実際に Docker へ読み込めることは、完了条件のとおり 0009 で確かめる。
+
+### 変更したファイル
+
+- `cmd/ocicompose/main.go`：`build` の振り分け、終了コード `exitFailure`（1）、使い方の文字列
+- `cmd/ocicompose/build.go`：引数の解析（`parseBuildArgs`、`parsePlatform`）、全体の流れ（`build`）、イメージ内用バイナリの読み込み（`loadInitBinary`）、`-o` の書き出し（`writeOutput`）、`--load`（`dockerLoad`）
+- `cmd/ocicompose/service.go`：サービスの起動設定の合成（`serviceSpec`、`serviceArgv`、`serviceEnv`、`serviceHealth`）
+- `internal/image/assemble.go`：統合イメージの組み立て（`Assemble`）と制御用のレイヤー
+- `internal/embedded/embedded.go`：アーキテクチャから ELF のマシンの種類への対応（`ELFMachine`）
+- `internal/spec/spec.go`：`SvcDir` と `ServiceRoot`
+- `internal/compose/compose.go`：ヘルスチェックの `Test` の先頭の値を `HealthTestNone`、`HealthTestCmd`、`HealthTestCmdShell` として公開した
+- `cmd/ocicompose/build_test.go`、`internal/embedded/embedded_test.go`：テスト
+- `CHANGELOG.md`：`## develop` の ADD にエントリを追加した
+- `CODEBASE.md`：「コードの配置」の表の `cmd/ocicompose/` と `internal/image/` の説明、アーキテクチャを書いている箇所、終了コードの記述
+- `docs/design.md`：統合イメージの設定で `HEALTHCHECK` と `STOPSIGNAL` を空にすること、ヘルスチェックの時間の引き継ぎと既定値、`CMD-SHELL` を実行するシェル
+
+### 組み立てを置いたパッケージ
+
+統合イメージの組み立ては `internal/image` に置いた。
+docs/design.md の「リポジトリの構成」が、`internal/image` を「イメージの取得、平坦化、統合イメージの組み立て」のパッケージとしているためである。
+引数の解析、サービスの起動設定の合成、書き出しは `cmd/ocicompose` に置いた。
+起動設定の合成は compose の値とイメージの設定の両方に依存するので、`internal/compose` にも `internal/image` にも置かなかった。
+
+### 設計方針から変えた点
+
+`CMD-SHELL` のヘルスチェックを、サービスのイメージの `SHELL` で実行するようにした。`SHELL` がなければ `/bin/sh -c` で実行する。
+当初の設計方針は、常に `/bin/sh -c` で実行するものだった。
+Docker Engine は `CMD-SHELL` をコンテナの `SHELL` で実行する（moby の `daemon/health.go` の `getShell`）。
+当初の方針のままでは、`SHELL` で `pipefail` を指定したイメージや `/bin/sh` を持たないイメージで、ヘルスチェックの結果が Docker と異なる。
+コードレビューの指摘を受け、ユーザーの判断で変えた。
+設計方針とテスト方針の記述は、変えたあとの内容に直してある。
+
+### 設計方針にない扱い
+
+- イメージの `HEALTHCHECK` の時間が負の場合は、0 と同じく未指定として扱う。負の時間は `spec.Marshal` がエラーにするためである。
+- `CMD` と `CMD-SHELL` のあとに要素がないイメージの `HEALTHCHECK` は、終了コード 1 のエラーにする。
+- `-o` の一時ファイルは、`os.CreateTemp` ではなく、パーミッション 0666 を指定して作る。`os.CreateTemp` は 0600 で作るので、rename したあとの書き出し先が umask に従わないためである。rename の前に `Sync` する。
+- 最初のシグナルで中断したら、シグナルの受信をやめる。`Flatten` は `context.Context` を受け取らず、サービスの切れ目でしか中断しない。受信を続けると、その間の 2 回目以降のシグナルが無視され、プロセスを止められなくなる。
+- イメージ内用バイナリの読み込みと検査は、イメージを取得する前に行う。その誤りは入力のイメージと無関係に判定できるためである。
+
+### コードレビューを受けて変えた点
+
+実装のあと、`/code-review high` でレビューした。
+指摘は 11 件あり、8 件に対応した。1 件は設計方針を変えて対応し、2 件は見送った。
+
+対応した指摘：
+
+- 2 回目以降のシグナルが無視されていた。最初のシグナルのあとに受信をやめるようにした。
+- `-o` の一時ファイルを、`Sync` せずに rename していた。
+- アーキテクチャから ELF のマシンの種類への対応が `embedded.SupportedArchs` と別に書かれていた。`internal/embedded` に移し、要素の一致をテストで確かめるようにした。
+- イメージ内用バイナリの誤りを、すべての取得と平坦化のあとに判定していた。
+- ヘルスチェックの `Test` の先頭の値を、`internal/compose` と二重に定義していた。
+- `/svc` を文字列リテラルで書いていた。
+- docs/design.md に、`HEALTHCHECK` と `STOPSIGNAL` を空にすることと、時間の引き継ぎが書かれていなかった。
+- 書き出しの途中で失敗したときに一時ファイルを消す経路を、テストが通っていなかった。
+
+設計方針を変えて対応した指摘：
+
+- `CMD-SHELL` のヘルスチェックを、イメージの `SHELL` に関係なく `/bin/sh -c` で実行していた（前述）。
+
+見送った指摘：
+
+- `-o` と `--load` を両方指定すると、統合イメージを `tarball.Write` で 2 回直列化する。
+- 複数のサービスや runner が同じ参照のイメージを使う場合も、使う回数だけ取得する。
+
+どちらも効率だけの問題である。実際のイメージで問題になることを確かめてから扱う。
+
+### 検証の結果と未確認の経路
+
+- `make check` が通った。実行環境は macOS（Darwin arm64）、Go 1.27.4 である。
+- テスト方針に挙げた項目は、`cmd/ocicompose` の結合テストで確かめた。テスト方針にない項目のうち、次の項目にもテストがある。
+  - `CMD-SHELL` を、イメージの `SHELL` で実行することと、`SHELL` がなければ `/bin/sh -c` で実行すること
+  - `--platform linux/arm64/v8` で、設定ファイルの `variant` が `v8` になること
+  - `-o` で書き出したファイルのパーミッションが umask に従うこと
+  - rename に失敗したときに一時ファイルが残らないこと
+  - イメージ内用バイナリの誤りでは、イメージを取得しないこと
+  - イメージの `HEALTHCHECK` が不正な場合に終了コード 1 になること
+  - `-h` と `--help` で、使い方を標準出力に書いて終了コード 0 になること
+- `OCICOMPOSE_INIT_BINARY` がなく埋め込みもない場合のテストは、イメージ内用バイナリを埋め込んでいない状態で通した。`make build` で埋め込んだ状態では、このテストが skip されることも確かめた。
+- 次の経路は未確認である。
+  - 2 回目のシグナルでプロセスが止まること。テストがない。
+  - `--load` と `docker-daemon:` の経路。E2E テスト（0009）で確かめる。
+  - `make build` で作った配布用のバイナリで `build` を実行すること。実行していない。
+
+### PR とマージコミット
+
+- ブランチ：`feature/add-build-command`
+- PR：https://github.com/Yasushi/ocicompose/pull/7
+- マージコミット：`8352bd6`（`0005 統合イメージを組み立てる build サブコマンドを実装する (#7)`）
