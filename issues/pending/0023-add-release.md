@@ -6,11 +6,12 @@
 - Model: Opus 5.5
 - Branch: feature/add-release
 - Polished: {YYYY-MM-DD}
+- Refreshed: 2026-11-18
 
 ## 前提となる issue
 
 - `0001`（pending）: CI の構成にリリースのワークフローを加えるため。
-- `0005`（open）: 配布する build サブコマンドを持たせるため。
+- `0005`（完了 2026-11-18）: 配布する build サブコマンドを持たせるため。
 
 ## 目的
 
