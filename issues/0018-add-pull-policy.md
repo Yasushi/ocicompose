@@ -6,10 +6,11 @@
 - Model: Opus 5.5
 - Branch: feature/add-pull-policy
 - Polished: {YYYY-MM-DD}
+- Refreshed: 2026-11-18
 
 ## 前提となる issue
 
-- `0004`（open）: イメージの取得処理を変えるため。
+- `0004`（完了 2026-11-18）: イメージの取得処理を変えるため。
 - `0005`（open）: build にオプションを加えるため。
 
 ## 目的
@@ -23,7 +24,8 @@ docker compose と同じ解決順にするための変更である。`docker-dae
 
 ## 現状
 
-- 0004 では、接頭辞なしの参照をレジストリから取得する予定である。
+- `internal/image` の `Fetcher.Fetch` は、接頭辞なしの参照を常にレジストリから取得し、作業ディレクトリの下の tar に書き出してから読む。ローカルの Docker は探さない。
+- `docker-daemon:` の参照は、`docker save --platform <対象のプラットフォーム>` で作業ディレクトリの下の tar に書き出してから読む。
 
 ## 設計方針
 
