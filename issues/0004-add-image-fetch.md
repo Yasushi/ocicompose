@@ -2,7 +2,7 @@
 
 - Priority: High
 - Created: 2026-11-16
-- Completed: {YYYY-MM-DD}
+- Completed: 2026-11-18
 - Model: Opus 5.5
 - Branch: feature/add-image-fetch
 - Polished: 2026-11-17
@@ -149,3 +149,53 @@ func Flatten(img v1.Image, prefix, workDir string) (v1.Layer, error)
 
 ## 解決方法
 
+`internal/image` に、イメージの取得（`Fetcher.Fetch`）と平坦化（`Flatten`）を実装した。
+API は設計方針の案のままである。
+平坦化には `mutate.Extract` を使っていない。
+代わりに、レイヤーの tar を 2 回読んで平坦化する。
+
+### 変更したファイル
+
+- `internal/image/fetch.go`：`Fetcher`、`Fetch`、3 種類の参照の取得、プラットフォームの確認、Docker Hub の接続先を書き換える `hubTransport`
+- `internal/image/flatten.go`：`Flatten`
+- `internal/image/image_test.go`、`internal/image/flatten_test.go`、`internal/image/fetch_test.go`：単体テスト
+- `go.mod`、`go.sum`：`github.com/google/go-containerregistry` v0.22.1 を追加した
+- `CHANGELOG.md`：`## develop` の ADD にエントリを追加した
+- `CODEBASE.md`：「コードの配置」の表に `internal/image/` を追加した
+
+### 平坦化の手順と、tar を 2 回読む理由
+
+1. 上のレイヤーから順に tar のヘッダーだけを読む。最終的なファイルシステムに残る項目を、レイヤーの添字と tar の中の順番で記録する（`resolve`）。
+2. 残る項目を検査する（`validate`）。
+3. 土台のレイヤーから順に tar をもう一度読み、記録した項目を書き出す（`writeFlattened`）。ハードリンクの項目は、ハードリンク以外のすべての項目のあとに書く。
+
+tar を 2 回読むのは、項目の中身をメモリに持たないためである。
+出力の順序は、レイヤーの添字と tar の中の順番だけで決まる。
+マップの走査順には依存しない。
+
+### 設計方針にない扱い
+
+設計方針に書いていない扱いを 6 つ加えた。
+
+tar の展開（docker のレイヤーの適用）と同じ結果にするための扱い：
+
+- 上のレイヤーのディレクトリではない項目は、下のレイヤーの同じ名前のディレクトリの下の項目を隠す。tar の展開では、ディレクトリではない項目が既存のディレクトリを置き換えるためである。
+- 同じレイヤーに同じ名前の項目が複数ある場合は、後の項目を残す。
+- PAX のグローバルヘッダー（`tar.TypeXGlobalHeader`）は項目として扱わず、出力しない。
+
+展開できない入力をエラーにするための扱い：
+
+- 最終的なファイルシステムで、項目の祖先にディレクトリではない項目がある場合はエラーにする（例：下のレイヤーのファイル `p` と上のレイヤーの `p/q`）。この tar は展開できないためである。
+- 名前が `.wh.` だけの whiteout はエラーにする。
+
+`docker save` の呼び出し：
+
+- `docker save` には参照の前に `--` を渡す。`-` で始まる参照を、オプションとして解釈させないためである。
+
+### 検証の結果と未確認の経路
+
+- `make check` が通った。実行環境は macOS（Darwin arm64）、Go 1.27.4 である。
+- テスト方針に挙げた項目は、単体テストで確かめた。設計方針にない扱いのうち、次の 4 つにもテストがある。ディレクトリではない項目による隠蔽、同じレイヤーの重複、祖先がディレクトリではない項目、PAX のグローバルヘッダー。
+- `docker save` で実際に読む経路と、レジストリから取得する経路（Docker Hub の接続先の書き換えを含む）は未確認である。どちらも E2E テスト（0009）で確かめる。
+
+PR とマージコミット：未作成
