@@ -6,10 +6,11 @@
 - Model: Opus 5.5
 - Branch: feature/add-bake-binds
 - Polished: {YYYY-MM-DD}
+- Refreshed: 2026-11-18
 
 ## 前提となる issue
 
-- `0004`（open）: 焼き込みのレイヤーを平坦化したレイヤーの上に置くため。
+- `0004`（完了 2026-11-18）: 焼き込みのレイヤーを平坦化したレイヤーの上に置くため。
 - `0005`（open）: build にオプションを加えるため。
 - `0009`（open）: 焼き込んだ初期化スクリプトの実行を E2E テストで確かめるため。
 - `0011`（open）: `--bake-binds` なしの bind を警告するため。
