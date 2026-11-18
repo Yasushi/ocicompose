@@ -65,8 +65,9 @@ mise を有効にしたシェル（`mise activate`）で実行するか、`mise 
 イメージ内用バイナリを埋め込まずにビルドしたホスト用 CLI では、`embedded.InitBinary` が `embedded.ErrNotEmbedded` を返す。
 `internal/embedded` のテストは、埋め込んでいない状態（`ErrNotEmbedded` を返す）と埋め込んだ状態（ELF 形式のバイナリを返す）の両方を正常として扱う。
 
-対象のアーキテクチャは、`internal/embedded.SupportedArchs` と Makefile の `INIT_ARCHS` の 2 箇所に書いている。
-アーキテクチャを増減するときは、両方を同時に変える。
+対象のアーキテクチャは、`internal/embedded` の `SupportedArchs` と `elfMachines`（アーキテクチャから ELF のマシンの種類への対応）、Makefile の `INIT_ARCHS` の 3 箇所に書いている。
+アーキテクチャを増減するときは、3 箇所を同時に変える。
+`SupportedArchs` と `elfMachines` の要素が一致することは、`internal/embedded` のテストで確かめる。
 
 ## バージョン文字列
 

@@ -688,6 +688,8 @@ func TestBuildErrors(t *testing.T) {
 		args       []string
 		wantCode   int
 		wantStderr string
+		// notStderr は、標準エラー出力に含まれてはならない文字列である。空なら確かめない。
+		notStderr string
 	}{
 		// 終了コード 2：引数の誤り。
 		{name: "-t がない", compose: okCompose, args: []string{"-o", "{out}"},
@@ -749,20 +751,26 @@ func TestBuildErrors(t *testing.T) {
 				}
 				t.Setenv(envInitBinary, p)
 			},
-			args: []string{"-t", "example/it:1", "-o", "{out}"}, wantCode: exitFailure, wantStderr: "is not an ELF binary"},
+			args: []string{"-t", "example/it:1", "-o", "{out}"}, wantCode: exitFailure, wantStderr: "is not an ELF binary",
+			// イメージ内用バイナリの誤りは、イメージを取得する前に判定する。
+			notStderr: "fetching"},
 		{name: "OCICOMPOSE_INIT_BINARY のマシンの種類が対象の arch と一致しない", compose: okCompose,
 			setup: func(t *testing.T, e *buildEnv) {
 				writeTestImage(t, e.src, "svc.tar", linuxAmd64, v1.Config{Cmd: []string{"/bin/svc"}})
 				t.Setenv(envInitBinary, writeFakeInit(t, e.src, elf.EM_AARCH64))
 			},
 			args:     []string{"-t", "example/it:1", "-o", "{out}", "--platform", "linux/amd64"},
-			wantCode: exitFailure, wantStderr: "is built for EM_AARCH64, but the target is linux/amd64"},
+			wantCode: exitFailure, wantStderr: "is built for EM_AARCH64, but the target is linux/amd64",
+			// イメージ内用バイナリの誤りは、イメージを取得する前に判定する。
+			notStderr: "fetching"},
 		{name: "OCICOMPOSE_INIT_BINARY が存在しない", compose: okCompose,
 			setup: func(t *testing.T, e *buildEnv) {
 				writeTestImage(t, e.src, "svc.tar", linuxAmd64, v1.Config{Cmd: []string{"/bin/svc"}})
 				t.Setenv(envInitBinary, filepath.Join(e.src, "missing-init"))
 			},
-			args: []string{"-t", "example/it:1", "-o", "{out}"}, wantCode: exitFailure, wantStderr: "read OCICOMPOSE_INIT_BINARY"},
+			args: []string{"-t", "example/it:1", "-o", "{out}"}, wantCode: exitFailure, wantStderr: "read OCICOMPOSE_INIT_BINARY",
+			// イメージ内用バイナリの誤りは、イメージを取得する前に判定する。
+			notStderr: "fetching"},
 		{name: "OCICOMPOSE_INIT_BINARY がなく埋め込みもない", compose: okCompose,
 			setup: func(t *testing.T, e *buildEnv) {
 				// make build で埋め込んだ状態では、このケースは起きない。
@@ -773,7 +781,9 @@ func TestBuildErrors(t *testing.T) {
 				t.Setenv(envInitBinary, "")
 			},
 			args:     []string{"-t", "example/it:1", "-o", "{out}", "--platform", "linux/amd64"},
-			wantCode: exitFailure, wantStderr: "build ocicompose with `make build`, or set OCICOMPOSE_INIT_BINARY"},
+			wantCode: exitFailure, wantStderr: "build ocicompose with `make build`, or set OCICOMPOSE_INIT_BINARY",
+			// イメージ内用バイナリの誤りは、イメージを取得する前に判定する。
+			notStderr: "fetching"},
 		// 終了コード 1：書き出しの失敗。書き出し先のディレクトリが存在しない。
 		{name: "-o のディレクトリが存在しない", compose: okCompose,
 			args:     []string{"-t", "example/it:1", "-o", "{out}/../missing/image.tar"},
@@ -804,6 +814,9 @@ func TestBuildErrors(t *testing.T) {
 			if !strings.Contains(stderr, tc.wantStderr) {
 				t.Errorf("標準エラー出力に %q が含まれていない: %q", tc.wantStderr, stderr)
 			}
+			if tc.notStderr != "" && strings.Contains(stderr, tc.notStderr) {
+				t.Errorf("標準エラー出力に %q が含まれている: %q", tc.notStderr, stderr)
+			}
 			// 失敗したときは、-o の書き出し先にも、その一時ファイルにも、何も残さない。
 			entries, err := os.ReadDir(e.out)
 			if err != nil {
@@ -813,5 +826,40 @@ func TestBuildErrors(t *testing.T) {
 				t.Errorf("失敗したのに、書き出し先のディレクトリに %d 個の項目が残っている（先頭は %s）", len(entries), entries[0].Name())
 			}
 		})
+	}
+}
+
+// TestBuildOutputRenameFailure は、統合イメージを一時ファイルに書き終えたあとの rename に失敗した場合に、
+// 終了コード 1 で終わり、一時ファイルを消すことを確かめる。
+// 書き出し先に空でないディレクトリを指定すると、ファイルをディレクトリの名前へ rename できないので、書き出しの最後の段階で失敗する。
+func TestBuildOutputRenameFailure(t *testing.T) {
+	e := newBuildEnv(t)
+	writeTestImage(t, e.src, "svc.tar", linuxAmd64, v1.Config{Cmd: []string{"/bin/svc"}})
+	composePath := writeCompose(t, e.src, "services:\n  only:\n    image: docker-archive:svc.tar\n")
+	out := filepath.Join(e.out, "image.tar")
+	if err := os.MkdirAll(filepath.Join(out, "keep"), 0o750); err != nil {
+		t.Fatalf("書き出し先のディレクトリを作れなかった: %v", err)
+	}
+
+	code, stdout, stderr := e.runBuildCmd(t, "-f", composePath, "-t", "example/it:1", "-o", out, "--platform", "linux/amd64")
+	if code != exitFailure {
+		t.Errorf("終了コードが %d、期待値は %d。標準エラー出力: %s", code, exitFailure, stderr)
+	}
+	checkOutput(t, "標準出力", stdout, "")
+	checkOutput(t, "標準エラー出力", stderr, "write "+out)
+	// 書き出し先のディレクトリの隣に一時ファイルが残らず、書き出し先のディレクトリの中身も変わらない。
+	entries, err := os.ReadDir(e.out)
+	if err != nil {
+		t.Fatalf("書き出し先の親ディレクトリを読めなかった: %v", err)
+	}
+	if got := len(entries); got != 1 || entries[0].Name() != "image.tar" {
+		names := make([]string, 0, got)
+		for _, en := range entries {
+			names = append(names, en.Name())
+		}
+		t.Errorf("書き出し先の親ディレクトリの項目が %q、期待値は image.tar だけ", names)
+	}
+	if _, err := os.Stat(filepath.Join(out, "keep")); err != nil {
+		t.Errorf("書き出し先のディレクトリの中身が失われた: %v", err)
 	}
 }

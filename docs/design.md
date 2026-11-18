@@ -130,7 +130,7 @@ ocicompose version
 
 - `image`、`entrypoint`、`command`、`environment`、`user`、`working_dir`
 - `depends_on`（リスト形式と、`condition` が `service_started` または `service_healthy` のマップ形式）
-- `healthcheck`（`test`、`interval`、`timeout`、`start_period`、`disable`）。`test` を省略した場合は、イメージの `HEALTHCHECK` を使う。
+- `healthcheck`（`test`、`interval`、`timeout`、`start_period`、`disable`）。`test`、`interval`、`timeout`、`start_period` は項目ごとに、省略した場合はイメージの `HEALTHCHECK` の値を使う。Docker Engine と同じ扱いである。どちらにもない時間は、`interval` を 2 秒、`timeout` を 5 秒、`start_period` を 0 にする。Docker の既定値（30 秒）より短くし、準備完了までの時間を縮めるためである。
 
 本番実装では、次の3つを加える。
 また、`environment` に値なしで書いた変数の意味を、「起動時の環境変数」の節で述べるとおりに定める。
@@ -306,6 +306,7 @@ docker CLI と同じ接続先を使えば、docker 向けに書いた送信先�
 
 - `ENTRYPOINT` は `["/.ocicompose/ocicompose", "init", "--"]`、`CMD` は空にする。
 - `USER` は空（root）にする。init が root で起動する必要があるためである。runner イメージの `USER` は、テストコマンドのユーザーとして `services.json` に移す。
+- `HEALTHCHECK` と `STOPSIGNAL` は空にする。runner イメージの `HEALTHCHECK` を残すと、Docker が統合イメージのコンテナで runner のヘルスチェックを実行するためである。init は SIGTERM と SIGINT で停止の処理に入るので、runner イメージの `STOPSIGNAL` を残すと `docker stop` で init が止まらないためである。
 - `ENV` と `WORKDIR` は runner イメージのものを引き継ぐ。
 - `EXPOSE` は、runner イメージと全サービスのイメージのものを合わせる。
 - ラベル `io.ocicompose.services`（サービス名の一覧）と `io.ocicompose.version`（ビルドした ocicompose のバージョン）を付ける。

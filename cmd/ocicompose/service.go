@@ -23,14 +23,6 @@ const (
 	defaultHealthStartPeriod = 0
 )
 
-// ヘルスチェックの Test の先頭に置く値である。意味は compose.Healthcheck.Test のとおりである。
-// イメージの HEALTHCHECK も同じ形で設定ファイルに入る。
-const (
-	healthNone     = "NONE"
-	healthCmd      = "CMD"
-	healthCmdShell = "CMD-SHELL"
-)
-
 // serviceSpec は、サービスのイメージの設定 cfg と compose の値 svc から、services.json の 1 サービス分の起動設定を作る。
 //
 // 返すエラーのうち、Argv が空になるものは usageError で包む。compose ファイルで command か entrypoint を指定すれば直せるためである。
@@ -47,7 +39,7 @@ func serviceSpec(svc *compose.Service, cfg *v1.Config) (spec.Service, error) {
 	}
 	return spec.Service{
 		Name:      svc.Name,
-		Root:      "/svc/" + svc.Name,
+		Root:      spec.ServiceRoot(svc.Name),
 		Argv:      argv,
 		Env:       serviceEnv(cfg.Env, svc.Environment),
 		WorkDir:   cmp.Or(svc.WorkingDir, cfg.WorkingDir),
@@ -130,21 +122,21 @@ func serviceHealth(c *compose.Healthcheck, img *v1.HealthConfig) (*spec.Health, 
 		timeout = firstPositive(c.Timeout, timeout)
 		startPeriod = firstPositive(c.StartPeriod, startPeriod)
 	}
-	if len(test) == 0 || test[0] == healthNone {
+	if len(test) == 0 || test[0] == compose.HealthTestNone {
 		return nil, nil
 	}
 
 	var argv []string
 	switch test[0] {
-	case healthCmd:
+	case compose.HealthTestCmd:
 		argv = slices.Clone(test[1:])
-	case healthCmdShell:
+	case compose.HealthTestCmdShell:
 		if len(test) > 1 {
 			argv = []string{"/bin/sh", "-c", strings.Join(test[1:], " ")}
 		}
 	default:
 		return nil, fmt.Errorf("invalid healthcheck test %q: the first element must be %s, %s, or %s",
-			test, healthNone, healthCmd, healthCmdShell)
+			test, compose.HealthTestNone, compose.HealthTestCmd, compose.HealthTestCmdShell)
 	}
 	if len(argv) == 0 {
 		return nil, fmt.Errorf("invalid healthcheck test %q: no command after %s", test, test[0])

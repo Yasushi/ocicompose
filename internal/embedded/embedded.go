@@ -13,6 +13,7 @@
 package embedded
 
 import (
+	"debug/elf"
 	"embed"
 	"errors"
 	"fmt"
@@ -27,7 +28,25 @@ import (
 var files embed.FS
 
 // SupportedArchs は、イメージ内用バイナリを埋め込む対象のアーキテクチャ（GOARCH の値）である。
+// 要素を増減するときは、elfMachines と Makefile の INIT_ARCHS も同時に変える。
 var SupportedArchs = []string{"amd64", "arm64"}
+
+// elfMachines は、SupportedArchs の各アーキテクチャから、そのアーキテクチャ向けの ELF のマシンの種類への対応である。
+// SupportedArchs と同じアーキテクチャを持つことを、テストで確かめる。
+var elfMachines = map[string]elf.Machine{
+	"amd64": elf.EM_X86_64,
+	"arm64": elf.EM_AARCH64,
+}
+
+// ELFMachine は、指定したアーキテクチャ（GOARCH の値）向けのバイナリの ELF のマシンの種類を返す。
+// SupportedArchs にないアーキテクチャは ErrUnsupportedArch を返す。
+func ELFMachine(arch string) (elf.Machine, error) {
+	m, ok := elfMachines[arch]
+	if !ok || !slices.Contains(SupportedArchs, arch) {
+		return 0, fmt.Errorf("%w: %s", ErrUnsupportedArch, arch)
+	}
+	return m, nil
+}
 
 // ErrUnsupportedArch は、対象外のアーキテクチャを指定したことを示す。
 var ErrUnsupportedArch = errors.New("unsupported architecture")

@@ -94,11 +94,15 @@ type Healthcheck struct {
 	StartPeriod time.Duration
 }
 
-// healthcheck.test をリストで書くときに、先頭に置く値である。意味は Healthcheck.Test のとおりである。
+// Healthcheck.Test の先頭に置く値である。意味は Healthcheck.Test のとおりである。
+// イメージの HEALTHCHECK も同じ形で設定ファイルに入るので、build もイメージの値の解釈にこれらを使う。
 const (
-	testNone     = "NONE"
-	testCmd      = "CMD"
-	testCmdShell = "CMD-SHELL"
+	// HealthTestNone は、ヘルスチェックをしないことを表す。
+	HealthTestNone = "NONE"
+	// HealthTestCmd は、2 つ目以降の要素をシェルを通さずに実行することを表す。
+	HealthTestCmd = "CMD"
+	// HealthTestCmdShell は、2 つ目の要素をシェルで実行することを表す。
+	HealthTestCmdShell = "CMD-SHELL"
 )
 
 // depends_on の condition のうち、ocicompose が対応しない値である。
@@ -602,7 +606,7 @@ func (d *decoder) healthcheck(n *yaml.Node, p string) (*Healthcheck, error) {
 		if testNode != nil {
 			return nil, d.errorf(testNode, joinKey(p, "test"), "test must not be set when disable is true")
 		}
-		h.Test = []string{testNone}
+		h.Test = []string{HealthTestNone}
 	}
 	return h, nil
 }
@@ -623,9 +627,9 @@ func (d *decoder) healthTest(n *yaml.Node, p string) ([]string, error) {
 	switch r.Kind {
 	case yaml.ScalarNode:
 		if strings.TrimSpace(r.Value) == "" {
-			return nil, d.errorf(n, p, "%s command must not be empty", testCmdShell)
+			return nil, d.errorf(n, p, "%s command must not be empty", HealthTestCmdShell)
 		}
-		return []string{testCmdShell, r.Value}, nil
+		return []string{HealthTestCmdShell, r.Value}, nil
 	case yaml.SequenceNode:
 	default:
 		return nil, d.errorf(n, p, "must be a string or a sequence of strings")
@@ -638,30 +642,30 @@ func (d *decoder) healthTest(n *yaml.Node, p string) ([]string, error) {
 		return nil, d.errorf(n, p, "must not be empty")
 	}
 	switch test[0] {
-	case testNone:
+	case HealthTestNone:
 		if len(test) != 1 {
-			return nil, d.errorf(n, p, "%s must not be followed by arguments", testNone)
+			return nil, d.errorf(n, p, "%s must not be followed by arguments", HealthTestNone)
 		}
-	case testCmd:
+	case HealthTestCmd:
 		if len(test) < 2 {
-			return nil, d.errorf(n, p, "%s must be followed by a command", testCmd)
+			return nil, d.errorf(n, p, "%s must be followed by a command", HealthTestCmd)
 		}
 		// 名前が空のコマンドは実行できないので、ヘルスチェックが必ず失敗する。
 		if test[1] == "" {
-			return nil, d.errorf(r.Content[1], joinIndex(p, 1), "%s command must not be empty", testCmd)
+			return nil, d.errorf(r.Content[1], joinIndex(p, 1), "%s command must not be empty", HealthTestCmd)
 		}
-	case testCmdShell:
+	case HealthTestCmdShell:
 		if len(test) != 2 {
-			return nil, d.errorf(n, p, "%s must be followed by exactly one command string", testCmdShell)
+			return nil, d.errorf(n, p, "%s must be followed by exactly one command string", HealthTestCmdShell)
 		}
 		// 空白だけのコマンドを sh -c に渡すと、何もせずに成功する。
 		// するとヘルスチェックが必ず成功し、service_healthy で待つサービスが、依存先の準備が整う前に起動してしまう。
 		if strings.TrimSpace(test[1]) == "" {
-			return nil, d.errorf(r.Content[1], joinIndex(p, 1), "%s command must not be empty", testCmdShell)
+			return nil, d.errorf(r.Content[1], joinIndex(p, 1), "%s command must not be empty", HealthTestCmdShell)
 		}
 	default:
 		return nil, d.errorf(r.Content[0], joinIndex(p, 0), "must be %q, %q or %q, got %q",
-			testNone, testCmd, testCmdShell, test[0])
+			HealthTestNone, HealthTestCmd, HealthTestCmdShell, test[0])
 	}
 	return test, nil
 }

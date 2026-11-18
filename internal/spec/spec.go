@@ -28,11 +28,19 @@ const (
 	BinPath = Dir + "/ocicompose"
 	// SpecPath は起動設定 services.json のパスである。
 	SpecPath = Dir + "/services.json"
+	// SvcDir は、サービスの rootfs を置くディレクトリである。サービスの rootfs は SvcDir/<サービス名> に置く。
+	SvcDir = "/svc"
 	// RunDir は init が実行時に作るファイルのディレクトリである。
 	RunDir = "/run/ocicompose"
 	// ReadyPath は全サービスの準備完了を示すファイルのパスである。
 	ReadyPath = RunDir + "/ready"
 )
+
+// ServiceRoot は、サービス名 name のサービスの rootfs の位置（SvcDir/<name>）を返す。
+// name の検査はしない。サービス名は compose ファイルの解析で検査するためである。
+func ServiceRoot(name string) string {
+	return SvcDir + "/" + name
+}
 
 // ErrUnsupportedSchemaVersion は、services.json の schemaVersion がないか、SchemaVersion と一致しないことを示す。
 var ErrUnsupportedSchemaVersion = errors.New("unsupported schemaVersion")

@@ -144,8 +144,12 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	}
 
 	// SIGINT と SIGTERM で ctx をキャンセルし、取得と docker コマンドの実行を止める。
+	// 最初のシグナルで ctx をキャンセルしたら、シグナルの受信をやめて既定の動作に戻す。
+	// 平坦化は ctx を受け取らずサービスの切れ目でしか中断しないので、
+	// 受信を続けると、その間に送った 2 回目以降のシグナルが無視され、利用者がプロセスを止められなくなるためである。
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	context.AfterFunc(ctx, stop)
 
 	if err := build(ctx, opts, stderr); err != nil {
 		if ctx.Err() != nil {
@@ -169,6 +173,12 @@ func build(ctx context.Context, opts *buildOptions, log io.Writer) (err error) {
 	project, err := compose.Load(opts.file)
 	if err != nil {
 		return usageError{err}
+	}
+	// イメージ内用バイナリは、イメージを取得する前に読む。
+	// その誤りは入力のイメージと無関係に判定できるので、取得と平坦化を終えてから失敗すると、それまでの時間が無駄になるためである。
+	initBinary, err := loadInitBinary(opts.platform.Architecture)
+	if err != nil {
+		return err
 	}
 
 	// 作業ディレクトリは統合イメージを書き出し終えるまで消さない。
@@ -220,11 +230,6 @@ func build(ctx context.Context, opts *buildOptions, log io.Writer) (err error) {
 		Privileged: project.X.Privileged,
 	}
 	specJSON, err := spec.Marshal(s)
-	if err != nil {
-		return err
-	}
-
-	initBinary, err := loadInitBinary(opts.platform.Architecture)
 	if err != nil {
 		return err
 	}
@@ -309,7 +314,10 @@ func loadInitBinary(arch string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s=%s is not an ELF binary: %w", envInitBinary, p, err)
 	}
-	want := map[string]elf.Machine{"amd64": elf.EM_X86_64, "arm64": elf.EM_AARCH64}[arch]
+	want, err := embedded.ELFMachine(arch)
+	if err != nil {
+		return nil, err
+	}
 	if f.Machine != want {
 		return nil, fmt.Errorf("%s=%s is built for %s, but the target is linux/%s (%s)",
 			envInitBinary, p, f.Machine, arch, want)
@@ -350,6 +358,11 @@ func writeOutput(ctx context.Context, path string, tag name.Tag, img v1.Image) (
 		}
 	}()
 	werr := tarball.Write(tag, img, &ctxWriter{ctx: ctx, w: f})
+	// rename の前に中身をディスクに書き込む。
+	// 書き込まずに rename すると、直後の電源断で rename だけがディスクに残り、path が途中までの tar になりうるためである。
+	if werr == nil {
+		werr = f.Sync()
+	}
 	if cerr := f.Close(); werr == nil && cerr != nil {
 		werr = cerr
 	}
