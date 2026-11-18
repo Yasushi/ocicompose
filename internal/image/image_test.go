@@ -49,6 +49,25 @@ func hardlink(name, target string) item {
 // 一時ファイルを作らないので、平坦化が作る一時ファイルの置き場所のテストに影響しない。
 func makeLayer(t *testing.T, items ...item) v1.Layer {
 	t.Helper()
+	return layerFromBytes(t, tarBytes(t, items...))
+}
+
+// layerFromBytes は、b を中身とするレイヤーをメモリの上に作る。
+// b は非圧縮の tar でも、gzip で圧縮した tar でもよい。
+func layerFromBytes(t *testing.T, b []byte) v1.Layer {
+	t.Helper()
+	layer, err := tarball.LayerFromOpener(func() (io.ReadCloser, error) {
+		return io.NopCloser(bytes.NewReader(b)), nil
+	})
+	if err != nil {
+		t.Fatalf("テスト用レイヤーを作れなかった: %v", err)
+	}
+	return layer
+}
+
+// tarBytes は items を順に書いた非圧縮の tar を返す。
+func tarBytes(t *testing.T, items ...item) []byte {
+	t.Helper()
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
 	for _, it := range items {
@@ -66,14 +85,7 @@ func makeLayer(t *testing.T, items ...item) v1.Layer {
 	if err := tw.Close(); err != nil {
 		t.Fatalf("テスト用レイヤーの tar を閉じられなかった: %v", err)
 	}
-	b := buf.Bytes()
-	layer, err := tarball.LayerFromOpener(func() (io.ReadCloser, error) {
-		return io.NopCloser(bytes.NewReader(b)), nil
-	})
-	if err != nil {
-		t.Fatalf("テスト用レイヤーを作れなかった: %v", err)
-	}
-	return layer
+	return buf.Bytes()
 }
 
 // makeImage は layers を土台から順に重ね、設定ファイルの os、architecture、variant を指定したイメージを作る。

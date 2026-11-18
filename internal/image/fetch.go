@@ -2,7 +2,7 @@
 // サービスのイメージを統合イメージの 1 枚のレイヤーに平坦化する処理を提供する。
 //
 // 一時ファイルは、呼び出し側が渡す作業ディレクトリの下にだけ作る。
-// 一時ファイルを作るのは、docker-daemon: の参照の取得（Fetcher.Fetch）と平坦化（Flatten）である。
+// 一時ファイルを作るのは、docker-daemon: と接頭辞なしの参照の取得（Fetcher.Fetch）と、平坦化（Flatten）である。
 // どちらも、返す v1.Image または v1.Layer を読み出すたびに、その一時ファイルを開く。
 // そのため、作業ディレクトリは統合イメージを書き出し終えるまで消してはならない。
 // 作業ディレクトリの作成と削除は呼び出し側が受け持つ。
@@ -60,9 +60,9 @@ type Fetcher struct {
 // ref の書き方は次の 3 種類である。
 //   - docker-daemon:<ref>：docker save で WorkDir の下に書き出した tar から読む。
 //   - docker-archive:<path>：docker save 形式の tar から読む。相対パスは BaseDir を起点に解決する。
-//   - 接頭辞なし：レジストリから取得する。
+//   - 接頭辞なし：レジストリから取得し、WorkDir の下の tar に書き出してから読む。
 //
-// docker-daemon: の参照から取得したイメージは、読み出すたびに WorkDir の下の tar を開く。
+// docker-daemon: と接頭辞なしの参照から取得したイメージは、読み出すたびに WorkDir の下の tar を開く。
 // そのため、WorkDir は統合イメージを書き出し終えるまで消してはならない。
 func (f *Fetcher) Fetch(ctx context.Context, ref string) (v1.Image, error) {
 	var (
@@ -94,21 +94,22 @@ func (f *Fetcher) fetchDaemon(ctx context.Context, ref string) (v1.Image, error)
 	if ref == "" {
 		return nil, errors.New("empty docker-daemon reference")
 	}
-	tmp, err := os.CreateTemp(f.WorkDir, "docker-save-*.tar")
+	tmpPath, err := f.createTemp("docker-save-*.tar")
 	if err != nil {
-		return nil, fmt.Errorf("create temporary file for docker save: %w", err)
-	}
-	tmpPath := tmp.Name()
-	if err = tmp.Close(); err != nil {
-		return nil, fmt.Errorf("close temporary file for docker save: %w", err)
+		return nil, err
 	}
 
 	// docker の接続先（DOCKER_HOST と docker context）の解決は docker CLI に任せる。
+	// --platform で対象のプラットフォームのイメージだけを書き出させる。
+	// containerd image store では、1 つの参照の下に複数のプラットフォームのイメージを持てるためである。
 	// "--" を置き、"-" で始まる参照をオプションとして解釈させない。
+	platform := f.Platform.OS + "/" + f.Platform.Architecture
 	var stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, "docker", "save", "-o", tmpPath, "--", ref) //nolint:gosec // G204: 引数は exec に配列で渡し、シェルを経由しない。ref は "--" の後に置く。
+	cmd := exec.CommandContext(ctx, "docker", "save", "--platform", platform, "-o", tmpPath, "--", ref) //nolint:gosec // G204: 引数は exec に配列で渡し、シェルを経由しない。ref は "--" の後に置く。
 	cmd.Stderr = &stderr
 	if err = cmd.Run(); err != nil {
+		// 作りかけの tar を消す。削除の失敗は返さない。呼び出し側が知るべきなのは、docker save が失敗した理由のほうだからである。
+		_ = os.Remove(tmpPath)
 		if errors.Is(err, exec.ErrNotFound) {
 			return nil, fmt.Errorf("docker command not found in PATH: %w", err)
 		}
@@ -121,9 +122,25 @@ func (f *Fetcher) fetchDaemon(ctx context.Context, ref string) (v1.Image, error)
 
 	img, err := tarball.ImageFromPath(tmpPath, nil)
 	if err != nil {
+		_ = os.Remove(tmpPath)
 		return nil, fmt.Errorf("read output of docker save: %w", err)
 	}
 	return img, nil
+}
+
+// createTemp は WorkDir の下に空の一時ファイルを作り、そのパスを返す。
+// ファイルは閉じて返すので、呼び出し側は別のプロセスやライブラリにパスを渡して書き込ませる。
+func (f *Fetcher) createTemp(pattern string) (string, error) {
+	tmp, err := os.CreateTemp(f.WorkDir, pattern)
+	if err != nil {
+		return "", fmt.Errorf("create temporary file: %w", err)
+	}
+	p := tmp.Name()
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(p)
+		return "", fmt.Errorf("close temporary file: %w", err)
+	}
+	return p, nil
 }
 
 // fetchArchive は docker save 形式の tar ファイルからイメージを読む。
@@ -145,11 +162,17 @@ func (f *Fetcher) fetchArchive(p string) (v1.Image, error) {
 	return img, nil
 }
 
-// fetchRemote はレジストリからイメージを取得する。
+// fetchRemote はレジストリからイメージを取得し、WorkDir の下の tar に書き出してから読む。
 //
 // マルチプラットフォームのイメージからは f.Platform に該当するものを選ぶ。
 // 単一プラットフォームのイメージは、f.Platform と一致しなくてもそのまま返る。
-// そのため、プラットフォームの確認は Fetch から呼ぶ checkPlatform が受け持つ。
+// そのため、レイヤーを取得する前にプラットフォームを確かめ、一致しないイメージのレイヤーを取得しない。
+//
+// tar に書き出すのは、次の 2 つのためである。
+//   - レイヤーの取得を 1 回にする。remote.Image が返すイメージは、レイヤーを読み出すたびにレジストリから取得し直す。
+//     平坦化はレイヤーを 2 回読むので、書き出さなければ転送量と Docker Hub の pull の回数が 2 倍になる。
+//   - レイヤーのダイジェストを確かめる。go-containerregistry は、レイヤーを最後まで読んだときにだけダイジェストを比べる。
+//     tar への書き出しはレイヤーを最後まで読むので、manifest と異なる中身のレイヤーをここでエラーにできる。
 func (f *Fetcher) fetchRemote(ctx context.Context, ref string) (v1.Image, error) {
 	r, err := name.ParseReference(ref)
 	if err != nil {
@@ -164,7 +187,24 @@ func (f *Fetcher) fetchRemote(ctx context.Context, ref string) (v1.Image, error)
 	if err != nil {
 		return nil, fmt.Errorf("pull from registry: %w", err)
 	}
-	return img, nil
+	if err = f.checkPlatform(img); err != nil {
+		return nil, err
+	}
+
+	tmpPath, err := f.createTemp("registry-*.tar")
+	if err != nil {
+		return nil, err
+	}
+	if err = tarball.WriteToFile(tmpPath, r, img); err != nil {
+		_ = os.Remove(tmpPath)
+		return nil, fmt.Errorf("pull from registry: %w", err)
+	}
+	local, err := tarball.ImageFromPath(tmpPath, nil)
+	if err != nil {
+		_ = os.Remove(tmpPath)
+		return nil, fmt.Errorf("read pulled image: %w", err)
+	}
+	return local, nil
 }
 
 // checkPlatform は、img の設定ファイルの os と architecture が f.Platform と一致することを確かめる。

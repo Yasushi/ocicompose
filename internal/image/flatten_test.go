@@ -2,6 +2,8 @@ package image
 
 import (
 	"archive/tar"
+	"compress/gzip"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -10,6 +12,8 @@ import (
 	"time"
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/empty"
+	"github.com/google/go-containerregistry/pkg/v1/layout"
 )
 
 // flatten は img を接頭辞 svc/db で平坦化し、出力のレイヤーの項目を返す。失敗すればテストを止める。
@@ -221,6 +225,107 @@ func TestFlattenHardlinksAfterTargets(t *testing.T) {
 	}
 }
 
+// TestFlattenHardlinkTargetRemovedLater は、ハードリンクのリンク先の名前が上のレイヤーの whiteout で消されても、
+// ハードリンクがリンク先の中身を持つ通常のファイルとして残ることを確かめる。
+// docker のレイヤーの適用では、ハードリンクはリンク先の中身を共有するので、リンク先の名前が消されても中身は残る。
+func TestFlattenHardlinkTargetRemovedLater(t *testing.T) {
+	lower := makeLayer(t,
+		file("usr/bin/perl", "perl"),
+		hardlink("usr/bin/perl5.36", "usr/bin/perl"),
+	)
+	upper := makeLayer(t,
+		file("usr/bin/.wh.perl", ""),
+	)
+	items := flatten(t, makeImage(t, linuxAmd64, lower, upper))
+
+	// perl5.36 は、リンク先だった perl の位置に、perl の中身と属性で書かれる。
+	assertNames(t, items, []string{"svc/", "svc/db/", "svc/db/usr/bin/perl5.36"})
+	it := byName(items)["svc/db/usr/bin/perl5.36"]
+	if it.hdr.Typeflag != tar.TypeReg || it.body != "perl" {
+		t.Errorf("perl5.36 が perl の中身を持つ通常のファイルではない: type=%c body=%q", it.hdr.Typeflag, it.body)
+	}
+}
+
+// TestFlattenHardlinkTargetReplacedLater は、ハードリンクのリンク先の名前が上のレイヤーで別の中身に上書きされても、
+// ハードリンクが上書きの前の中身を持つことを確かめる。
+// 同じ中身を共有するハードリンクが複数あれば、最初の 1 つだけを通常のファイルとして書き、残りはそのファイルへのハードリンクにする。
+func TestFlattenHardlinkTargetReplacedLater(t *testing.T) {
+	lower := makeLayer(t,
+		file("a", "old"),
+		hardlink("b", "a"),
+		hardlink("c", "a"),
+	)
+	upper := makeLayer(t,
+		file("a", "new"),
+	)
+	items := flatten(t, makeImage(t, linuxAmd64, lower, upper))
+
+	assertNames(t, items, []string{"svc/", "svc/db/", "svc/db/b", "svc/db/a", "svc/db/c"})
+	m := byName(items)
+	if it := m["svc/db/a"]; it.body != "new" {
+		t.Errorf("a の中身が上のレイヤーのものではない: it %q", it.body)
+	}
+	if it := m["svc/db/b"]; it.hdr.Typeflag != tar.TypeReg || it.body != "old" {
+		t.Errorf("b が上書きの前の中身を持つ通常のファイルではない: type=%c body=%q", it.hdr.Typeflag, it.body)
+	}
+	if it := m["svc/db/c"].hdr; it.Typeflag != tar.TypeLink || it.Linkname != "svc/db/b" {
+		t.Errorf("c が b へのハードリンクではない: type=%c linkname=%q", it.Typeflag, it.Linkname)
+	}
+}
+
+// TestFlattenHardlinkTargetReplacedInSameLayer は、同じレイヤーの中でハードリンクのあとにリンク先の名前が上書きされた場合に、
+// ハードリンクが上書きの前の中身を持つことを確かめる。
+func TestFlattenHardlinkTargetReplacedInSameLayer(t *testing.T) {
+	layer := makeLayer(t,
+		file("a", "first"),
+		hardlink("b", "a"),
+		file("a", "second"),
+	)
+	items := flatten(t, makeImage(t, linuxAmd64, layer))
+
+	assertNames(t, items, []string{"svc/", "svc/db/", "svc/db/b", "svc/db/a"})
+	m := byName(items)
+	if it := m["svc/db/a"]; it.body != "second" {
+		t.Errorf("a の中身が後の項目のものではない: it %q", it.body)
+	}
+	if it := m["svc/db/b"]; it.hdr.Typeflag != tar.TypeReg || it.body != "first" {
+		t.Errorf("b が上書きの前の中身を持つ通常のファイルではない: type=%c body=%q", it.hdr.Typeflag, it.body)
+	}
+}
+
+// TestFlattenHardlinkChain は、ハードリンクを指すハードリンクを、通常のファイルまでたどって解決することを確かめる。
+func TestFlattenHardlinkChain(t *testing.T) {
+	lower := makeLayer(t,
+		file("a", "a"),
+		hardlink("b", "a"),
+	)
+	upper := makeLayer(t,
+		hardlink("c", "b"),
+	)
+	items := flatten(t, makeImage(t, linuxAmd64, lower, upper))
+
+	// b も c も、中身を共有する通常のファイル a へのハードリンクになる。
+	assertNames(t, items, []string{"svc/", "svc/db/", "svc/db/a", "svc/db/b", "svc/db/c"})
+	m := byName(items)
+	for _, n := range []string{"svc/db/b", "svc/db/c"} {
+		if it := m[n].hdr; it.Typeflag != tar.TypeLink || it.Linkname != "svc/db/a" {
+			t.Errorf("%s が a へのハードリンクではない: type=%c linkname=%q", n, it.Typeflag, it.Linkname)
+		}
+	}
+}
+
+// TestFlattenReplacedDirectoryHidesLowerEntries は、ディレクトリをファイルで置き換え、さらに上のレイヤーで
+// ディレクトリに戻した場合に、最初のディレクトリの下の項目が残らないことを確かめる。
+// 途中のレイヤーのファイルは最終的なファイルシステムに残らないが、tar の展開ではそのファイルが下のディレクトリを消している。
+func TestFlattenReplacedDirectoryHidesLowerEntries(t *testing.T) {
+	items := flatten(t, makeImage(t, linuxAmd64,
+		makeLayer(t, dir("d/"), file("d/x", "x")),
+		makeLayer(t, file("d", "file")),
+		makeLayer(t, dir("d/")),
+	))
+	assertNames(t, items, []string{"svc/", "svc/db/", "svc/db/d/"})
+}
+
 // TestFlattenErrors は、展開できないレイヤーと不正な接頭辞をエラーにすることを確かめる。
 func TestFlattenErrors(t *testing.T) {
 	cases := []struct {
@@ -240,7 +345,8 @@ func TestFlattenErrors(t *testing.T) {
 			want:   "does not exist",
 		},
 		{
-			name: "上のレイヤーの whiteout で消えたファイルを指すハードリンク",
+			// docker のレイヤーの適用は、同じレイヤーの前にある whiteout を先に適用するので、ハードリンクを作れない。
+			name: "同じレイヤーの前にある whiteout で消えたファイルを指すハードリンク",
 			layers: [][]item{
 				{file("a", "a")},
 				{file(".wh.a", ""), hardlink("b", "a")},
@@ -277,6 +383,35 @@ func TestFlattenErrors(t *testing.T) {
 			layers: [][]item{{hardlink("b", "../evil")}},
 			prefix: "svc/db",
 			want:   "outside the layer root",
+		},
+		{
+			name: "対象が . の whiteout",
+			layers: [][]item{
+				{file("a/x", "x")},
+				{file("a/.wh..", "")},
+			},
+			prefix: "svc/db",
+			want:   "invalid whiteout",
+		},
+		{
+			name: "対象が .. の whiteout",
+			layers: [][]item{
+				{file("a/x", "x"), file("b", "b")},
+				{file("a/.wh...", "")},
+			},
+			prefix: "svc/db",
+			want:   "invalid whiteout",
+		},
+		{
+			// docker のレイヤーの適用はシンボリックリンクをたどって lib/x.so を usr/lib/x.so に書くが、
+			// Flatten はシンボリックリンクを解決しないので、この入力をエラーにする。
+			name: "祖先がシンボリックリンクの項目",
+			layers: [][]item{
+				{dir("usr/"), dir("usr/lib/"), symlink("lib", "usr/lib")},
+				{file("lib/x.so", "so")},
+			},
+			prefix: "svc/db",
+			want:   "is not a directory",
 		},
 		{
 			name: "祖先がディレクトリではない項目",
@@ -388,6 +523,70 @@ func TestFlattenPreservesAttributes(t *testing.T) {
 	}
 	if it.body != "ping" {
 		t.Errorf("中身が変わった: got %q", it.body)
+	}
+}
+
+// TestFlattenSkipsAufsMetadata は、最上位の AUFS のメタデータ（.wh..wh. で始まる名前）とその下の項目を出力しないことを確かめる。
+// docker のレイヤーの適用も、これらの項目を読み飛ばす。
+func TestFlattenSkipsAufsMetadata(t *testing.T) {
+	layer := makeLayer(t,
+		dir(".wh..wh.plnk/"),
+		file(".wh..wh.plnk/123.456", "aufs"),
+		file(".wh..wh.aufs", ""),
+		file("a", "a"),
+	)
+	items := flatten(t, makeImage(t, linuxAmd64, layer))
+	assertNames(t, items, []string{"svc/", "svc/db/", "svc/db/a"})
+}
+
+// TestFlattenDetectsCorruptGzip は、gzip の CRC が壊れたレイヤーを平坦化するとエラーになることを確かめる。
+// gzip の CRC は、tar の終端の後ろにあるトレーラーに入っている。
+// tar の終端で読むのをやめると、CRC も、go-containerregistry がレジストリのレイヤーに対して行うダイジェストの確認も行われない。
+//
+// 入力には OCI layout に書き出したイメージを使う。
+// OCI layout のイメージは、レイヤーを読み出すまで blob を読まないので、blob を壊しても平坦化の前にはエラーにならない。
+func TestFlattenDetectsCorruptGzip(t *testing.T) {
+	src := makeImage(t, linuxAmd64, makeLayer(t, file("a", "a")))
+	dir := t.TempDir()
+	lp, err := layout.Write(dir, empty.Index)
+	if err != nil {
+		t.Fatalf("OCI layout を作れなかった: %v", err)
+	}
+	if err = lp.AppendImage(src); err != nil {
+		t.Fatalf("OCI layout にイメージを書き出せなかった: %v", err)
+	}
+	layers, err := src.Layers()
+	if err != nil {
+		t.Fatalf("テスト用イメージのレイヤーを得られなかった: %v", err)
+	}
+	digest, err := layers[0].Digest()
+	if err != nil {
+		t.Fatalf("テスト用レイヤーのダイジェストを求められなかった: %v", err)
+	}
+
+	// gzip のトレーラーは、末尾の 8 バイト（CRC-32 の 4 バイトと、非圧縮の大きさの 4 バイト）である。
+	// CRC-32 の先頭のバイトを反転して壊す。
+	blob := filepath.Join(dir, "blobs", digest.Algorithm, digest.Hex)
+	b, err := os.ReadFile(blob) //nolint:gosec // G304: blob は t.TempDir() の下に、テストが書いたレイヤーのダイジェストから組み立てたパスである。
+	if err != nil {
+		t.Fatalf("レイヤーの blob を読めなかった: %v", err)
+	}
+	b[len(b)-8] ^= 0xff
+	if err = os.WriteFile(blob, b, 0o600); err != nil { //nolint:gosec // G703: blob は t.TempDir() の下に、テストが書いたレイヤーのダイジェストから組み立てたパスである。
+		t.Fatalf("壊したレイヤーの blob を書けなかった: %v", err)
+	}
+
+	imgDigest, err := src.Digest()
+	if err != nil {
+		t.Fatalf("テスト用イメージのダイジェストを求められなかった: %v", err)
+	}
+	img, err := lp.Image(imgDigest)
+	if err != nil {
+		t.Fatalf("OCI layout からイメージを読めなかった: %v", err)
+	}
+	_, err = Flatten(img, "svc/db", t.TempDir())
+	if !errors.Is(err, gzip.ErrChecksum) {
+		t.Fatalf("gzip の CRC の不一致を示すエラーにならなかった: %v", err)
 	}
 }
 

@@ -3,6 +3,7 @@ package image
 import (
 	"context"
 	"errors"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -171,7 +172,8 @@ func TestFetchPlatform(t *testing.T) {
 // PATH を書き換えるので、並列には実行しない。
 func TestFetchDaemonDockerNotFound(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
-	f := &Fetcher{Platform: linuxAmd64, WorkDir: t.TempDir(), BaseDir: t.TempDir()}
+	workDir := t.TempDir()
+	f := &Fetcher{Platform: linuxAmd64, WorkDir: workDir, BaseDir: t.TempDir()}
 	ref := DaemonPrefix + "example.test/ocicompose/test:latest"
 	_, err := f.Fetch(context.Background(), ref)
 	if err == nil {
@@ -182,6 +184,14 @@ func TestFetchDaemonDockerNotFound(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "docker command not found") || !strings.Contains(err.Error(), ref) {
 		t.Errorf("エラーメッセージに、docker が見つからないことと参照が含まれない: %v", err)
+	}
+	// docker save の書き出し先として作った一時ファイルを、失敗したときに消す。
+	ents, err := os.ReadDir(workDir)
+	if err != nil {
+		t.Fatalf("作業ディレクトリを読めなかった: %v", err)
+	}
+	if len(ents) != 0 {
+		t.Errorf("失敗した docker save の一時ファイルが作業ディレクトリに残っている: %v", ents)
 	}
 }
 
