@@ -7,15 +7,15 @@ import (
 )
 
 // TestSplitWords は、単語分割が POSIX sh の引用符とバックスラッシュの規則に従うことを確かめる。
-// compose ファイルを経由すると YAML の側のエスケープが混ざるので、ここでは文字列を直接渡す。
+// compose ファイルに書くと、YAML の側でもバックスラッシュや引用符が解釈されて読みにくくなるので、ここでは Go の文字列を直接渡す。
 func TestSplitWords(t *testing.T) {
 	tests := []struct {
 		name string
 		in   string
 		want []string
 	}{
-		{name: "空の文字列は長さ 0 の列", in: "", want: []string{}},
-		{name: "空白だけの文字列は長さ 0 の列", in: " \t\n ", want: []string{}},
+		{name: "空の文字列は長さ 0 のスライス", in: "", want: []string{}},
+		{name: "空白だけの文字列は長さ 0 のスライス", in: " \t\n ", want: []string{}},
 		{name: "空白で区切る", in: "a  b\tc\nd", want: []string{"a", "b", "c", "d"}},
 		{name: "シングルクォートの中は文字どおり", in: `'a \ "b" $c'`, want: []string{`a \ "b" $c`}},
 		{name: "ダブルクォートの中のエスケープ", in: `"\$ \` + "`" + ` \" \\"`, want: []string{"$ ` \" \\"}},

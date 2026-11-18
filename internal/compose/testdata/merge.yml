@@ -16,12 +16,12 @@ x-override: &override
   working_dir: /override
 
 services:
-  # マージキーに 1 つのマップを書き、明示したキー（user）がマージキーの値より優先することを確かめる。
+  # マージキーに 1 つのマップを書き、直接書いたキー（user）がマージキーで取り込んだキーより優先することを確かめる。
   first:
     <<: *base
     user: root
-  # マージキーに列を書き、先の要素（override）が後の要素（base）より優先することを確かめる。
-  # environment はマップの中でマージキーを使い、明示した TZ が優先することを確かめる。
+  # マージキーにリストを書き、先の要素（override）が後の要素（base）より優先することを確かめる。
+  # environment はマップの中でマージキーを使い、直接書いた TZ が優先することを確かめる。
   second:
     <<: [*override, *base]
     environment:
@@ -31,7 +31,7 @@ services:
     healthcheck:
       <<: *hc
       timeout: 1s
-  # エイリアスでスカラーと列を流用する。
+  # エイリアスで文字列とリストを流用する。
   third:
     image: &img alpine:3
     command: &cmd [sleep, infinity]

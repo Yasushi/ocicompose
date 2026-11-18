@@ -1,19 +1,19 @@
-# 形式の違いと、省略と空の指定の区別を確かめる compose ファイルである。
+# 同じ項目の書き方の違いと、書かなかった場合と空を書いた場合の区別を確かめる compose ファイルである。
 services:
-  # entrypoint と command を省略したサービスである。nil になる。
+  # entrypoint と command を書かなかったサービスである。nil になる。
   omitted:
     image: busybox
-  # entrypoint と command に空文字列を書いたサービスである。長さ 0 の非 nil になる。
+  # entrypoint と command に空文字列を書いたサービスである。長さ 0 の（nil でない）スライスになる。
   empty-string:
     image: busybox
     entrypoint: ""
     command: ""
-  # entrypoint と command に空の列を書いたサービスである。長さ 0 の非 nil になる。
+  # entrypoint と command に空のリストを書いたサービスである。長さ 0 の（nil でない）スライスになる。
   empty-list:
     image: busybox
     entrypoint: []
     command: []
-  # null を書いた項目は省略と同じになる。
+  # null を書いた項目は、書かなかったのと同じになる。
   nulls:
     image: busybox
     entrypoint: ~
@@ -23,7 +23,7 @@ services:
     working_dir:
     depends_on:
     healthcheck:
-  # スカラーは YAML のタグによらず書いた文字列のまま取り出す。
+  # 数値や真偽値も、書いた文字のまま文字列になる。
   scalars:
     image: busybox
     user: 1000
@@ -46,7 +46,7 @@ services:
   whitespace:
     image: busybox
     entrypoint: "  a\tb\nc   d  "
-  # depends_on のマップの形式で、condition の省略と、service_completed_successfully の読み飛ばしを確かめる。
+  # depends_on をマップで書き、condition を書かなかった依存と、service_completed_successfully の依存を確かめる。
   deps:
     image: busybox
     depends_on:
@@ -57,10 +57,10 @@ services:
         condition: service_completed_successfully
   no-condition:
     image: busybox
-    # healthcheck の test を NONE の列で書く。
+    # healthcheck の test を [NONE] のリストで書く。
     healthcheck:
       test: [NONE]
-  # 未知のキーを、トップレベル、サービス、healthcheck、depends_on の要素、x-ocicompose で読み飛ばす。
+  # 未知のキーを、トップレベル、サービス、healthcheck、depends_on の各依存、x-ocicompose のどこでも読み飛ばす。
   unknown-keys:
     image: busybox
     ports: ["8080:80"]

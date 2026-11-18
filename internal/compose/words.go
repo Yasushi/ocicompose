@@ -5,28 +5,35 @@ import (
 	"strings"
 )
 
-// 単語分割の誤りである。理由として Error の Reason に入れる。
+// splitWords が返すエラーである。
+// argv は、このエラーのメッセージに誤りの位置を付けて、compose ファイルのエラーとして返す。
 var (
 	errUnterminatedSingleQuote = errors.New("unterminated single quote")
 	errUnterminatedDoubleQuote = errors.New("unterminated double quote")
 	errTrailingBackslash       = errors.New("trailing backslash")
 )
 
-// splitWords は、文字列で書いた entrypoint と command を、POSIX sh の引用符とバックスラッシュの規則で単語に分ける。
+// splitWords は、entrypoint や command に文字列で書いたコマンドを、sh と同じ規則で単語に分ける。
+// たとえば `nginx -g 'daemon off;'` は ["nginx", "-g", "daemon off;"] になる。
 //
-// 区切りは空白（スペース、タブ、改行）である。
-// 引用符の外のバックスラッシュは、次の 1 文字を文字どおりにする。バックスラッシュと改行の組は取り除く（行の継続）。
-// シングルクォートの中は、すべて文字どおりである。
-// ダブルクォートの中のバックスラッシュは、$、`、"、\、改行の前でだけエスケープとして働き、それ以外の前では文字どおりに残る。
+// 規則は POSIX sh の引用符とバックスラッシュの扱いに合わせる。
+//   - スペース、タブ、改行で単語を区切る。
+//   - 引用符の外のバックスラッシュは、直後の 1 文字を普通の文字として扱わせる（`a\ b` は "a b" の 1 語）。
+//     バックスラッシュの直後が改行なら、その 2 文字を取り除いて前後の行をつなぐ。
+//   - シングルクォートの中では、バックスラッシュを含むすべての文字を書いたとおりに扱う。
+//   - ダブルクォートの中のバックスラッシュは、直後が $、`、"、\、改行のときだけ働き、それ以外のときは文字として残る。
+//
 // 変数展開、コマンド置換、グロブは行わない。$ や * は、ほかの文字と同じく単語の一部になる。
 //
-// 空の引用符（ダブルクォート 2 つとシングルクォート 2 つ）は、空文字列の単語を 1 つ作る。空の文字列と空白だけの文字列からは、長さ 0 の非 nil の列を返す。
-// 閉じていない引用符と、末尾のバックスラッシュはエラーにする。
+// 中身のない引用符（ダブルクォート 2 つ、またはシングルクォート 2 つ）は、空文字列の単語を 1 つ作る。
+// 空の文字列と空白だけの文字列からは、長さ 0 の（nil でない）スライスを返す。
+// 閉じていない引用符と、文字列の末尾のバックスラッシュはエラーにする。
 func splitWords(s string) ([]string, error) {
 	words := []string{}
+	// cur は、読んでいる途中の単語である。
 	var cur strings.Builder
-	// inWord は、単語を読んでいる途中かどうかである。
-	// 引用符を読んだ時点で true にする。空の引用符も単語を作るからである。
+	// inWord は、読んでいる途中の単語があるかどうかである。
+	// cur が空でも、引用符を読んだら true にする。中身のない引用符も単語を 1 つ作るためである。
 	inWord := false
 	for i := 0; i < len(s); i++ {
 		c := s[i]
@@ -43,7 +50,7 @@ func splitWords(s string) ([]string, error) {
 			}
 			i++
 			if s[i] == '\n' {
-				// 行の継続は、単語を区切りも作りもしない。
+				// 行をつなぐだけで、単語の区切りにも単語の始まりにもならない。
 				continue
 			}
 			cur.WriteByte(s[i])
@@ -74,8 +81,8 @@ func splitWords(s string) ([]string, error) {
 	return words, nil
 }
 
-// readDoubleQuoted は、s[start:] をダブルクォートの中として読み、内容を cur に書く。
-// 戻り値は、閉じるダブルクォートの添字である。
+// readDoubleQuoted は、開きのダブルクォートの直後 s[start] から閉じのダブルクォートまでを読み、
+// 引用符の中身を cur に書き足す。戻り値は、閉じのダブルクォートの位置（s の添字）である。
 func readDoubleQuoted(s string, start int, cur *strings.Builder) (int, error) {
 	for i := start; i < len(s); i++ {
 		switch c := s[i]; c {
@@ -83,8 +90,8 @@ func readDoubleQuoted(s string, start int, cur *strings.Builder) (int, error) {
 			return i, nil
 		case '\\':
 			if i+1 >= len(s) {
-				// ダブルクォートの中の末尾のバックスラッシュは、閉じていないダブルクォートとして扱う。
-				// sh でも、続く文字がないまま入力が終わるのは、ダブルクォートが閉じていないためである。
+				// 文字列がバックスラッシュで終わり、閉じのダブルクォートがない。
+				// sh でも入力がここで終われば閉じていないダブルクォートになるので、同じエラーにする。
 				return 0, errUnterminatedDoubleQuote
 			}
 			switch n := s[i+1]; n {

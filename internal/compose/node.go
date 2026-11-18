@@ -10,34 +10,38 @@ import (
 	"go.yaml.in/yaml/v4"
 )
 
-// YAML の解決済みのタグのうち、解析で区別するものである。
+// YAML のライブラリが各ノードに付けるタグのうち、解析で見分ける必要があるものである。
+// 引用符で囲まない ~、null、空の値には !!null、true や false には !!bool、マージキー << には !!merge が付く。
+// 引用符で囲んだ "null" や "<<" は文字列なので !!str になり、これらとは区別される。
 const (
 	tagNull  = "!!null"
 	tagBool  = "!!bool"
 	tagMerge = "!!merge"
 )
 
-// Error は compose ファイルの誤りを表す。
+// Error は compose ファイルの誤りを表す。Load と Parse が返すエラーは、すべてこの型である。
 //
-// Error() の形は <ファイル名>:<行>:<列>: <キーの位置>: <理由> である。
-// 原因となった YAML のノードがない場合（ファイルを読めない場合など）は行と列を省き、
-// キーの位置がない場合（YAML の構文の誤りなど）はキーの位置を省く。
+// Error() は、たとえば c.yml:5:17: services.a.healthcheck.interval: invalid duration "10" のような 1 行を返す。
+// 形は <ファイル名>:<行>:<列>: <キーの位置>: <理由> である。
+// 位置を特定できない誤り（ファイルを読めない場合など）では行と列を省き、
+// どのキーにも属さない誤り（YAML の構文の誤りなど）ではキーの位置を省く。
 type Error struct {
-	// File はエラーメッセージに使うファイル名である。
+	// File は、Load に渡したパス、または Parse に渡したファイル名である。
 	File string
-	// Line と Column は原因となった YAML のノードの位置である。1 から数え、0 は位置がないことを表す。
+	// Line と Column は、誤りのある値やキーがファイルの中で始まる位置である。
+	// どちらも 1 から数え、0 は位置を特定できないことを表す。
 	Line   int
 	Column int
-	// Path はトップレベルからのキーをドットでつないだ位置である（例：services.db.healthcheck.interval）。
-	// 列の要素は [添字] で表す（例：services.app.command[1]）。
+	// Path は、誤りのある値をトップレベルから辿るキーを、ドットでつないだものである（例：services.db.healthcheck.interval）。
+	// リストの要素は、0 から数えた添字を [] で囲んで表す（例：services.app.command[1]）。
 	Path string
-	// Reason は誤りの理由である。
+	// Reason は誤りの内容である（例：invalid duration "10"）。
 	Reason string
-	// Err は誤りの原因になったエラーである。ないなら nil である。
+	// Err は、誤りの原因になった下位のエラー（ファイルの読み込みや YAML のライブラリのエラー）である。ないなら nil である。
 	Err error
 }
 
-// Error は誤りを 1 行の文字列にする。
+// Error は、型の説明にある形の 1 行の文字列を返す。
 func (e *Error) Error() string {
 	var b bytes.Buffer
 	b.WriteString(e.File)
@@ -53,37 +57,38 @@ func (e *Error) Error() string {
 	return b.String()
 }
 
-// Unwrap は誤りの原因になったエラーを返す。
-// Load がファイルを読めなかったときに、呼び出し元が errors.Is(err, fs.ErrNotExist) で原因を確かめられるようにするためである。
+// Unwrap は Err を返す。
+// Load がファイルを読めなかったときに、呼び出し元が errors.Is(err, fs.ErrNotExist) のように原因を確かめられるようにするためである。
 func (e *Error) Unwrap() error {
 	return e.Err
 }
 
-// entry はマージキーを展開したあとのマップの 1 要素である。
+// entry は、マップに書いたキーと値の 1 組である。
+// マージキー（<<）で別のマップから取り込んだ組も、マップに直接書いた組と同じ形で表す。
 type entry struct {
-	// key は要素のキーの文字列である。
+	// key はキーの文字列である。
 	key string
-	// keyNode はキーのノードである。キーの位置を指すエラーに使う。
+	// keyNode はキーのノードである。サービス名の誤りのように、キーそのものを指すエラーの位置に使う。
 	keyNode *yaml.Node
-	// value は要素の値のノードである。エイリアスは解決していない。
+	// value は値のノードである。エイリアス（*name）のまま入っていることがあるので、読む側で resolve する。
 	value *yaml.Node
 }
 
-// decoder は 1 つの compose ファイルの解析の状態を持つ。
+// decoder は、1 つの compose ファイルを解析する間の状態を持つ。
 type decoder struct {
-	// file はエラーメッセージに使うファイル名である。
+	// file は、エラーの File に入れるファイル名である。
 	file string
-	// expanded は、マージキーを展開したマップの結果を、マップのノードごとに覚えておく。
-	// 同じアンカーを何度もマージキーで取り込んだ場合に、展開を繰り返さないためである。
-	// 繰り返すと、アンカーを入れ子にして取り込む回数を倍々に増やしたファイルで、展開の手間がファイルの大きさの指数で増える。
+	// expanded は、expand がマップのノードごとに作った entry のスライスである。
+	// 同じマップを何度取り込んでも、2 回目からはこの結果を返す。
+	// これがないと、1 つ前の段を 2 回ずつ取り込むアンカーを 40 段重ねたファイルで、取り込みが 2 の 40 乗回に増える。
 	expanded map[*yaml.Node][]entry
-	// expanding は、マージキーの展開の途中にあるマップのノードである。
-	// YAML ではアンカーを付けたノードの中からそのアンカーを参照できるので、マージキーが自分自身を取り込む循環を作れる。
-	// その循環を検出するために使う。
+	// expanding は、expand が処理している途中のマップのノードである。
+	// YAML では、アンカーを付けたマップの中から、そのアンカーをマージキーで取り込める（a: &x {<<: *x}）。
+	// 処理中のマップを取り込もうとしたら、この循環としてエラーにする。
 	expanding map[*yaml.Node]bool
 }
 
-// newDecoder は file の解析に使う decoder を作る。
+// newDecoder は、ファイル名 file の compose ファイルを解析する decoder を作る。
 func newDecoder(file string) *decoder {
 	return &decoder{
 		file:      file,
@@ -92,8 +97,8 @@ func newDecoder(file string) *decoder {
 	}
 }
 
-// errorf は、ノード n の位置と、キーの位置 path を持つ Error を作る。
-// n が nil なら行と列を省く。
+// errorf は、ノード n の行と列、キーの位置 path、fmt.Sprintf(format, args...) の内容を持つ Error を作る。
+// n が nil なら、行と列を 0（位置なし）にする。
 func (d *decoder) errorf(n *yaml.Node, path, format string, args ...any) *Error {
 	e := &Error{File: d.file, Path: path, Reason: fmt.Sprintf(format, args...)}
 	if n != nil {
@@ -102,8 +107,9 @@ func (d *decoder) errorf(n *yaml.Node, path, format string, args ...any) *Error 
 	return e
 }
 
-// loadDocument は data をちょうど 1 つの YAML 文書として読み、その文書の内容のノードを返す。
-// 文書がない場合、2 つ目の文書がある場合、YAML の構文が誤っている場合はエラーにする。
+// loadDocument は、data がちょうど 1 つの YAML 文書であることを確かめ、その文書のトップレベルの値のノードを返す。
+// 文書がない場合（空のファイル、コメントだけのファイル）、--- で区切った 2 つ目の文書がある場合、
+// YAML の構文が誤っている場合はエラーにする。
 func (d *decoder) loadDocument(data []byte) (*yaml.Node, error) {
 	loader, err := yaml.NewLoader(bytes.NewReader(data))
 	if err != nil {
@@ -123,15 +129,17 @@ func (d *decoder) loadDocument(data []byte) (*yaml.Node, error) {
 	case !errors.Is(err, io.EOF):
 		return nil, d.yamlError(err)
 	}
-	// 文書のノードは、内容のノードを 1 つだけ持つ。
+	// ライブラリが返す文書のノードは、トップレベルの値のノードを Content に 1 つだけ持つ。
+	// それ以外の形は想定していないので、先へ進まずにエラーにする。
 	if doc.Kind != yaml.DocumentNode || len(doc.Content) != 1 {
 		return nil, d.errorf(&doc, "", "unexpected YAML document structure")
 	}
 	return doc.Content[0], nil
 }
 
-// yamlError は YAML のライブラリが返したエラーを Error に変換する。
-// 位置の情報があれば、それを行と列に使う。
+// yamlError は、YAML のライブラリが返したエラーを Error に変換する。
+// ライブラリのエラーが位置を持っていれば、それを行と列に使う。
+// 何を読んでいる途中だったかの補足（例：while parsing a flow sequence）があれば、その位置とともに括弧で添える。
 func (d *decoder) yamlError(err error) *Error {
 	le, ok := errors.AsType[*yaml.LoadError](err)
 	if !ok {
@@ -148,18 +156,21 @@ func (d *decoder) yamlError(err error) *Error {
 	return &Error{File: d.file, Line: le.Mark.Line, Column: le.Mark.Column, Reason: reason, Err: err}
 }
 
-// checkDuplicateKeys は、n 以下のすべてのマップについて、同じマップの中にキーの重複がないことを確かめる。
+// checkDuplicateKeys は、n とその中のすべてのマップについて、1 つのマップに同じキーを 2 回書いていないことを確かめる。
+// YAML のライブラリは、yaml.Node に読み込むときにはキーの重複を検出しないので、ここで確かめる。
 //
-// 解析が読み飛ばす項目（未対応のキーの値など）の中も確かめる。
-// 重複したキーは YAML として誤りであり、どの位置にあっても利用者の書き損じだからである。
-// エイリアスは辿らない。エイリアスの参照先はアンカーを付けた位置で確かめるので、辿る必要がない。
-// 辿らないことで、自分自身を参照する循環したノードでも止まる。
+// ports や networks のように解析では読み飛ばす項目の中も確かめる。
+// 重複したキーは YAML として誤りであり、どこにあっても書き損じだからである。
 //
-// マージキーで取り込んだキーと明示したキーの関係は、ここでは扱わない。
-// ここで比べるのは、ファイルに書いたキー同士だけである。マージキー（<<）を 2 回書いた場合も重複として扱う。
-// マージキーと、引用符で囲んだ文字列のキー "<<" は別のキーとして比べる。expand もこの 2 つを別に扱うからである。
+// エイリアス（*name）は参照先へ辿らない。参照先は、アンカー（&name）を付けて書いた場所で確かめ済みだからである。
+// 辿らないので、自分自身を参照するアンカー（a: &x [*x]）があっても止まる。
+//
+// 比べるのは、1 つのマップに直接書いたキー同士だけである。
+// マージキー（<<）で取り込んだキーと直接書いたキーが同じ名前なのは、上書きのための正しい書き方なので、重複として扱わない。
+// マージキーそのものを 2 回書いた場合は重複として扱う。
+// マージキーと、引用符で囲んだ文字列のキー "<<" は、別のキーとして比べる。expand もこの 2 つを別のキーとして扱うからである。
 func (d *decoder) checkDuplicateKeys(n *yaml.Node, path string) error {
-	// keyID はキーを比べるときの同一性である。
+	// keyID は、2 つのキーを同じキーとみなすかどうかを決める値である。マージキーかどうかと、キーの文字列の両方で比べる。
 	type keyID struct {
 		merge bool
 		value string
@@ -179,8 +190,8 @@ func (d *decoder) checkDuplicateKeys(n *yaml.Node, path string) error {
 				seen[id] = true
 				childPath = joinKey(path, kr.Value)
 			} else {
-				// スカラーでないキーは、文字列のキーとして比べられないので重複を確かめない。
-				// 解析する位置にあれば、マップを読む段階でエラーになる。
+				// リストやマップをキーにしたもの（[k]: v）は、文字列として比べられないので重複を確かめない。
+				// 解析で読む位置にあれば、expand がキーは文字列でなければならないとしてエラーにする。
 				childPath = path
 			}
 			if err := d.checkDuplicateKeys(k, childPath); err != nil {
@@ -200,8 +211,8 @@ func (d *decoder) checkDuplicateKeys(n *yaml.Node, path string) error {
 	return nil
 }
 
-// resolve は、n がエイリアスならその参照先を返し、そうでなければ n を返す。
-// YAML ではエイリアスにアンカーを付けられないので、参照先がさらにエイリアスであることはない。
+// resolve は、n がエイリアス（*name）なら、アンカー（&name）を付けた参照先のノードを返す。エイリアスでなければ n を返す。
+// YAML ではエイリアスにアンカーを付けられないので、参照先がさらにエイリアスであることはなく、1 回辿れば足りる。
 func resolve(n *yaml.Node) *yaml.Node {
 	if n.Kind == yaml.AliasNode && n.Alias != nil {
 		return n.Alias
@@ -209,17 +220,17 @@ func resolve(n *yaml.Node) *yaml.Node {
 	return n
 }
 
-// isNull は、n が null（~、null、値の省略）かどうかを返す。
+// isNull は、n が null（引用符のない ~ や null、または key: のように値を書かずに終えたもの）かどうかを返す。
+// compose ファイルの値の null は、その項目を書かなかったのと同じに扱う。
 func isNull(n *yaml.Node) bool {
 	r := resolve(n)
 	return r.Kind == yaml.ScalarNode && r.Tag == tagNull
 }
 
-// mapping は、n をマップとして読み、マージキーを展開した要素を返す。
-// n が null なら、要素のない結果を返す。マップでも null でもなければエラーにする。
+// mapping は、n をマップとして読み、マージキーで取り込んだ組も含めて、キーと値の組を返す。組の決め方と並びは expand のとおりである。
+// n が null なら nil を返す。マップでも null でもなければエラーにする。
 //
-// 要素の並びは、明示したキーをファイルに書いた位置に置き、マージキーで取り込んだキーをマージキーを書いた位置に置く。
-// 同じキーが複数あれば、明示したキーが優先し、次にマージキーに書いた列の先の要素が優先する（YAML 1.1 の merge の意味）。
+// 返すスライスは d.expanded が持つ結果そのものなので、呼び出し側は並べ替えなどの書き換えをしてはならない。
 func (d *decoder) mapping(n *yaml.Node, path string) ([]entry, error) {
 	if isNull(n) {
 		return nil, nil
@@ -231,8 +242,15 @@ func (d *decoder) mapping(n *yaml.Node, path string) ([]entry, error) {
 	return d.expand(r, path)
 }
 
-// expand は、マップのノード m のマージキーを展開した要素を返す。
-// 結果は d.expanded に覚えておき、同じノードを再び展開しない。
+// expand は、マップのノード m に直接書いた組と、マージキー（<<）で取り込んだ組を、1 つのスライスにまとめて返す。
+// 結果は d.expanded に入れ、同じ m について再び呼ばれたらそれを返す。
+//
+// 同じキーの組が複数あれば、1 つだけを残す。残す組は YAML 1.1 の merge の規則で決める。
+//   - m に直接書いた組は、マージキーで取り込んだ組より優先する。
+//   - マージキーにリスト（<<: [*a, *b]）を書いた場合は、リストの先の要素から取り込んだ組が優先する。
+//
+// 組はファイルに書いた順に並べる。直接書いた組は書いた位置に、取り込んだ組はマージキーを書いた位置に置く。
+// environment をマップで書いた場合の変数の並びは、この順になる。
 func (d *decoder) expand(m *yaml.Node, path string) ([]entry, error) {
 	if es, ok := d.expanded[m]; ok {
 		return es, nil
@@ -240,7 +258,7 @@ func (d *decoder) expand(m *yaml.Node, path string) ([]entry, error) {
 	d.expanding[m] = true
 	defer delete(d.expanding, m)
 
-	// 明示したキーを先に集める。マージキーで取り込むキーより優先させるためである。
+	// m に直接書いたキーを先に集める。マージキーで取り込む組のうち、これらと同じキーのものは捨てる。
 	explicit := map[string]bool{}
 	for i := 0; i+1 < len(m.Content); i += 2 {
 		k := resolve(m.Content[i])
@@ -253,6 +271,7 @@ func (d *decoder) expand(m *yaml.Node, path string) ([]entry, error) {
 	}
 
 	var es []entry
+	// added は、es に入れた組のキーである。リストの後の要素から取り込む同じキーの組を捨てるために使う。
 	added := map[string]bool{}
 	for i := 0; i+1 < len(m.Content); i += 2 {
 		k, v := m.Content[i], m.Content[i+1]
@@ -267,8 +286,8 @@ func (d *decoder) expand(m *yaml.Node, path string) ([]entry, error) {
 			return nil, err
 		}
 		for _, src := range sources {
-			// 展開の途中にあるマップを取り込むと、展開が終わらない。
-			// エラーの位置は、循環を閉じたマージキーの値にする。
+			// 処理している途中のマップを取り込むと、取り込みが終わらない。
+			// エラーの位置は、そのマップを取り込もうとしたマージキーの値（*name）にする。
 			if d.expanding[src] {
 				return nil, d.errorf(v, path, "merge key includes the mapping itself")
 			}
@@ -290,7 +309,7 @@ func (d *decoder) expand(m *yaml.Node, path string) ([]entry, error) {
 }
 
 // mergeSources は、マージキーの値 v から、取り込むマップのノードを書いた順に返す。
-// v はマップか、マップの列でなければならない。
+// v は、マップ（<<: *a）か、マップを要素とするリスト（<<: [*a, *b]）でなければならない。それ以外はエラーにする。
 func (d *decoder) mergeSources(v *yaml.Node, path string) ([]*yaml.Node, error) {
 	r := resolve(v)
 	switch r.Kind {
@@ -311,8 +330,8 @@ func (d *decoder) mergeSources(v *yaml.Node, path string) ([]*yaml.Node, error) 
 	}
 }
 
-// sequence は、n を列として読み、要素のノードを返す。
-// n が null なら nil を返す。列でも null でもなければエラーにする。
+// sequence は、n をリストとして読み、要素のノードを返す。
+// n が null なら nil を返す。リストでも null でもなければエラーにする。
 func (d *decoder) sequence(n *yaml.Node, path string) ([]*yaml.Node, error) {
 	if isNull(n) {
 		return nil, nil
@@ -324,9 +343,10 @@ func (d *decoder) sequence(n *yaml.Node, path string) ([]*yaml.Node, error) {
 	return r.Content, nil
 }
 
-// stringSequence は、n を文字列の列として読む。
-// 列でも null でもなければエラーにし、null の要素もエラーにする。
-// null と空の列からは長さ 0 の非 nil の列を返す。呼び出し側は、省略の意味を持たせたい null を先に扱う。
+// stringSequence は、n を文字列のリストとして読み、文字列のスライスを返す。
+// リストでも null でもなければエラーにし、文字列でない要素（null を含む）もエラーにする。
+// n が null でも空のリストでも、長さ 0 の（nil でない）スライスを返す。
+// null を書かなかったものとして nil にしたい呼び出し側は、この関数を呼ぶ前に null を扱う。
 func (d *decoder) stringSequence(n *yaml.Node, path string) ([]string, error) {
 	items, err := d.sequence(n, path)
 	if err != nil {
@@ -344,10 +364,10 @@ func (d *decoder) stringSequence(n *yaml.Node, path string) ([]string, error) {
 }
 
 // optionalString は、n を文字列として読む。
-// null なら ok を false にして返す。スカラーでなければエラーにする。
+// null なら ok を false にして返す。リストやマップならエラーにする。
 //
-// スカラーは YAML のタグによらず、書かれた文字列のまま返す（user: 1000 は "1000"）。
-// compose の項目の多くは文字列であり、数値や真偽値として解釈し直すと書いた値と変わることがあるためである（0700 と 448 など）。
+// 数値や真偽値も、ファイルに書いた文字のまま返す（user: 1000 は "1000"、NUM: 010 は "010"）。
+// 数値として読んでから文字列に戻すと、8 進数として読んだ 010 が "8" になるように、書いた値と変わることがあるためである。
 func (d *decoder) optionalString(n *yaml.Node, path string) (s string, ok bool, err error) {
 	if isNull(n) {
 		return "", false, nil
@@ -359,8 +379,8 @@ func (d *decoder) optionalString(n *yaml.Node, path string) (s string, ok bool, 
 	return r.Value, true, nil
 }
 
-// requiredString は、n を文字列として読む。null も含めて、スカラーでなければエラーにする。
-// 列の要素のように、省略という意味を持たない位置で使う。
+// requiredString は、n を文字列として読む。optionalString と違い、null もエラーにする。
+// リストの要素のように、null に書かなかったという意味を持たせられない位置で使う。
 func (d *decoder) requiredString(n *yaml.Node, path string) (string, error) {
 	s, ok, err := d.optionalString(n, path)
 	if err != nil {
@@ -373,8 +393,8 @@ func (d *decoder) requiredString(n *yaml.Node, path string) (string, error) {
 }
 
 // optionalBool は、n を真偽値として読む。null なら false を返す。
-// タグが !!bool のスカラー（true、True、TRUE、false、False、FALSE）だけを受け付ける。
-// 引用符で囲んだ "true" は文字列なので、エラーにする。
+// 受け付けるのは、引用符で囲まない true、True、TRUE、false、False、FALSE だけである。
+// 引用符で囲んだ "true" や、YAML 1.1 では真偽値だった yes と no は文字列なので、エラーにする。
 func (d *decoder) optionalBool(n *yaml.Node, path string) (bool, error) {
 	if isNull(n) {
 		return false, nil
@@ -388,7 +408,7 @@ func (d *decoder) optionalBool(n *yaml.Node, path string) (bool, error) {
 	return false, d.errorf(n, path, "must be a boolean")
 }
 
-// joinKey は、キーの位置 path の下のキー key の位置を返す。
+// joinKey は、キーの位置 path の下にあるキー key の位置を返す（services と a から services.a）。
 func joinKey(path, key string) string {
 	if path == "" {
 		return key
@@ -396,7 +416,7 @@ func joinKey(path, key string) string {
 	return path + "." + key
 }
 
-// joinIndex は、キーの位置 path の列の i 番目の要素の位置を返す。
+// joinIndex は、キーの位置 path にあるリストの、0 から数えて i 番目の要素の位置を返す（services.a.command と 1 から services.a.command[1]）。
 func joinIndex(path string, i int) string {
 	return path + "[" + strconv.Itoa(i) + "]"
 }

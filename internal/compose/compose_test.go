@@ -84,7 +84,7 @@ func formatService(s Service) string {
 	}, " ")
 }
 
-// formatArgs は、nil と長さ 0 の列を区別して書き出す。
+// formatArgs は、nil を "nil"、長さ 0 のスライスを "[]" として、2 つを区別して書き出す。
 func formatArgs(a []string) string {
 	if a == nil {
 		return "nil"
@@ -121,12 +121,12 @@ func TestLoadFull(t *testing.T) {
 		Services: []Service{
 			{
 				Name: "app",
-				// entrypoint は文字列の形式なので、単語に分かれる。
+				// 文字列で書いた entrypoint は、空白で単語に分かれる。
 				Image:      "example/app:latest",
 				Entrypoint: []string{"/app/entrypoint.sh", "--verbose"},
 				Command:    []string{"/app/server", "--port", "8080"},
-				// マップの形式の environment は、ファイルに書いた順を保ち、null を値なし、"" を空文字列にする。
-				// 数値の 8080 は書いた文字列のまま取り出す。
+				// マップで書いた environment は、ファイルに書いた順に並ぶ。null（FROM_HOST:）は値なし、"" は空文字列の値になる。
+				// 数値の 8080 は、書いた文字のまま "8080" になる。
 				Environment: []EnvVar{
 					{Name: "DB_HOST", Value: str("db")},
 					{Name: "EMPTY", Value: str("")},
@@ -140,7 +140,7 @@ func TestLoadFull(t *testing.T) {
 					"db":    spec.ConditionHealthy,
 					"cache": spec.ConditionStarted,
 				},
-				// 文字列の test は CMD-SHELL の形になる。
+				// 文字列で書いた test は、["CMD-SHELL", <文字列>] になる。
 				Healthcheck: &Healthcheck{
 					Test:        []string{"CMD-SHELL", "curl -f http://localhost:8080/healthz"},
 					Interval:    5 * time.Second,
@@ -157,7 +157,7 @@ func TestLoadFull(t *testing.T) {
 			{
 				Name:  "db",
 				Image: "mysql:8",
-				// 省略した timeout と start_period は 0 のままにする。既定値は 0005 で適用する。
+				// 書かなかった timeout と start_period は 0 になる。既定値は build（0005）が適用する。
 				Healthcheck: &Healthcheck{
 					Test:     []string{"CMD", "mysqladmin", "ping", "-h", "127.0.0.1"},
 					Interval: 2 * time.Second,
@@ -169,7 +169,7 @@ func TestLoadFull(t *testing.T) {
 				Entrypoint: []string{"/docker-entrypoint.sh"},
 				// シングルクォートの中の空白とセミコロンは、1 つの単語に含まれる。
 				Command: []string{"nginx", "-g", "daemon off;"},
-				// 列の形式の environment は、最初の = で分け、= のない要素を値なしにする。
+				// リストで書いた environment は、最初の = で名前と値に分かれ、= のない要素（FROM_HOST）は値なしになる。
 				Environment: []EnvVar{
 					{Name: "NGINX_PORT", Value: str("8080")},
 					{Name: "EMPTY", Value: str("")},
@@ -178,7 +178,7 @@ func TestLoadFull(t *testing.T) {
 				},
 				User:       "nginx",
 				WorkingDir: "/usr/share/nginx/html",
-				// 列の形式の depends_on は service_started の依存になる。
+				// リストで書いた depends_on は、service_started の依存になる。
 				DependsOn: map[string]spec.Condition{"app": spec.ConditionStarted},
 			},
 		},
@@ -186,7 +186,8 @@ func TestLoadFull(t *testing.T) {
 	assertProject(t, got, want)
 }
 
-// TestLoadForms は、形式の違い、省略と空の指定の区別、単語分割、未知のキーの読み飛ばしを確かめる。
+// TestLoadForms は、同じ項目の書き方の違い（文字列とリスト、リストとマップ）、書かなかった場合と空を書いた場合の区別、
+// 単語分割、未知のキーの読み飛ばしを確かめる。
 func TestLoadForms(t *testing.T) {
 	got := loadTestdata(t, "forms.yml")
 	want := &Project{
@@ -194,22 +195,22 @@ func TestLoadForms(t *testing.T) {
 			{
 				Name:  "deps",
 				Image: "busybox",
-				// condition を省略した要素と、値が null の要素は service_started になる。
-				// service_completed_successfully の要素（words）は依存に含めない。
+				// condition を書かなかった依存（no-condition）と、値が null の依存（omitted）は service_started になる。
+				// condition が service_completed_successfully の依存（words）は含めない。
 				DependsOn: map[string]spec.Condition{
 					"omitted":      spec.ConditionStarted,
 					"no-condition": spec.ConditionStarted,
 				},
 			},
 			{
-				// 空の列は、長さ 0 の非 nil の列になる。
+				// 空のリストは、長さ 0 の（nil でない）スライスになる。
 				Name:       "empty-list",
 				Image:      "busybox",
 				Entrypoint: []string{},
 				Command:    []string{},
 			},
 			{
-				// 空文字列も、空の列と同じく長さ 0 の非 nil の列になる。
+				// 空文字列も、空のリストと同じく長さ 0 の（nil でない）スライスになる。
 				Name:       "empty-string",
 				Image:      "busybox",
 				Entrypoint: []string{},
@@ -221,18 +222,18 @@ func TestLoadForms(t *testing.T) {
 				Healthcheck: &Healthcheck{Test: []string{"NONE"}},
 			},
 			{
-				// null を書いた項目は、すべて省略と同じになる。
+				// null を書いた項目は、すべて書かなかったのと同じになる。
 				Name:  "nulls",
 				Image: "busybox",
 			},
 			{
-				// 省略した entrypoint と command は nil のままにする。
+				// 書かなかった entrypoint と command は nil になる。
 				Name:  "omitted",
 				Image: "busybox",
 			},
 			{
-				// 数値、真偽値、16 進数のスカラーを、書いた文字列のまま取り出す。
-				// 0s の interval は省略と同じに 0 になる。
+				// 数値、真偽値、16 進数も、書いた文字のまま文字列になる（1.50 は "1.5" にならない）。
+				// 0s の interval は、書かなかったのと同じく 0 になる。
 				Name:        "scalars",
 				Image:       "busybox",
 				User:        "1000",
@@ -241,7 +242,7 @@ func TestLoadForms(t *testing.T) {
 				Healthcheck: &Healthcheck{Test: []string{"CMD-SHELL", "exit 0"}},
 			},
 			{
-				// 未知のキーは読み飛ばす。healthcheck に未知のキーしかない場合も、healthcheck を書いたことは保つ。
+				// 未知のキーは読み飛ばす。healthcheck に未知のキー（retries）しかなくても、Healthcheck は nil にならず、値のない Healthcheck になる。
 				Name:        "unknown-keys",
 				Image:       "busybox",
 				DependsOn:   map[string]spec.Condition{"omitted": spec.ConditionStarted},
@@ -261,17 +262,17 @@ func TestLoadForms(t *testing.T) {
 					"-c",
 					// ダブルクォートの中では \" \$ \\ がエスケープになり、\a のバックスラッシュは残る。
 					`echo "hi" $HOME \ \a`,
-					// シングルクォートの中は、バックスラッシュ、$、ダブルクォートも文字どおりである。
+					// シングルクォートの中では、バックスラッシュ、$、ダブルクォートも書いたとおりの文字になる。
 					`single \ $x "q"`,
 					// 空のダブルクォートと空のシングルクォートは、空文字列の単語になる。
 					"",
 					"",
-					// 単語の途中の空の引用符は、単語を区切らない。
+					// a""b のように単語の途中にある中身のない引用符は、単語を区切らず、何も足さない。
 					"ab",
-					// 引用符の外のバックスラッシュは、空白とシングルクォートを文字どおりにする。
+					// 引用符の外のバックスラッシュの直後の空白とシングルクォートは、区切りや引用符ではなく普通の文字になる。
 					"back slash",
 					"'x",
-					// バックスラッシュと改行の組は取り除かれ、前後が 1 つの単語になる。
+					// 行末のバックスラッシュと改行は取り除かれ、前後の行の con と tinued が 1 つの単語になる。
 					"continued",
 				},
 			},
@@ -281,13 +282,13 @@ func TestLoadForms(t *testing.T) {
 }
 
 // TestLoadMerge は、アンカー、エイリアス、マージキーで共通の設定を流用したファイルの解析結果を確かめる。
-// 明示したキーがマージキーの値より優先し、マージキーの列では先の要素が優先する。
+// 直接書いたキーがマージキーで取り込んだキーより優先し、マージキーにリストを書いた場合は先の要素が優先する。
 func TestLoadMerge(t *testing.T) {
 	got := loadTestdata(t, "merge.yml")
 	want := &Project{
 		Services: []Service{
 			{
-				// base の user は、明示した user: root に上書きされる。
+				// base の user は、直接書いた user: root に上書きされる。
 				Name:  "first",
 				Image: "busybox",
 				User:  "root",
@@ -298,13 +299,13 @@ func TestLoadMerge(t *testing.T) {
 				Healthcheck: &Healthcheck{Test: []string{"CMD", "true"}, Interval: 3 * time.Second},
 			},
 			{
-				// override と base の両方にある user は、列の先の override が優先する。
+				// override と base の両方にある user は、リストの先に書いた override のものになる。
 				Name:       "second",
 				Image:      "busybox",
 				User:       "2000",
 				WorkingDir: "/override",
-				// マージキーで取り込んだ要素は、マージキーを書いた位置（先頭）に並ぶ。
-				// 取り込んだ TZ は明示した TZ に上書きされるので、明示した位置に並ぶ。
+				// マージキーで取り込んだ変数（LANG）は、マージキーを書いた位置（先頭）に並ぶ。
+				// 取り込んだ TZ は直接書いた TZ に上書きされるので、直接書いた位置に並ぶ。
 				Environment: []EnvVar{
 					{Name: "LANG", Value: str("C.UTF-8")},
 					{Name: "TZ", Value: str("Asia/Tokyo")},
@@ -317,7 +318,7 @@ func TestLoadMerge(t *testing.T) {
 				},
 			},
 			{
-				// エイリアスはスカラーと列の両方で参照先の値になる。
+				// エイリアスは、文字列でもリストでも参照先の値になる。
 				Name:        "third",
 				Image:       "alpine:3",
 				Entrypoint:  []string{"sleep", "infinity"},
@@ -329,8 +330,8 @@ func TestLoadMerge(t *testing.T) {
 	assertProject(t, got, want)
 }
 
-// TestLoadNotExist は、存在しないパスを Load に渡すと、ファイル名を含むエラーを返すことを確かめる。
-// 原因は errors.Is で fs.ErrNotExist として取り出せる。
+// TestLoadNotExist は、存在しないパスを Load に渡すと、パスを 1 回だけ含むエラーを返すことを確かめる。
+// errors.Is(err, fs.ErrNotExist) で、原因がファイルのないことだと判定できることも確かめる。
 func TestLoadNotExist(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "missing.yml")
 	_, err := Load(path)
@@ -510,30 +511,30 @@ func TestParseErrors(t *testing.T) {
 			want: "c.yml:4:14: services.a.command: must be a string or a sequence of strings",
 		},
 		{
-			name: "command の列の要素が null",
+			name: "command のリストの要素が null",
 			yaml: "services:\n  a:\n    image: x\n    command: [a, ~]\n",
 			want: "c.yml:4:18: services.a.command[1]: must be a string",
 		},
 
 		// environment の誤りである。
 		{
-			name: "列の形式で名前が空",
+			name: "リストで名前が空",
 			yaml: "services:\n  a:\n    image: x\n    environment:\n      - =v\n",
 			want: "c.yml:5:9: services.a.environment[0]: variable name must not be empty",
 		},
 		{
-			name: "マップの形式で名前が空",
+			name: "マップで名前が空",
 			yaml: "services:\n  a:\n    image: x\n    environment:\n      \"\": v\n",
 			want: "c.yml:5:7: services.a.environment.: variable name must not be empty",
 		},
 		{
-			// 列の形式は最初の = で分けるので、= を含む名前はマップの形式でだけ書ける。
-			name: "マップの形式で名前に = を含む",
+			// リストは最初の = で名前と値に分けるので、= を含む名前はマップでだけ書ける。
+			name: "マップで名前に = を含む",
 			yaml: "services:\n  a:\n    image: x\n    environment:\n      C=D: \"2\"\n",
 			want: "c.yml:5:7: services.a.environment.C=D: variable name must not contain \"=\": \"C=D\"",
 		},
 		{
-			name: "列の形式で名前が重複",
+			name: "リストで名前が重複",
 			yaml: "services:\n  a:\n    image: x\n    environment:\n      - A=1\n      - A\n",
 			want: "c.yml:6:9: services.a.environment[1]: duplicate variable \"A\"",
 		},
@@ -548,7 +549,7 @@ func TestParseErrors(t *testing.T) {
 			want: "c.yml:5:10: services.a.environment.A: must be a string",
 		},
 		{
-			name: "environment の列の要素が列",
+			name: "environment のリストの要素がリスト",
 			yaml: "services:\n  a:\n    image: x\n    environment:\n      - [A]\n",
 			want: "c.yml:5:9: services.a.environment[0]: must be a string",
 		},
@@ -565,13 +566,13 @@ func TestParseErrors(t *testing.T) {
 			want: "c.yml:4:18: services.a.depends_on.b: depends on undefined service \"b\"",
 		},
 		{
-			// service_completed_successfully の要素は依存に含めないが、依存先の存在は確かめる。
+			// service_completed_successfully の依存は Service.DependsOn に含めないが、依存先のサービスがあるかは確かめる。
 			name: "service_completed_successfully で存在しないサービスへの依存",
 			yaml: "services:\n  a:\n    image: x\n    depends_on:\n      migrte:\n        condition: service_completed_successfully\n",
 			want: "c.yml:5:7: services.a.depends_on.migrte: depends on undefined service \"migrte\"",
 		},
 		{
-			// required: true は省略と同じであり、存在しないサービスへの依存はエラーになる。
+			// required: true は書かなかったのと同じであり、存在しないサービスへの依存はエラーになる。
 			name: "required: true で存在しないサービスへの依存",
 			yaml: "services:\n  a:\n    image: x\n    depends_on:\n      b:\n        required: true\n",
 			want: "c.yml:5:7: services.a.depends_on.b: depends on undefined service \"b\"",
@@ -582,7 +583,7 @@ func TestParseErrors(t *testing.T) {
 			want: "c.yml:6:19: services.a.depends_on.b.required: must be a boolean",
 		},
 		{
-			name: "列の形式で依存が重複",
+			name: "リストで依存が重複",
 			yaml: "services:\n  a:\n    image: x\n    depends_on: [b, b]\n  b:\n    image: x\n",
 			want: "c.yml:4:21: services.a.depends_on[1]: duplicate dependency \"b\"",
 		},
@@ -620,7 +621,7 @@ func TestParseErrors(t *testing.T) {
 
 		// healthcheck の誤りである。
 		{
-			name: "test が空の列",
+			name: "test が空のリスト",
 			yaml: "services:\n  a:\n    image: x\n    healthcheck:\n      test: []\n",
 			want: "c.yml:5:13: services.a.healthcheck.test: must not be empty",
 		},
@@ -747,7 +748,7 @@ func TestParseAccepts(t *testing.T) {
 		check func(t *testing.T, p *Project)
 	}{
 		{
-			// service_completed_successfully の要素は依存に含めないので、循環の探索でも辿らない。
+			// service_completed_successfully の依存は Service.DependsOn に含めないので、循環を探すときも辿らない。
 			name: "service_completed_successfully の要素は循環をなさない",
 			yaml: "services:\n" +
 				"  a:\n    image: x\n    depends_on:\n      b:\n        condition: service_completed_successfully\n" +
@@ -778,8 +779,8 @@ func TestParseAccepts(t *testing.T) {
 			},
 		},
 		{
-			// 依存先がすべて存在しない required: false の要素なら、依存は nil になる。
-			// service_completed_successfully の要素でも、required: false なら依存先がなくてよい。
+			// required: false の依存の依存先がどれもなければ、DependsOn は nil になる。
+			// service_completed_successfully の依存でも、required: false なら依存先がなくてよい。
 			name: "required: false の依存先がすべてない",
 			yaml: "services:\n  a:\n    image: x\n    depends_on:\n" +
 				"      m1:\n        required: false\n" +
@@ -812,8 +813,8 @@ func TestParseAccepts(t *testing.T) {
 	}
 }
 
-// TestParseMergeExponential は、アンカーを入れ子にして倍々に取り込むファイルを、展開を繰り返さずに解析できることを確かめる。
-// 展開の結果を覚えていなければ、取り込みの回数が 2 の 40 乗になり、テストが終わらない。
+// TestParseMergeExponential は、1 つ前の段のマップを 2 回ずつ取り込むアンカーを 40 段重ねたファイルを、すぐに解析できることを確かめる。
+// expand が結果を d.expanded に入れて使い回さなければ、取り込みが 2 の 40 乗回になり、テストが終わらない。
 func TestParseMergeExponential(t *testing.T) {
 	var b strings.Builder
 	b.WriteString("x0: &a0 {image: busybox}\n")
