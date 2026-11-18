@@ -6,12 +6,12 @@
 - Model: Opus 5.5
 - Branch: feature/add-build-command
 - Polished: 2026-11-17
-- Refreshed: 2026-11-17
+- Refreshed: 2026-11-18
 
 ## 前提となる issue
 
 - `0002`（完了 2026-11-17）: `services.json` を書き出すため。
-- `0003`（open）: compose ファイルを読むため。
+- `0003`（完了 2026-11-18）: compose ファイルを読むため。
 - `0004`（open）: イメージの取得と平坦化のため。
 
 ## 目的
