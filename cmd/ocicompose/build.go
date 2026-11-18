@@ -1,0 +1,411 @@
+package main
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"crypto/rand"
+	"debug/elf"
+	"encoding/hex"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"syscall"
+
+	"github.com/google/go-containerregistry/pkg/name"
+	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/empty"
+	"github.com/google/go-containerregistry/pkg/v1/tarball"
+
+	"github.com/Yasushi/ocicompose/internal/compose"
+	"github.com/Yasushi/ocicompose/internal/embedded"
+	"github.com/Yasushi/ocicompose/internal/image"
+	"github.com/Yasushi/ocicompose/internal/spec"
+	"github.com/Yasushi/ocicompose/internal/version"
+)
+
+// envInitBinary は、埋め込んだイメージ内用バイナリの代わりに使うファイルを指定する環境変数である。
+// 開発者が手元でビルドしたイメージ内用バイナリを試すための隠しオプションである（docs/design.md の「ホスト用 CLI」）。
+const envInitBinary = "OCICOMPOSE_INIT_BINARY"
+
+// buildUsage は build サブコマンドの使い方である。
+const buildUsage = `Usage:
+  ocicompose build [-f compose.yml] -t <tag> (--load | -o <file.tar>) [--platform linux/<arch>]
+
+Options:
+  -f <file>             compose file (default "compose.yml")
+  -t <tag>              tag of the integrated image (required)
+  --load                load the integrated image into the local Docker with "docker load"
+  -o <file.tar>         write the integrated image as a tar file that "docker load" can read
+  --platform <platform> target platform of the integrated image (default "linux/<host arch>")
+
+Environment:
+  OCICOMPOSE_INIT_BINARY  use this file instead of the embedded init binary
+`
+
+// buildOptions は build サブコマンドの引数の解析結果である。
+type buildOptions struct {
+	// file は compose ファイルのパスである。
+	file string
+	// tag は統合イメージのタグである。
+	tag name.Tag
+	// load が true なら、統合イメージを docker load で読み込む。
+	load bool
+	// output は統合イメージを書き出す tar ファイルのパスである。空なら書き出さない。
+	output string
+	// platform は統合イメージのプラットフォームである。
+	platform v1.Platform
+}
+
+// errHelp は、-h か --help で使い方の表示を求められたことを示す。
+var errHelp = errors.New("help requested")
+
+// parseBuildArgs は build サブコマンドの引数を解析する。
+// 引数の誤りは usageError で包んで返す。-h と --help は errHelp を返す。
+func parseBuildArgs(args []string) (*buildOptions, error) {
+	fs := flag.NewFlagSet("build", flag.ContinueOnError)
+	// flag パッケージが書く使い方とエラーは捨て、呼び出し側が書く。
+	// 使い方は -h では標準出力に、引数の誤りでは標準エラー出力に書くためである。
+	fs.SetOutput(io.Discard)
+	file := fs.String("f", "compose.yml", "")
+	tag := fs.String("t", "", "")
+	load := fs.Bool("load", false, "")
+	output := fs.String("o", "", "")
+	platform := fs.String("platform", "linux/"+runtime.GOARCH, "")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil, errHelp
+		}
+		return nil, usageError{err}
+	}
+	if fs.NArg() > 0 {
+		return nil, usageError{fmt.Errorf("unexpected arguments: %q", fs.Args())}
+	}
+	if *tag == "" {
+		return nil, usageError{errors.New("-t is required")}
+	}
+	// name.NewTag は、ダイジェストの参照（name@sha256:...）を、タグに使えない文字を含むとしてエラーにする。
+	t, err := name.NewTag(*tag)
+	if err != nil {
+		return nil, usageError{fmt.Errorf("invalid tag %q: %w", *tag, err)}
+	}
+	if !*load && *output == "" {
+		return nil, usageError{errors.New("either --load or -o is required")}
+	}
+	p, err := parsePlatform(*platform)
+	if err != nil {
+		return nil, usageError{err}
+	}
+	return &buildOptions{file: *file, tag: t, load: *load, output: *output, platform: p}, nil
+}
+
+// parsePlatform は --platform の値を解析する。
+// 受け付けるのは linux/<arch>（<arch> は embedded.SupportedArchs のどれか）と、linux/arm64/v8 だけである。
+// variant を v8 以外にすると、arm64 の統合イメージとして扱われないプラットフォームになるので受け付けない。
+func parsePlatform(s string) (v1.Platform, error) {
+	parts := strings.Split(s, "/")
+	if (len(parts) != 2 && len(parts) != 3) || parts[0] != "linux" {
+		return v1.Platform{}, fmt.Errorf("invalid platform %q: must be linux/<arch>", s)
+	}
+	p := v1.Platform{OS: parts[0], Architecture: parts[1]}
+	if !slices.Contains(embedded.SupportedArchs, p.Architecture) {
+		return v1.Platform{}, fmt.Errorf("unsupported platform %q: arch must be one of %s",
+			s, strings.Join(embedded.SupportedArchs, ", "))
+	}
+	if len(parts) == 3 {
+		if p.Architecture != "arm64" || parts[2] != "v8" {
+			return v1.Platform{}, fmt.Errorf("unsupported platform %q: the only variant accepted is linux/arm64/v8", s)
+		}
+		p.Variant = parts[2]
+	}
+	return p, nil
+}
+
+// runBuild は build サブコマンドを実行し、終了コードを返す。
+func runBuild(args []string, stdout, stderr io.Writer) int {
+	opts, err := parseBuildArgs(args)
+	if errors.Is(err, errHelp) {
+		fmt.Fprint(stdout, buildUsage)
+		return exitOK
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "build: %v\n", err)
+		fmt.Fprint(stderr, buildUsage)
+		return exitUsage
+	}
+
+	// SIGINT と SIGTERM で ctx をキャンセルし、取得と docker コマンドの実行を止める。
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	if err := build(ctx, opts, stderr); err != nil {
+		if ctx.Err() != nil {
+			fmt.Fprintf(stderr, "build: interrupted: %v\n", err)
+			return exitFailure
+		}
+		fmt.Fprintf(stderr, "build: %v\n", err)
+		if isUsageError(err) {
+			return exitUsage
+		}
+		return exitFailure
+	}
+	return exitOK
+}
+
+// build は compose ファイルから統合イメージを組み立てて書き出す。進行状況は log に英語で書く。
+//
+// compose ファイルの誤りと、Argv が空になるサービスは usageError で包んで返す。
+// 作業ディレクトリは、成功、失敗、中断のどの場合も、戻る前に消す。
+func build(ctx context.Context, opts *buildOptions, log io.Writer) (err error) {
+	project, err := compose.Load(opts.file)
+	if err != nil {
+		return usageError{err}
+	}
+
+	// 作業ディレクトリは統合イメージを書き出し終えるまで消さない。
+	// 平坦化したレイヤーと、docker-daemon: と接頭辞なしの参照から取得したイメージは、読み出すたびにその下のファイルを開くためである。
+	workDir, err := os.MkdirTemp("", "ocicompose-build-*")
+	if err != nil {
+		return fmt.Errorf("create work directory: %w", err)
+	}
+	defer func() {
+		if rerr := os.RemoveAll(workDir); rerr != nil && err == nil {
+			err = fmt.Errorf("remove work directory: %w", rerr)
+		}
+	}()
+
+	fetcher := &image.Fetcher{
+		Platform: opts.platform,
+		WorkDir:  workDir,
+		BaseDir:  filepath.Dir(opts.file),
+	}
+
+	// 取得するのは runner イメージと、サービス名の昇順の各サービスのイメージである。
+	// compose.Load は Services をサービス名の昇順に並べて返す。
+	runner := empty.Image
+	if project.X.Base != "" {
+		fmt.Fprintf(log, "fetching runner image %s\n", project.X.Base)
+		if runner, err = fetcher.Fetch(ctx, project.X.Base); err != nil {
+			return err
+		}
+	}
+	images := make([]v1.Image, len(project.Services))
+	for i := range project.Services {
+		svc := &project.Services[i]
+		fmt.Fprintf(log, "fetching image %s for service %s\n", svc.Image, svc.Name)
+		if images[i], err = fetcher.Fetch(ctx, svc.Image); err != nil {
+			return fmt.Errorf("service %s: %w", svc.Name, err)
+		}
+	}
+
+	s, assembled, err := servicesOf(ctx, project, images, workDir)
+	if err != nil {
+		return err
+	}
+	runnerCfg, err := runner.ConfigFile()
+	if err != nil {
+		return fmt.Errorf("read runner image config: %w", err)
+	}
+	s.Runner = spec.Runner{
+		User:       cmp.Or(project.X.User, runnerCfg.Config.User),
+		Privileged: project.X.Privileged,
+	}
+	specJSON, err := spec.Marshal(s)
+	if err != nil {
+		return err
+	}
+
+	initBinary, err := loadInitBinary(opts.platform.Architecture)
+	if err != nil {
+		return err
+	}
+
+	img, err := image.Assemble(&image.Assembly{
+		Runner:     runner,
+		Services:   assembled,
+		InitBinary: initBinary,
+		Spec:       specJSON,
+		Platform:   opts.platform,
+		Version:    version.String(),
+	})
+	if err != nil {
+		return err
+	}
+
+	if opts.output != "" {
+		if err := writeOutput(ctx, opts.output, opts.tag, img); err != nil {
+			return err
+		}
+		fmt.Fprintf(log, "wrote %s\n", opts.output)
+	}
+	if opts.load {
+		if err := dockerLoad(ctx, opts.tag, img, log); err != nil {
+			return err
+		}
+		fmt.Fprintf(log, "loaded %s\n", opts.tag.String())
+	}
+	return nil
+}
+
+// servicesOf は、各サービスのイメージを平坦化し、起動設定と統合イメージに入れるサービスの一覧を作る。
+// images は project.Services と同じ順に並べたサービスのイメージである。
+// 返す Spec の Runner は設定しないので、呼び出し側が設定する。
+func servicesOf(ctx context.Context, project *compose.Project, images []v1.Image, workDir string) (*spec.Spec, []image.AssembledService, error) {
+	s := &spec.Spec{SchemaVersion: spec.SchemaVersion, Services: make([]spec.Service, 0, len(project.Services))}
+	assembled := make([]image.AssembledService, 0, len(project.Services))
+	for i := range project.Services {
+		svc := &project.Services[i]
+		cf, err := images[i].ConfigFile()
+		if err != nil {
+			return nil, nil, fmt.Errorf("service %s: read image config: %w", svc.Name, err)
+		}
+		ss, err := serviceSpec(svc, &cf.Config)
+		if err != nil {
+			return nil, nil, err
+		}
+		// Flatten は ctx を受け取らないので、サービスごとに中断を確かめる。
+		if err = ctx.Err(); err != nil {
+			return nil, nil, err
+		}
+		layer, err := image.Flatten(images[i], strings.TrimPrefix(ss.Root, "/"), workDir)
+		if err != nil {
+			return nil, nil, fmt.Errorf("service %s: %w", svc.Name, err)
+		}
+		s.Services = append(s.Services, ss)
+		assembled = append(assembled, image.AssembledService{Name: svc.Name, Image: images[i], Layer: layer})
+	}
+	return s, assembled, nil
+}
+
+// loadInitBinary は、統合イメージに入れるイメージ内用バイナリを返す。
+//
+// 環境変数 OCICOMPOSE_INIT_BINARY が空でなければそのファイルを、空なら埋め込んだバイナリを使う。
+// OCICOMPOSE_INIT_BINARY のファイルは、ELF であり、マシンの種類が arch と一致することを確かめる。
+// 別のアーキテクチャのバイナリを入れると、統合イメージの起動時に exec format error で失敗し、原因を追いにくいためである。
+func loadInitBinary(arch string) ([]byte, error) {
+	p := os.Getenv(envInitBinary)
+	if p == "" {
+		b, err := embedded.InitBinary(arch)
+		if errors.Is(err, embedded.ErrNotEmbedded) {
+			return nil, fmt.Errorf("%w; build ocicompose with `make build`, or set %s to an init binary for linux/%s",
+				err, envInitBinary, arch)
+		}
+		return b, err
+	}
+	b, err := os.ReadFile(p) //nolint:gosec // G304: 利用者が環境変数で指定したイメージ内用バイナリを読むため。
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", envInitBinary, err)
+	}
+	f, err := elf.NewFile(bytes.NewReader(b))
+	if err != nil {
+		return nil, fmt.Errorf("%s=%s is not an ELF binary: %w", envInitBinary, p, err)
+	}
+	want := map[string]elf.Machine{"amd64": elf.EM_X86_64, "arm64": elf.EM_AARCH64}[arch]
+	if f.Machine != want {
+		return nil, fmt.Errorf("%s=%s is built for %s, but the target is linux/%s (%s)",
+			envInitBinary, p, f.Machine, arch, want)
+	}
+	return b, nil
+}
+
+// ctxWriter は、ctx がキャンセルされたら書き込みをエラーにする io.Writer である。
+// tarball.Write は ctx を受け取らないので、書き込みのたびに中断を確かめる。
+type ctxWriter struct {
+	ctx context.Context
+	w   io.Writer
+}
+
+func (c *ctxWriter) Write(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.w.Write(p)
+}
+
+// writeOutput は img を docker load で読める tar として path に書き出す。
+//
+// path と同じディレクトリに一時ファイルを作って書き、書き終えてから path へ os.Rename する。
+// 失敗したら一時ファイルを消す。path に途中までの tar を残さないためである。
+// 一時ファイルは os.CreateTemp ではなく、パーミッション 0666 を指定して作る。
+// os.CreateTemp は 0600 で作るので、rename したあとの path が、通常のファイルと違って umask に従わないパーミッションになるためである。
+func writeOutput(ctx context.Context, path string, tag name.Tag, img v1.Image) (err error) {
+	f, err := createSibling(path)
+	if err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	tmp := f.Name()
+	defer func() {
+		if err != nil {
+			// 削除の失敗は返さない。利用者が知るべきなのは、書き出しに失敗した理由のほうだからである。
+			_ = os.Remove(tmp)
+		}
+	}()
+	werr := tarball.Write(tag, img, &ctxWriter{ctx: ctx, w: f})
+	if cerr := f.Close(); werr == nil && cerr != nil {
+		werr = cerr
+	}
+	if werr != nil {
+		return fmt.Errorf("write %s: %w", path, werr)
+	}
+	if err := os.Rename(tmp, path); err != nil { //nolint:gosec // G703: 利用者が -o で指定した書き出し先に書くため。
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	return nil
+}
+
+// createSibling は、path と同じディレクトリに、.<path のファイル名>.<乱数>.tmp という名前の空のファイルを作って開く。
+// パーミッションは 0666 を指定し、umask に従わせる。
+// 名前が既存のファイルと重なった場合は、乱数を変えて作り直す。
+func createSibling(path string) (*os.File, error) {
+	dir, base := filepath.Split(path)
+	for range 10 {
+		var r [8]byte
+		if _, err := rand.Read(r[:]); err != nil {
+			return nil, err
+		}
+		p := filepath.Join(dir, "."+base+"."+hex.EncodeToString(r[:])+".tmp")
+		f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666) //nolint:gosec // G302,G304: 利用者が -o で指定した書き出し先の隣に、docker load で読む tar を作るため。
+		if errors.Is(err, fs.ErrExist) {
+			continue
+		}
+		return f, err
+	}
+	return nil, fmt.Errorf("create temporary file next to %s: too many name collisions", path)
+}
+
+// dockerLoad は docker load を起動し、標準入力に img の tar を流して読み込ませる。
+// docker load の標準出力と標準エラー出力は log に流す。
+func dockerLoad(ctx context.Context, tag name.Tag, img v1.Image, log io.Writer) error {
+	cmd := exec.CommandContext(ctx, "docker", "load")
+	cmd.Stdout = log
+	cmd.Stderr = log
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return fmt.Errorf("docker load: %w", err)
+	}
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("docker load: %w", err)
+	}
+	werr := tarball.Write(tag, img, &ctxWriter{ctx: ctx, w: stdin})
+	// 標準入力を閉じて docker load に終端を伝える。書き込みに失敗した場合も、閉じないと docker load が終わらない。
+	cerr := stdin.Close()
+	waitErr := cmd.Wait()
+	switch {
+	case waitErr != nil:
+		return fmt.Errorf("docker load: %w", waitErr)
+	case werr != nil:
+		return fmt.Errorf("docker load: write image: %w", werr)
+	case cerr != nil:
+		return fmt.Errorf("docker load: %w", cerr)
+	}
+	return nil
+}
