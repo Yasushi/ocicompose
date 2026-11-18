@@ -1,0 +1,77 @@
+# 同じ項目の書き方の違いと、書かなかった場合と空を書いた場合の区別を確かめる compose ファイルである。
+services:
+  # entrypoint と command を書かなかったサービスである。nil になる。
+  omitted:
+    image: busybox
+  # entrypoint と command に空文字列を書いたサービスである。長さ 0 の（nil でない）スライスになる。
+  empty-string:
+    image: busybox
+    entrypoint: ""
+    command: ""
+  # entrypoint と command に空のリストを書いたサービスである。長さ 0 の（nil でない）スライスになる。
+  empty-list:
+    image: busybox
+    entrypoint: []
+    command: []
+  # null を書いた項目は、書かなかったのと同じになる。
+  nulls:
+    image: busybox
+    entrypoint: ~
+    command: null
+    environment:
+    user:
+    working_dir:
+    depends_on:
+    healthcheck:
+  # 数値や真偽値も、書いた文字のまま文字列になる。
+  scalars:
+    image: busybox
+    user: 1000
+    command: [sleep, 10, true, 1.50, 0x1F]
+    environment:
+      - NUM=010
+    healthcheck:
+      test: [CMD-SHELL, "exit 0"]
+      interval: 0s
+  # 単語分割の引用符とバックスラッシュである。
+  # リテラルブロックで書き、YAML の側ではバックスラッシュを解釈させない。
+  words:
+    image: busybox
+    command: |-
+      sh -c "echo \"hi\" \$HOME \\ \a"
+      'single \ $x "q"' "" '' a""b
+      back\ slash \'x con\
+      tinued
+  # 区切りの空白（スペース、タブ、改行）である。YAML のダブルクォートの文字列で、タブと改行を書く。
+  whitespace:
+    image: busybox
+    entrypoint: "  a\tb\nc   d  "
+  # depends_on をマップで書き、condition を書かなかった依存と、service_completed_successfully の依存を確かめる。
+  deps:
+    image: busybox
+    depends_on:
+      omitted:
+      no-condition:
+        restart: true
+      words:
+        condition: service_completed_successfully
+  no-condition:
+    image: busybox
+    # healthcheck の test を [NONE] のリストで書く。
+    healthcheck:
+      test: [NONE]
+  # 未知のキーを、トップレベル、サービス、healthcheck、depends_on の各依存、x-ocicompose のどこでも読み飛ばす。
+  unknown-keys:
+    image: busybox
+    ports: ["8080:80"]
+    build:
+      context: .
+    healthcheck:
+      retries: 3
+    depends_on:
+      omitted:
+        required: false
+networks:
+  default: {}
+x-ocicompose:
+  future: 1

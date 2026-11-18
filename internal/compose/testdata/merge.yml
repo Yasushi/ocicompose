@@ -1,0 +1,40 @@
+# アンカー、エイリアス、マージキーで共通の設定を流用する compose ファイルである。
+x-common-env: &common-env
+  TZ: UTC
+  LANG: C.UTF-8
+
+x-base: &base
+  image: busybox
+  user: "1000"
+  environment: *common-env
+  healthcheck: &hc
+    test: [CMD, "true"]
+    interval: 3s
+
+x-override: &override
+  user: "2000"
+  working_dir: /override
+
+services:
+  # マージキーに 1 つのマップを書き、直接書いたキー（user）がマージキーで取り込んだキーより優先することを確かめる。
+  first:
+    <<: *base
+    user: root
+  # マージキーにリストを書き、先の要素（override）が後の要素（base）より優先することを確かめる。
+  # environment はマップの中でマージキーを使い、直接書いた TZ が優先することを確かめる。
+  second:
+    <<: [*override, *base]
+    environment:
+      <<: *common-env
+      TZ: Asia/Tokyo
+      EXTRA: "1"
+    healthcheck:
+      <<: *hc
+      timeout: 1s
+  # エイリアスで文字列とリストを流用する。
+  third:
+    image: &img alpine:3
+    command: &cmd [sleep, infinity]
+    entrypoint: *cmd
+    environment:
+      IMAGE: *img
