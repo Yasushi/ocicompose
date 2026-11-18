@@ -2,7 +2,7 @@
 
 - Priority: High
 - Created: 2026-11-16
-- Completed: {YYYY-MM-DD}
+- Completed: 2026-11-18
 - Model: Opus 5.5
 - Branch: feature/add-compose-parser
 - Polished: 2026-11-17
@@ -165,3 +165,51 @@ type Healthcheck struct {
 
 ## 解決方法
 
+ブランチ `feature/add-compose-parser` の実装のコミット `a8ef027` と、レビューの指摘に対応したコミット `0ddce65` で、次のように変えた。
+
+### 変更内容
+
+- `go.mod` に `go.yaml.in/yaml/v4` v4.0.0 への依存を加えた。`gopkg.in/yaml.v3` には依存していない。
+- `internal/compose/compose.go`
+  - 解析結果の型 `Project`、`XOcicompose`、`Service`、`EnvVar`、`Healthcheck` と、`Load`、`Parse` を設計方針のとおりに定義した。省略と空の指定（`Entrypoint` と `Command` の nil と長さ 0）、値なしと空文字列（`EnvVar.Value` の nil と `""`）を区別して保持する。
+  - 各項目の解析、サービス名の規則の検査、依存先の存在と循環の検査を実装した。循環の探索はサービス名の昇順で行い、`a -> b -> c -> a` の形の並びをメッセージに含める。
+- `internal/compose/node.go`
+  - エラーの型 `Error` を公開した。`Error()` は `<ファイル名>:<行>:<列>: <キーの位置>: <理由>` の形で、ノードがない場合は行と列を、キーの位置がない場合はキーの位置を省く。`Unwrap` で原因のエラーを返すので、`Load` がファイルを読めない場合は `errors.Is(err, fs.ErrNotExist)` で確かめられる。
+  - `yaml.NewLoader` で 1 つ目の文書を読み、2 つ目の文書があればその位置でエラーにする。文書がなければ（空のファイル、コメントだけのファイル）エラーにする。
+  - `yaml.Node` への読み込みはキーの重複を検出しないので、`checkDuplicateKeys` で文書全体のマップのキーの重複を確かめる。解析が読み飛ばす項目の中も確かめる。マージキーと、引用符で囲んだ文字列のキー `"<<"` は別のキーとして比べる。
+  - マージキーの展開（`expand`）は、明示したキーを優先し、列では先の要素を優先する。取り込んだキーはマージキーを書いた位置に並べるので、マップの形式の `environment` もファイルに書いた順になる。展開の結果はノードごとに覚え、アンカーを倍々に取り込むファイルでも展開を繰り返さない。マージキーが自分自身を取り込む循環はエラーにする。
+- `internal/compose/words.go`：`entrypoint` と `command` の単語分割 `splitWords` を、設計方針の POSIX sh の規則で実装した。
+- テスト
+  - 正常系は `internal/compose/testdata/` の `full.yml`（全項目）、`forms.yml`（形式の違い、省略と空の指定、スカラーの取り出し、単語分割、未知のキー）、`merge.yml`（アンカー、エイリアス、マージキー）を `Load` で読む。
+  - 異常系は `TestParseErrors` の表に短い YAML を書き、エラーメッセージの全体を比べる。テスト方針に挙げた入力をすべて含む。
+  - `TestSplitWords` と `TestSplitWordsErrors` で、単語分割を文字列から直接確かめる。
+  - `TestParseAccepts` で、誤りと紛らわしいが正しい入力（`service_completed_successfully` の要素が循環をなさないこと、文字列のキー `"<<"` とマージキーの併記）を確かめる。
+  - `TestParseMergeExponential` で、アンカーを 40 段にわたって倍々に取り込むファイルを解析できることを確かめる。
+  - `TestLoadNotExist` で、存在しないパスを `Load` に渡した場合のエラーを確かめる。
+- `CHANGELOG.md` の `## develop` の ADD にエントリを加え、`CODEBASE.md` の「コードの配置」の表に `internal/compose/` を加えた。
+
+### 設計方針に書かれていない点の決め方
+
+- `depends_on` の列の形式で同じサービスを 2 回書いた場合はエラーにした。compose の仕様の JSON Schema が、この列に `uniqueItems` を課しているためである。
+- `service_completed_successfully` の要素は依存に含めないが、依存先が存在することは確かめる。依存先の名前の書き損じを、ほかの条件と同じくエラーにするためである。循環の探索では、この要素を辿らない。
+- `services` が null の場合は、サービスが 1 つもない場合と同じエラーにした。サービスの値が null の場合は、空のマップとして扱い、`image` がないエラーになる。
+- 列の要素が null の場合（`command: [a, ~]` など）は、文字列でないとしてエラーにした。列の要素には省略の意味がないためである。
+
+### レビューで対応しなかった指摘
+
+`/code-review high` の指摘のうち、次の 3 件は設計方針の変更や追加が必要なので対応せず、PR の説明の確認事項に書いた。
+
+- `depends_on` のマップの形式の `required: false` を読み飛ばすので、存在しないサービスへの依存が `required: false` でもエラーになる。
+- マップの形式の `environment` で、`=` を含む変数名（`"C=D": "2"`）を受け付ける。
+- `healthcheck.test` の空文字列（`test: ""` と `[CMD-SHELL, ""]`）を受け付ける。
+
+### 検証結果
+
+- `make check`（`go vet`、`golangci-lint run`、`go test -race ./...`）が通った。実行環境は Linux amd64（クラウドの Claude Code のコンテナ）、Go 1.27.0、golangci-lint 2.15.0（go1.27.0 でビルドしたもの）である。
+- この環境には mise がなく、導入済みの golangci-lint 2.5.0 は go1.25 でビルドされていて Go 1.27 のモジュールを解析できなかった。このため `go install` で golangci-lint 2.15.0 を go1.27.0 でビルドして使った。
+
+### PR とマージコミット
+
+- ブランチ：`feature/add-compose-parser`
+- PR：未作成（作成後に追記する）
+- マージコミット：未マージ（マージ後に追記する）
