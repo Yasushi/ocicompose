@@ -168,7 +168,7 @@ type Healthcheck struct {
 
 ## 解決方法
 
-ブランチ `feature/add-compose-parser` の実装のコミット `a8ef027`、レビューの指摘に対応したコミット `0ddce65`、PR の確認事項への回答を受けたコミット（後述）で、次のように変えた。
+ブランチ `feature/add-compose-parser` の実装のコミット `a8ef027`、レビューの指摘に対応したコミット `0ddce65`、PR の確認事項への回答を受けて対応したコミット `2ba66e5`で、次のように変えた。
 
 ### 変更内容
 
