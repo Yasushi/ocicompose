@@ -33,7 +33,7 @@ func serviceSpec(svc *compose.Service, cfg *v1.Config) (spec.Service, error) {
 		return spec.Service{}, usageError{fmt.Errorf("service %s: nothing to run: "+
 			"the image has neither ENTRYPOINT nor CMD, and the compose file sets neither entrypoint nor command", svc.Name)}
 	}
-	health, err := serviceHealth(svc.Healthcheck, cfg.Healthcheck)
+	health, err := serviceHealth(svc.Healthcheck, cfg.Healthcheck, cfg.Shell)
 	if err != nil {
 		return spec.Service{}, fmt.Errorf("service %s: %w", svc.Name, err)
 	}
@@ -99,13 +99,16 @@ func serviceEnv(image []string, environment []compose.EnvVar) []string {
 //
 // Test は c の値、なければ img の値を使う。
 // 結果が空か先頭が NONE ならヘルスチェックをしない。
-// 先頭が CMD なら残りの要素を、CMD-SHELL なら ["/bin/sh", "-c", <残りの要素を空白でつないだ文字列>] を実行する引数にする。
+// 先頭が CMD なら残りの要素を、CMD-SHELL なら <シェル> と <残りの要素を空白でつないだ文字列> をつないだものを実行する引数にする。
+// <シェル> は、イメージの SHELL（shell）が空でなければそれを、空なら ["/bin/sh", "-c"] を使う。
+// Docker Engine も CMD-SHELL のヘルスチェックをコンテナの SHELL で実行する（moby の daemon/health.go の getShell）。
+// SHELL で pipefail などを指定したイメージや、/bin/sh を持たないイメージで、ヘルスチェックの結果が Docker と変わらないようにするためである。
 // 先頭がそれ以外か、CMD と CMD-SHELL のあとに要素がなければエラーにする。
 // compose の値は compose パッケージで検査済みなので、このエラーはイメージの HEALTHCHECK が不正な場合だけに起きる。
 //
 // Interval、Timeout、StartPeriod は、それぞれ c の値、img の値、既定値の順に、0 でない最初のものを使う。
 // Docker Engine の合成（moby の daemon/commit.go の merge）と同じく、項目ごとにイメージの値を引き継ぐ。
-func serviceHealth(c *compose.Healthcheck, img *v1.HealthConfig) (*spec.Health, error) {
+func serviceHealth(c *compose.Healthcheck, img *v1.HealthConfig, shell []string) (*spec.Health, error) {
 	var (
 		test                           []string
 		interval, timeout, startPeriod time.Duration
@@ -132,7 +135,7 @@ func serviceHealth(c *compose.Healthcheck, img *v1.HealthConfig) (*spec.Health, 
 		argv = slices.Clone(test[1:])
 	case compose.HealthTestCmdShell:
 		if len(test) > 1 {
-			argv = []string{"/bin/sh", "-c", strings.Join(test[1:], " ")}
+			argv = slices.Concat(shellOf(shell), []string{strings.Join(test[1:], " ")})
 		}
 	default:
 		return nil, fmt.Errorf("invalid healthcheck test %q: the first element must be %s, %s, or %s",
@@ -147,6 +150,15 @@ func serviceHealth(c *compose.Healthcheck, img *v1.HealthConfig) (*spec.Health, 
 		Timeout:     spec.Duration(firstPositive(timeout, defaultHealthTimeout)),
 		StartPeriod: spec.Duration(firstPositive(startPeriod, defaultHealthStartPeriod)),
 	}, nil
+}
+
+// shellOf は、CMD-SHELL のヘルスチェックを実行するシェルを返す。
+// イメージの SHELL が空でなければそれを、空なら Docker の Linux での既定値 ["/bin/sh", "-c"] を返す。
+func shellOf(shell []string) []string {
+	if len(shell) > 0 {
+		return shell
+	}
+	return []string{"/bin/sh", "-c"}
 }
 
 // firstPositive は、a が正なら a を、そうでなければ b を返す。

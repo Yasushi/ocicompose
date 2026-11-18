@@ -84,7 +84,8 @@ type Healthcheck struct {
 	// nil でなければ、先頭は次のどれかである。
 	//   - NONE：ヘルスチェックをしない。disable: true もこの形（["NONE"]）になる。
 	//   - CMD：2 つ目以降を、シェルを通さずにそのまま実行する。
-	//   - CMD-SHELL：2 つ目の文字列を sh -c で実行する。test を文字列で書いた場合もこの形になる。
+	//   - CMD-SHELL：2 つ目の文字列をシェルで実行する。test を文字列で書いた場合もこの形になる。
+	//     シェルは、build がイメージの SHELL（なければ /bin/sh -c）に決める。
 	Test []string
 	// Interval は interval の値である。0 は書かなかったことを表す。
 	Interval time.Duration
@@ -658,7 +659,7 @@ func (d *decoder) healthTest(n *yaml.Node, p string) ([]string, error) {
 		if len(test) != 2 {
 			return nil, d.errorf(n, p, "%s must be followed by exactly one command string", HealthTestCmdShell)
 		}
-		// 空白だけのコマンドを sh -c に渡すと、何もせずに成功する。
+		// 空白だけのコマンドをシェルに渡すと、何もせずに成功する。
 		// するとヘルスチェックが必ず成功し、service_healthy で待つサービスが、依存先の準備が整う前に起動してしまう。
 		if strings.TrimSpace(test[1]) == "" {
 			return nil, d.errorf(r.Content[1], joinIndex(p, 1), "%s command must not be empty", HealthTestCmdShell)

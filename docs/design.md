@@ -130,7 +130,7 @@ ocicompose version
 
 - `image`、`entrypoint`、`command`、`environment`、`user`、`working_dir`
 - `depends_on`（リスト形式と、`condition` が `service_started` または `service_healthy` のマップ形式）
-- `healthcheck`（`test`、`interval`、`timeout`、`start_period`、`disable`）。`test`、`interval`、`timeout`、`start_period` は項目ごとに、省略した場合はイメージの `HEALTHCHECK` の値を使う。Docker Engine と同じ扱いである。どちらにもない時間は、`interval` を 2 秒、`timeout` を 5 秒、`start_period` を 0 にする。Docker の既定値（30 秒）より短くし、準備完了までの時間を縮めるためである。
+- `healthcheck`（`test`、`interval`、`timeout`、`start_period`、`disable`）。`test`、`interval`、`timeout`、`start_period` は項目ごとに、省略した場合はイメージの `HEALTHCHECK` の値を使う。Docker Engine と同じ扱いである。`CMD-SHELL` の形の `test`（文字列で書いた `test` を含む）は、Docker Engine と同じく、サービスのイメージの `SHELL` で実行し、`SHELL` がなければ `/bin/sh -c` で実行する。どちらにもない時間は、`interval` を 2 秒、`timeout` を 5 秒、`start_period` を 0 にする。Docker の既定値（30 秒）より短くし、準備完了までの時間を縮めるためである。
 
 本番実装では、次の3つを加える。
 また、`environment` に値なしで書いた変数の意味を、「起動時の環境変数」の節で述べるとおりに定める。

@@ -285,9 +285,11 @@ var (
 // 4 つのサービスで、起動設定の合成の各規則を確かめる。
 //   - app：entrypoint の指定でイメージの CMD を捨てる。working_dir と user を compose の値で上書きする。
 //     healthcheck の disable で、イメージの HEALTHCHECK があってもヘルスチェックをしない。
-//   - cache：イメージに HEALTHCHECK がなく、compose の test を文字列で書く（CMD-SHELL になる）。時間はすべて既定値になる。
+//   - cache：イメージに HEALTHCHECK がなく、compose の test を文字列で書く（CMD-SHELL になる）。
+//     イメージの SHELL を設定し、CMD-SHELL をそのシェルで実行することを確かめる。時間はすべて既定値になる。
 //   - db：command だけを指定し、イメージの ENTRYPOINT を残す。environment で、イメージの ENV の置き換え、
 //     新しい変数の追加、値なしの変数を確かめる。healthcheck は interval だけを書き、test と start_period をイメージから引き継ぐ。
+//     イメージに SHELL がないので、イメージの CMD-SHELL を /bin/sh -c で実行する。
 //   - web：entrypoint を空で指定して ENTRYPOINT を使わない。healthcheck を書かず、イメージの HEALTHCHECK をすべて引き継ぐ。
 //
 // サービスは名前の降順に書き、統合イメージの中では昇順に並ぶことを確かめる。
@@ -359,6 +361,7 @@ func writeFullImages(t *testing.T, src string) {
 
 	writeTestImage(t, dir, "cache.tar", linuxAmd64, v1.Config{
 		Cmd:          []string{"redis-server"},
+		Shell:        []string{"/bin/bash", "-o", "pipefail", "-c"},
 		ExposedPorts: map[string]struct{}{"6379/tcp": {}},
 	}, testLayer(t, testFile("usr/bin/redis-server", "redis")))
 
@@ -483,13 +486,13 @@ func TestBuildFull(t *testing.T) {
 				DependsOn: map[string]spec.Condition{"db": spec.ConditionHealthy, "cache": spec.ConditionStarted},
 			},
 			{
-				// test を文字列で書いたので CMD-SHELL になり、/bin/sh -c で実行する。時間はすべて既定値である。
+				// test を文字列で書いたので CMD-SHELL になり、イメージの SHELL で実行する。時間はすべて既定値である。
 				Name: "cache",
 				Root: "/svc/cache",
 				Argv: []string{"redis-server"},
 				Env:  []string{},
 				Health: &spec.Health{
-					Test:     []string{"/bin/sh", "-c", "redis-cli ping"},
+					Test:     []string{"/bin/bash", "-o", "pipefail", "-c", "redis-cli ping"},
 					Interval: spec.Duration(2 * time.Second),
 					Timeout:  spec.Duration(5 * time.Second),
 				},
@@ -498,6 +501,7 @@ func TestBuildFull(t *testing.T) {
 				// command だけを指定したので、イメージの ENTRYPOINT を残す。
 				// MYSQL_DATABASE はイメージの ENV の位置で置き換え、NEW_VAR は末尾に加え、値なしの FROM_HOST は加えない。
 				// interval は compose の値、test と start_period はイメージの値、timeout は既定値である。
+				// イメージに SHELL がないので、CMD-SHELL を /bin/sh -c で実行する。
 				Name:    "db",
 				Root:    "/svc/db",
 				Argv:    []string{"docker-entrypoint.sh", "mysqld", "--skip-grant-tables"},
