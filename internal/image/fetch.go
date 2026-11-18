@@ -1,0 +1,210 @@
+// Package image は、compose ファイルに書かれた参照からイメージを取得する処理と、
+// サービスのイメージを統合イメージの 1 枚のレイヤーに平坦化する処理を提供する。
+//
+// 一時ファイルは、呼び出し側が渡す作業ディレクトリの下にだけ作る。
+// 一時ファイルを作るのは、docker-daemon: の参照の取得（Fetcher.Fetch）と平坦化（Flatten）である。
+// どちらも、返す v1.Image または v1.Layer を読み出すたびに、その一時ファイルを開く。
+// そのため、作業ディレクトリは統合イメージを書き出し終えるまで消してはならない。
+// 作業ディレクトリの作成と削除は呼び出し側が受け持つ。
+//
+// このパッケージは標準出力と標準エラー出力に書かない。失敗はすべてエラーとして返す。
+package image
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	"github.com/google/go-containerregistry/pkg/authn"
+	"github.com/google/go-containerregistry/pkg/name"
+	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/remote"
+	"github.com/google/go-containerregistry/pkg/v1/tarball"
+)
+
+// 参照の接頭辞である。docs/design.md の「イメージの取得」の表に対応する。
+const (
+	// DaemonPrefix は、ローカルの Docker から docker save で読み出す参照の接頭辞である。
+	DaemonPrefix = "docker-daemon:"
+	// ArchivePrefix は、docker save 形式の tar ファイルから読む参照の接頭辞である。
+	ArchivePrefix = "docker-archive:"
+)
+
+// Docker Hub の接続先のホスト名である。
+const (
+	// hubIndexHost は、go-containerregistry が Docker Hub の参照に使うホスト名である。
+	hubIndexHost = "index.docker.io"
+	// hubRegistryHost は、docker CLI が Docker Hub のレジストリ API に使うホスト名である。
+	hubRegistryHost = "registry-1.docker.io"
+)
+
+// Fetcher はイメージの参照を解決して取得する。
+type Fetcher struct {
+	// Platform は対象のプラットフォームである。OS は linux、Architecture は amd64 か arm64 を想定する。
+	Platform v1.Platform
+	// WorkDir は一時ファイルを置く作業ディレクトリである。
+	// 呼び出し側が作成し、Fetch が返したイメージを使い終えてから削除する。
+	WorkDir string
+	// BaseDir は docker-archive: の相対パスの起点である。compose ファイルのあるディレクトリを渡す。
+	BaseDir string
+}
+
+// Fetch は参照 ref からイメージを取得し、そのプラットフォームが f.Platform と一致することを確かめて返す。
+//
+// ref の書き方は次の 3 種類である。
+//   - docker-daemon:<ref>：docker save で WorkDir の下に書き出した tar から読む。
+//   - docker-archive:<path>：docker save 形式の tar から読む。相対パスは BaseDir を起点に解決する。
+//   - 接頭辞なし：レジストリから取得する。
+//
+// docker-daemon: の参照から取得したイメージは、読み出すたびに WorkDir の下の tar を開く。
+// そのため、WorkDir は統合イメージを書き出し終えるまで消してはならない。
+func (f *Fetcher) Fetch(ctx context.Context, ref string) (v1.Image, error) {
+	var (
+		img v1.Image
+		err error
+	)
+	switch {
+	case strings.HasPrefix(ref, DaemonPrefix):
+		img, err = f.fetchDaemon(ctx, strings.TrimPrefix(ref, DaemonPrefix))
+	case strings.HasPrefix(ref, ArchivePrefix):
+		img, err = f.fetchArchive(strings.TrimPrefix(ref, ArchivePrefix))
+	default:
+		img, err = f.fetchRemote(ctx, ref)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("fetch image %q: %w", ref, err)
+	}
+	if err = f.checkPlatform(img); err != nil {
+		return nil, fmt.Errorf("fetch image %q: %w", ref, err)
+	}
+	return img, nil
+}
+
+// fetchDaemon は docker save でローカルの Docker からイメージを WorkDir の下の tar に書き出し、それを読む。
+//
+// docker save に参照を 1 つだけ渡すので、tar にはイメージが 1 つだけ入る。
+// そのため、タグを指定せずに読む。タグで選ぶと、ダイジェストの参照（mysql@sha256:...）を扱えない。
+func (f *Fetcher) fetchDaemon(ctx context.Context, ref string) (v1.Image, error) {
+	if ref == "" {
+		return nil, errors.New("empty docker-daemon reference")
+	}
+	tmp, err := os.CreateTemp(f.WorkDir, "docker-save-*.tar")
+	if err != nil {
+		return nil, fmt.Errorf("create temporary file for docker save: %w", err)
+	}
+	tmpPath := tmp.Name()
+	if err = tmp.Close(); err != nil {
+		return nil, fmt.Errorf("close temporary file for docker save: %w", err)
+	}
+
+	// docker の接続先（DOCKER_HOST と docker context）の解決は docker CLI に任せる。
+	// "--" を置き、"-" で始まる参照をオプションとして解釈させない。
+	var stderr bytes.Buffer
+	cmd := exec.CommandContext(ctx, "docker", "save", "-o", tmpPath, "--", ref) //nolint:gosec // G204: 引数は exec に配列で渡し、シェルを経由しない。ref は "--" の後に置く。
+	cmd.Stderr = &stderr
+	if err = cmd.Run(); err != nil {
+		if errors.Is(err, exec.ErrNotFound) {
+			return nil, fmt.Errorf("docker command not found in PATH: %w", err)
+		}
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			return nil, fmt.Errorf("docker save failed: %w", err)
+		}
+		return nil, fmt.Errorf("docker save failed: %w: %s", err, msg)
+	}
+
+	img, err := tarball.ImageFromPath(tmpPath, nil)
+	if err != nil {
+		return nil, fmt.Errorf("read output of docker save: %w", err)
+	}
+	return img, nil
+}
+
+// fetchArchive は docker save 形式の tar ファイルからイメージを読む。
+//
+// 相対パスは BaseDir を起点に解決する。
+// docs/design.md の -f の説明にある、compose ファイルに書いた相対パスの起点に揃えるためである。
+// tar に複数のイメージが入っている場合は、tarball.ImageFromPath がエラーを返す。
+func (f *Fetcher) fetchArchive(p string) (v1.Image, error) {
+	if p == "" {
+		return nil, errors.New("empty docker-archive path")
+	}
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(f.BaseDir, p)
+	}
+	img, err := tarball.ImageFromPath(p, nil)
+	if err != nil {
+		return nil, fmt.Errorf("read docker archive %s: %w", p, err)
+	}
+	return img, nil
+}
+
+// fetchRemote はレジストリからイメージを取得する。
+//
+// マルチプラットフォームのイメージからは f.Platform に該当するものを選ぶ。
+// 単一プラットフォームのイメージは、f.Platform と一致しなくてもそのまま返る。
+// そのため、プラットフォームの確認は Fetch から呼ぶ checkPlatform が受け持つ。
+func (f *Fetcher) fetchRemote(ctx context.Context, ref string) (v1.Image, error) {
+	r, err := name.ParseReference(ref)
+	if err != nil {
+		return nil, fmt.Errorf("parse reference: %w", err)
+	}
+	img, err := remote.Image(r,
+		remote.WithContext(ctx),
+		remote.WithAuthFromKeychain(authn.DefaultKeychain),
+		remote.WithPlatform(f.Platform),
+		remote.WithTransport(&hubTransport{base: remote.DefaultTransport}),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("pull from registry: %w", err)
+	}
+	return img, nil
+}
+
+// checkPlatform は、img の設定ファイルの os と architecture が f.Platform と一致することを確かめる。
+//
+// os か architecture が空のイメージはエラーにする。
+// OCI の image-spec は os と architecture を必須にしており、空を一致とみなすと、別のプラットフォームのイメージを通しうるためである。
+// variant は比べない。
+// 対象は linux/amd64 と linux/arm64 だけであり、arm64 の variant（v8）は省略されることが多いためである。
+func (f *Fetcher) checkPlatform(img v1.Image) error {
+	cfg, err := img.ConfigFile()
+	if err != nil {
+		return fmt.Errorf("read image config: %w", err)
+	}
+	want := f.Platform.OS + "/" + f.Platform.Architecture
+	if cfg.OS == "" || cfg.Architecture == "" {
+		return fmt.Errorf("image config has no os or architecture (os=%q, architecture=%q), but the target platform is %s; "+
+			"pull the image for the target platform with `docker pull --platform %s`", cfg.OS, cfg.Architecture, want, want)
+	}
+	if cfg.OS != f.Platform.OS || cfg.Architecture != f.Platform.Architecture {
+		return fmt.Errorf("image platform is %s/%s, but the target platform is %s; "+
+			"pull the image for the target platform with `docker pull --platform %s`", cfg.OS, cfg.Architecture, want, want)
+	}
+	return nil
+}
+
+// hubTransport は、Docker Hub への接続先を index.docker.io から registry-1.docker.io に書き換える http.RoundTripper である。
+//
+// docker CLI と同じ接続先を使えば、docker 向けに書いた送信先の許可リストがそのまま通るためである（docs/design.md の「イメージの取得」）。
+type hubTransport struct {
+	base http.RoundTripper
+}
+
+// RoundTrip は、接続先が index.docker.io の要求を registry-1.docker.io に送る。
+// 呼び出し側の要求は変更せず、複製を書き換えて送る。
+func (t *hubTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Host == hubIndexHost {
+		req = req.Clone(req.Context())
+		req.URL.Host = hubRegistryHost
+		// Host を空にし、書き換えた URL のホストを Host ヘッダーに使わせる。
+		req.Host = ""
+	}
+	return t.base.RoundTrip(req)
+}

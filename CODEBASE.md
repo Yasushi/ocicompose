@@ -92,7 +92,7 @@ Go のファイルと Makefile はタブでインデントし、それ以外は�
 ## コードの配置
 
 現時点のディレクトリ構成は次のとおりである。
-docs/design.md の「リポジトリの構成」にあるほかのパッケージ（`internal/image` など）は、実装に合わせて追加する。
+docs/design.md の「リポジトリの構成」にあるほかのパッケージ（`internal/supervisor` など）は、実装に合わせて追加する。
 
 | パス | 内容 |
 |---|---|
@@ -101,6 +101,7 @@ docs/design.md の「リポジトリの構成」にあるほかのパッケー�
 | `internal/embedded/` | イメージ内用バイナリの埋め込み |
 | `internal/version/` | バージョン文字列 |
 | `internal/compose/` | compose ファイルの解析。compose ファイルに書かれた値だけを表し、イメージの設定との合成は行わない |
+| `internal/image/` | イメージの取得と、サービスのイメージの 1 枚のレイヤーへの平坦化。一時ファイルは、呼び出し側が渡す作業ディレクトリの下にだけ作る。現時点では、統合イメージの組み立ては実装していない |
 | `internal/spec/` | 統合イメージの起動設定 `services.json` の型と読み書き、統合イメージの中のパスの定数。ホスト用 CLI とイメージ内用バイナリで共有する |
 | `docs/` | 設計書などの文書 |
 | `issues/` | issue の Markdown ファイル。運用は issues-workflow スキルに従う |
