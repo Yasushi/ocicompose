@@ -527,6 +527,12 @@ func TestParseErrors(t *testing.T) {
 			want: "c.yml:5:7: services.a.environment.: variable name must not be empty",
 		},
 		{
+			// 列の形式は最初の = で分けるので、= を含む名前はマップの形式でだけ書ける。
+			name: "マップの形式で名前に = を含む",
+			yaml: "services:\n  a:\n    image: x\n    environment:\n      C=D: \"2\"\n",
+			want: "c.yml:5:7: services.a.environment.C=D: variable name must not contain \"=\": \"C=D\"",
+		},
+		{
 			name: "列の形式で名前が重複",
 			yaml: "services:\n  a:\n    image: x\n    environment:\n      - A=1\n      - A\n",
 			want: "c.yml:6:9: services.a.environment[1]: duplicate variable \"A\"",
@@ -563,6 +569,17 @@ func TestParseErrors(t *testing.T) {
 			name: "service_completed_successfully で存在しないサービスへの依存",
 			yaml: "services:\n  a:\n    image: x\n    depends_on:\n      migrte:\n        condition: service_completed_successfully\n",
 			want: "c.yml:5:7: services.a.depends_on.migrte: depends on undefined service \"migrte\"",
+		},
+		{
+			// required: true は省略と同じであり、存在しないサービスへの依存はエラーになる。
+			name: "required: true で存在しないサービスへの依存",
+			yaml: "services:\n  a:\n    image: x\n    depends_on:\n      b:\n        required: true\n",
+			want: "c.yml:5:7: services.a.depends_on.b: depends on undefined service \"b\"",
+		},
+		{
+			name: "required が文字列",
+			yaml: "services:\n  a:\n    image: x\n    depends_on:\n      b:\n        required: \"false\"\n  b:\n    image: x\n",
+			want: "c.yml:6:19: services.a.depends_on.b.required: must be a boolean",
 		},
 		{
 			name: "列の形式で依存が重複",
@@ -631,6 +648,26 @@ func TestParseErrors(t *testing.T) {
 			name: "CMD-SHELL だけ",
 			yaml: "services:\n  a:\n    image: x\n    healthcheck:\n      test: [CMD-SHELL]\n",
 			want: "c.yml:5:13: services.a.healthcheck.test: CMD-SHELL must be followed by exactly one command string",
+		},
+		{
+			name: "文字列の test が空",
+			yaml: "services:\n  a:\n    image: x\n    healthcheck:\n      test: \"\"\n",
+			want: "c.yml:5:13: services.a.healthcheck.test: CMD-SHELL command must not be empty",
+		},
+		{
+			name: "文字列の test が空白だけ",
+			yaml: "services:\n  a:\n    image: x\n    healthcheck:\n      test: \" \\t\"\n",
+			want: "c.yml:5:13: services.a.healthcheck.test: CMD-SHELL command must not be empty",
+		},
+		{
+			name: "CMD-SHELL のコマンドが空",
+			yaml: "services:\n  a:\n    image: x\n    healthcheck:\n      test: [CMD-SHELL, \"\"]\n",
+			want: "c.yml:5:25: services.a.healthcheck.test[1]: CMD-SHELL command must not be empty",
+		},
+		{
+			name: "CMD のコマンド名が空",
+			yaml: "services:\n  a:\n    image: x\n    healthcheck:\n      test: [CMD, \"\", x]\n",
+			want: "c.yml:5:19: services.a.healthcheck.test[1]: CMD command must not be empty",
 		},
 		{
 			name: "disable と test の同時指定",
@@ -721,6 +758,35 @@ func TestParseAccepts(t *testing.T) {
 				}
 				if !reflect.DeepEqual(p.Services[1].DependsOn, map[string]spec.Condition{"a": spec.ConditionStarted}) {
 					t.Errorf("b の依存が期待と異なる: %v", p.Services[1].DependsOn)
+				}
+			},
+		},
+		{
+			// required: false の依存先が存在しなければ、エラーにせずに依存から外す。
+			// 存在する依存先は、required: false でも依存に含める。
+			name: "required: false の依存",
+			yaml: "services:\n" +
+				"  a:\n    image: x\n    depends_on:\n" +
+				"      missing:\n        condition: service_healthy\n        required: false\n" +
+				"      b:\n        condition: service_healthy\n        required: false\n" +
+				"  b:\n    image: x\n",
+			check: func(t *testing.T, p *Project) {
+				want := map[string]spec.Condition{"b": spec.ConditionHealthy}
+				if !reflect.DeepEqual(p.Services[0].DependsOn, want) {
+					t.Errorf("a の依存が期待と異なる: got %v, want %v", p.Services[0].DependsOn, want)
+				}
+			},
+		},
+		{
+			// 依存先がすべて存在しない required: false の要素なら、依存は nil になる。
+			// service_completed_successfully の要素でも、required: false なら依存先がなくてよい。
+			name: "required: false の依存先がすべてない",
+			yaml: "services:\n  a:\n    image: x\n    depends_on:\n" +
+				"      m1:\n        required: false\n" +
+				"      m2:\n        condition: service_completed_successfully\n        required: false\n",
+			check: func(t *testing.T, p *Project) {
+				if p.Services[0].DependsOn != nil {
+					t.Errorf("a の依存が nil ではない: %v", p.Services[0].DependsOn)
 				}
 			},
 		},

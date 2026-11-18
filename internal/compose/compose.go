@@ -195,7 +195,7 @@ func (d *decoder) services(n *yaml.Node) ([]Service, error) {
 		svcs = append(svcs, s)
 		deps[s.Name] = sdeps
 	}
-	if err := d.checkDependencies(svcs, deps); err != nil {
+	if err := d.resolveDependencies(svcs, deps); err != nil {
 		return nil, err
 	}
 	return svcs, nil
@@ -203,7 +203,7 @@ func (d *decoder) services(n *yaml.Node) ([]Service, error) {
 
 // service は 1 つのサービスを解析する。
 // 2 つ目の戻り値は depends_on の要素であり、依存に含めない要素（service_completed_successfully）も含む。
-// Service.DependsOn は、この要素から作る。
+// Service.DependsOn は、全サービスを読んだあとに resolveDependencies がこの要素から作る。
 func (d *decoder) service(name string, n *yaml.Node, p string) (Service, []dependency, error) {
 	s := Service{Name: name}
 	es, err := d.mapping(n, p)
@@ -238,15 +238,6 @@ func (d *decoder) service(name string, n *yaml.Node, p string) (Service, []depen
 	}
 	if !imageSet || s.Image == "" {
 		return s, nil, d.errorf(n, joinKey(p, "image"), "image is required")
-	}
-	for _, dep := range deps {
-		if dep.skipped {
-			continue
-		}
-		if s.DependsOn == nil {
-			s.DependsOn = map[string]spec.Condition{}
-		}
-		s.DependsOn[dep.name] = dep.cond
 	}
 	return s, deps, nil
 }
@@ -302,6 +293,11 @@ func (d *decoder) environment(n *yaml.Node, p string) ([]EnvVar, error) {
 	add := func(v EnvVar, at *yaml.Node, ap string) error {
 		if v.Name == "" {
 			return d.errorf(at, ap, "variable name must not be empty")
+		}
+		// 変数は NAME=VALUE の形でプロセスに渡すので、名前に = を含むと、最初の = までが名前として読まれてしまう。
+		// 列の形式は最初の = で分けるので、ここに来るのはマップの形式のキーだけである。
+		if strings.Contains(v.Name, "=") {
+			return d.errorf(at, ap, "variable name must not contain \"=\": %q", v.Name)
 		}
 		if seen[v.Name] {
 			return d.errorf(at, ap, "duplicate variable %q", v.Name)
@@ -365,6 +361,10 @@ type dependency struct {
 	// skipped は、condition が service_completed_successfully であり、依存に含めないことを表す。
 	// 依存に含めない要素も、依存先が存在することは確かめる。サービス名の書き損じを見逃さないためである。
 	skipped bool
+	// optional は required: false を書いたことを表す。
+	// 依存先が存在しなければ、エラーにせずに依存から外す。存在すれば、ほかの要素と同じく依存に含める。
+	// compose の仕様は、required: false の依存先がないことを警告にとどめるためである。警告は 0011 で加える。
+	optional bool
 	// node は要素のノードである。依存の検査のエラーの位置に使う。
 	node *yaml.Node
 }
@@ -374,8 +374,9 @@ type dependency struct {
 // 列の形式は、各要素を service_started の依存にする。
 // マップの形式は、condition を省略した要素を service_started にし、service_started と service_healthy をそのまま使う。
 // service_completed_successfully の要素は、skipped を true にして依存に含めない。それ以外の condition はエラーにする。
+// required: false の要素は optional を true にする。
 //
-// 依存先の存在と循環は、全サービスを読んだあとに checkDependencies で確かめる。
+// 依存先の存在と循環は、全サービスを読んだあとに resolveDependencies で確かめる。
 func (d *decoder) dependsOn(n *yaml.Node, p string) ([]dependency, error) {
 	if isNull(n) {
 		return nil, nil
@@ -407,11 +408,12 @@ func (d *decoder) dependsOn(n *yaml.Node, p string) ([]dependency, error) {
 			return nil, err
 		}
 		for _, e := range es {
-			cond, skipped, err := d.dependencyCondition(e.value, joinKey(p, e.key))
+			dep, err := d.dependencyEntry(e.value, joinKey(p, e.key))
 			if err != nil {
 				return nil, err
 			}
-			deps = append(deps, dependency{name: e.key, cond: cond, skipped: skipped, node: e.keyNode})
+			dep.name, dep.node = e.key, e.keyNode
+			deps = append(deps, dep)
 		}
 	default:
 		return nil, d.errorf(n, p, "must be a sequence or a mapping")
@@ -419,58 +421,80 @@ func (d *decoder) dependsOn(n *yaml.Node, p string) ([]dependency, error) {
 	return deps, nil
 }
 
-// dependencyCondition は、depends_on のマップの形式の 1 要素の値から、起動を待つ条件を読む。
-// condition 以外のキー（restart、required など）は読み飛ばす。
-// skipped が true なら、condition が service_completed_successfully であり、依存に含めない。
-func (d *decoder) dependencyCondition(n *yaml.Node, p string) (cond spec.Condition, skipped bool, err error) {
+// dependencyEntry は、depends_on のマップの形式の 1 要素の値から、condition と required を読む。
+// 戻り値の name と node は呼び出し側が設定する。
+// condition と required 以外のキー（restart など）は読み飛ばす。
+func (d *decoder) dependencyEntry(n *yaml.Node, p string) (dependency, error) {
+	dep := dependency{cond: spec.ConditionStarted}
 	es, err := d.mapping(n, p)
 	if err != nil {
-		return "", false, err
+		return dep, err
 	}
-	cond = spec.ConditionStarted
 	for _, e := range es {
-		if e.key != "condition" {
-			continue
-		}
-		cp := joinKey(p, e.key)
-		s, ok, err := d.optionalString(e.value, cp)
-		if err != nil {
-			return "", false, err
-		}
-		if !ok {
-			continue
-		}
-		switch c := spec.Condition(s); c {
-		case spec.ConditionStarted, spec.ConditionHealthy:
-			cond = c
-		case conditionCompletedSuccessfully:
-			return "", true, nil
-		default:
-			return "", false, d.errorf(e.value, cp, "unknown condition %q: must be %q or %q",
-				s, spec.ConditionStarted, spec.ConditionHealthy)
+		kp := joinKey(p, e.key)
+		switch e.key {
+		case "condition":
+			s, ok, err := d.optionalString(e.value, kp)
+			if err != nil {
+				return dep, err
+			}
+			if !ok {
+				continue
+			}
+			switch c := spec.Condition(s); c {
+			case spec.ConditionStarted, spec.ConditionHealthy:
+				dep.cond = c
+			case conditionCompletedSuccessfully:
+				dep.skipped = true
+			default:
+				return dep, d.errorf(e.value, kp, "unknown condition %q: must be %q or %q",
+					s, spec.ConditionStarted, spec.ConditionHealthy)
+			}
+		case "required":
+			// 省略と null は、compose の仕様の既定値 true と同じに扱う。
+			if isNull(e.value) {
+				continue
+			}
+			required, err := d.optionalBool(e.value, kp)
+			if err != nil {
+				return dep, err
+			}
+			dep.optional = !required
 		}
 	}
-	return cond, false, nil
+	return dep, nil
 }
 
-// checkDependencies は、依存先のサービスが存在することと、依存が循環していないことを確かめる。
-// deps は、サービス名ごとの depends_on の要素である。
-// 依存先の存在は、依存に含めない要素（skipped）についても確かめる。循環は、依存に含める要素だけで探す。
+// resolveDependencies は、依存先のサービスが存在することと、依存が循環していないことを確かめ、
+// 各サービスの Service.DependsOn を作る。deps は、サービス名ごとの depends_on の要素である。
+//
+// 依存先の存在は、依存に含めない要素（skipped）についても確かめる。
+// required: false の要素（optional）は、依存先が存在しなければエラーにせず、依存から外す。
+// 循環は、依存に含める要素だけで探す。
 //
 // 探索はサービス名の昇順で行い、依存先もサービス名の昇順に辿る。同じ入力から同じメッセージが出るようにするためである。
-func (d *decoder) checkDependencies(svcs []Service, deps map[string][]dependency) error {
+func (d *decoder) resolveDependencies(svcs []Service, deps map[string][]dependency) error {
 	// edges は、サービス名ごとの、依存に含める要素をサービス名の昇順に並べたものである。
 	edges := make(map[string][]dependency, len(svcs))
-	for _, s := range svcs {
+	for i := range svcs {
+		s := &svcs[i]
 		sorted := slices.SortedFunc(slices.Values(deps[s.Name]), func(a, b dependency) int { return cmp.Compare(a.name, b.name) })
 		for _, dep := range sorted {
 			if _, ok := deps[dep.name]; !ok {
+				if dep.optional {
+					continue
+				}
 				return d.errorf(dep.node, joinKey("services."+s.Name+".depends_on", dep.name),
 					"depends on undefined service %q", dep.name)
 			}
-			if !dep.skipped {
-				edges[s.Name] = append(edges[s.Name], dep)
+			if dep.skipped {
+				continue
 			}
+			edges[s.Name] = append(edges[s.Name], dep)
+			if s.DependsOn == nil {
+				s.DependsOn = map[string]spec.Condition{}
+			}
+			s.DependsOn[dep.name] = dep.cond
 		}
 	}
 
@@ -560,6 +584,7 @@ func (d *decoder) healthcheck(n *yaml.Node, p string) (*Healthcheck, error) {
 // healthTest は healthcheck.test を解析する。
 // 文字列なら ["CMD-SHELL", <文字列>] にする。
 // 列なら、先頭が NONE で長さが 1、先頭が CMD で長さが 2 以上、先頭が CMD-SHELL で長さがちょうど 2 のどれかでなければエラーにする。
+// CMD に続くコマンド名が空文字列の場合と、CMD-SHELL のコマンド（文字列の形式を含む）が空白だけの場合もエラーにする。
 // null なら nil（省略）を返す。
 func (d *decoder) healthTest(n *yaml.Node, p string) ([]string, error) {
 	if isNull(n) {
@@ -568,6 +593,9 @@ func (d *decoder) healthTest(n *yaml.Node, p string) ([]string, error) {
 	r := resolve(n)
 	switch r.Kind {
 	case yaml.ScalarNode:
+		if strings.TrimSpace(r.Value) == "" {
+			return nil, d.errorf(n, p, "%s command must not be empty", testCmdShell)
+		}
 		return []string{testCmdShell, r.Value}, nil
 	case yaml.SequenceNode:
 	default:
@@ -589,9 +617,18 @@ func (d *decoder) healthTest(n *yaml.Node, p string) ([]string, error) {
 		if len(test) < 2 {
 			return nil, d.errorf(n, p, "%s must be followed by a command", testCmd)
 		}
+		// 空の名前のコマンドは実行できない。
+		if test[1] == "" {
+			return nil, d.errorf(r.Content[1], joinIndex(p, 1), "%s command must not be empty", testCmd)
+		}
 	case testCmdShell:
 		if len(test) != 2 {
 			return nil, d.errorf(n, p, "%s must be followed by exactly one command string", testCmdShell)
+		}
+		// 空白だけのコマンドを sh -c に渡すと、何もせずに成功する。
+		// ヘルスチェックが常に成功し、service_healthy の依存が準備の前に起動してしまうので、エラーにする。
+		if strings.TrimSpace(test[1]) == "" {
+			return nil, d.errorf(r.Content[1], joinIndex(p, 1), "%s command must not be empty", testCmdShell)
 		}
 	default:
 		return nil, d.errorf(r.Content[0], joinIndex(p, 0), "must be %q, %q or %q, got %q",
