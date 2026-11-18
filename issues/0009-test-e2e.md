@@ -6,10 +6,11 @@
 - Model: Opus 5.5
 - Branch: feature/test-e2e
 - Polished: {YYYY-MM-DD}
+- Refreshed: 2026-11-18
 
 ## 前提となる issue
 
-- `0005`（open）: 統合イメージを作るため。
+- `0005`（完了 2026-11-18）: 統合イメージを作るため。
 - `0007`（open）: サービスを起動するため。
 - `0008`（open）: テストコマンドを権限を落として実行するため。
 
