@@ -6,10 +6,11 @@
 - Model: Opus 5.5
 - Branch: feature/add-healthcheck-retries
 - Polished: {YYYY-MM-DD}
+- Refreshed: 2026-11-18
 
 ## 前提となる issue
 
-- `0003`（open）: compose ファイルの解析に加えるため。
+- `0003`（完了 2026-11-18）: compose ファイルの解析に加えるため。
 - `0007`（open）: init のヘルスチェックに加えるため。
 
 ## 目的
