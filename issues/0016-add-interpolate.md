@@ -6,10 +6,11 @@
 - Model: Opus 5.5
 - Branch: feature/add-interpolate
 - Polished: {YYYY-MM-DD}
+- Refreshed: 2026-11-18
 
 ## 前提となる issue
 
-- `0003`（open）: compose ファイルの解析に加えるため。
+- `0003`（完了 2026-11-18）: compose ファイルの解析に加えるため。
 - `0005`（open）: build にオプションを加えるため。
 - `0012`（open）: `env_file` の中身を展開するかを確定させるため。
 
