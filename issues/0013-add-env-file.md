@@ -6,10 +6,11 @@
 - Model: Opus 5.5
 - Branch: feature/add-env-file
 - Polished: {YYYY-MM-DD}
+- Refreshed: 2026-11-18
 
 ## 前提となる issue
 
-- `0003`（open）: compose ファイルの解析に加えるため。
+- `0003`（完了 2026-11-18）: compose ファイルの解析に加えるため。
 - `0012`（open）: ファイルの中身の変数展開と、`=` を含まない行の扱いを確定させるため。
 
 ## 目的
