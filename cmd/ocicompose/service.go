@@ -1,0 +1,184 @@
+package main
+
+import (
+	"cmp"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	v1 "github.com/google/go-containerregistry/pkg/v1"
+
+	"github.com/Yasushi/ocicompose/internal/compose"
+	"github.com/Yasushi/ocicompose/internal/spec"
+)
+
+// ヘルスチェックの時間の既定値である。
+// compose の値もイメージの HEALTHCHECK の値も 0 のときに使う。
+// Docker の既定値（30 秒）より短くし、準備完了までの時間を縮める。
+const (
+	defaultHealthInterval    = 2 * time.Second
+	defaultHealthTimeout     = 5 * time.Second
+	defaultHealthStartPeriod = 0
+)
+
+// serviceSpec は、サービスのイメージの設定 cfg と compose の値 svc から、services.json の 1 サービス分の起動設定を作る。
+//
+// 返すエラーのうち、Argv が空になるものは usageError で包む。compose ファイルで command か entrypoint を指定すれば直せるためである。
+// イメージの HEALTHCHECK が不正なものは包まない。compose ファイルではなく入力のイメージの誤りだからである。
+func serviceSpec(svc *compose.Service, cfg *v1.Config) (spec.Service, error) {
+	argv := serviceArgv(svc, cfg)
+	if len(argv) == 0 {
+		return spec.Service{}, usageError{fmt.Errorf("service %s: nothing to run: "+
+			"the image has neither ENTRYPOINT nor CMD, and the compose file sets neither entrypoint nor command", svc.Name)}
+	}
+	health, err := serviceHealth(svc.Healthcheck, cfg.Healthcheck, cfg.Shell)
+	if err != nil {
+		return spec.Service{}, fmt.Errorf("service %s: %w", svc.Name, err)
+	}
+	return spec.Service{
+		Name:      svc.Name,
+		Root:      spec.ServiceRoot(svc.Name),
+		Argv:      argv,
+		Env:       serviceEnv(cfg.Env, svc.Environment),
+		WorkDir:   cmp.Or(svc.WorkingDir, cfg.WorkingDir),
+		User:      cmp.Or(svc.User, cfg.User),
+		DependsOn: svc.DependsOn,
+		Health:    health,
+	}, nil
+}
+
+// serviceArgv は、イメージの ENTRYPOINT と CMD を compose の entrypoint と command で上書きし、つないだ結果を返す。
+//
+// entrypoint を指定したら（空の指定を含む）、ENTRYPOINT をその値にし、CMD を捨てる。
+// command を指定したら（空の指定を含む）、CMD をその値にする。
+// どちらも Docker と同じ扱いである。compose.Service では、nil が指定なし、長さ 0 が空の指定を表す。
+func serviceArgv(svc *compose.Service, cfg *v1.Config) []string {
+	entrypoint, cmd := cfg.Entrypoint, cfg.Cmd
+	if svc.Entrypoint != nil {
+		entrypoint, cmd = svc.Entrypoint, nil
+	}
+	if svc.Command != nil {
+		cmd = svc.Command
+	}
+	return slices.Concat(entrypoint, cmd)
+}
+
+// serviceEnv は、イメージの ENV に compose の environment を書いた順に重ねた結果を返す。
+//
+// 同じ名前の変数はイメージの ENV の位置で値を置き換え、新しい名前の変数は末尾に加える。
+// 値なしの変数（Value が nil）は加えない。起動時に値を補う処理は 0015 で加える。
+// イメージの ENV のうち = を含まない要素は、要素全体を変数名とみなす。
+func serviceEnv(image []string, environment []compose.EnvVar) []string {
+	out := slices.Clone(image)
+	// index は、変数名から out の中の位置への対応である。
+	// イメージの ENV に同じ名前が複数ある場合は、最後のものを置き換える。Docker が最後の値を使うためである。
+	index := make(map[string]int, len(out)+len(environment))
+	for i, kv := range out {
+		name, _, _ := strings.Cut(kv, "=")
+		index[name] = i
+	}
+	for _, v := range environment {
+		if v.Value == nil {
+			continue
+		}
+		kv := v.Name + "=" + *v.Value
+		if i, ok := index[v.Name]; ok {
+			out[i] = kv
+			continue
+		}
+		index[v.Name] = len(out)
+		out = append(out, kv)
+	}
+	return out
+}
+
+// serviceHealth は、compose の healthcheck の値 c とイメージの HEALTHCHECK の値 img から、ヘルスチェックの設定を作る。
+// ヘルスチェックをしない場合は nil を返す。
+//
+// Test は c の値、なければ img の値を使う。
+// 結果が空か先頭が NONE ならヘルスチェックをしない。
+// 先頭が CMD なら残りの要素を、CMD-SHELL なら <シェル> と <残りの要素を空白でつないだ文字列> をつないだものを実行する引数にする。
+// <シェル> は、イメージの SHELL（shell）が空でなければそれを、空なら ["/bin/sh", "-c"] を使う。
+// Docker Engine も CMD-SHELL のヘルスチェックをコンテナの SHELL で実行する（moby の daemon/health.go の getShell）。
+// SHELL で pipefail などを指定したイメージや、/bin/sh を持たないイメージで、ヘルスチェックの結果が Docker と変わらないようにするためである。
+// 先頭がそれ以外か、CMD と CMD-SHELL のあとに要素がなければエラーにする。
+// compose の値は compose パッケージで検査済みなので、このエラーはイメージの HEALTHCHECK が不正な場合だけに起きる。
+//
+// Interval、Timeout、StartPeriod は、それぞれ c の値、img の値、既定値の順に、0 でない最初のものを使う。
+// Docker Engine の合成（moby の daemon/commit.go の merge）と同じく、項目ごとにイメージの値を引き継ぐ。
+func serviceHealth(c *compose.Healthcheck, img *v1.HealthConfig, shell []string) (*spec.Health, error) {
+	var (
+		test                           []string
+		interval, timeout, startPeriod time.Duration
+	)
+	if img != nil {
+		test = img.Test
+		interval, timeout, startPeriod = img.Interval, img.Timeout, img.StartPeriod
+	}
+	if c != nil {
+		if c.Test != nil {
+			test = c.Test
+		}
+		interval = firstPositive(c.Interval, interval)
+		timeout = firstPositive(c.Timeout, timeout)
+		startPeriod = firstPositive(c.StartPeriod, startPeriod)
+	}
+	if len(test) == 0 || test[0] == compose.HealthTestNone {
+		return nil, nil
+	}
+
+	var argv []string
+	switch test[0] {
+	case compose.HealthTestCmd:
+		argv = slices.Clone(test[1:])
+	case compose.HealthTestCmdShell:
+		if len(test) > 1 {
+			argv = slices.Concat(shellOf(shell), []string{strings.Join(test[1:], " ")})
+		}
+	default:
+		return nil, fmt.Errorf("invalid healthcheck test %q: the first element must be %s, %s, or %s",
+			test, compose.HealthTestNone, compose.HealthTestCmd, compose.HealthTestCmdShell)
+	}
+	if len(argv) == 0 {
+		return nil, fmt.Errorf("invalid healthcheck test %q: no command after %s", test, test[0])
+	}
+	return &spec.Health{
+		Test:        argv,
+		Interval:    spec.Duration(firstPositive(interval, defaultHealthInterval)),
+		Timeout:     spec.Duration(firstPositive(timeout, defaultHealthTimeout)),
+		StartPeriod: spec.Duration(firstPositive(startPeriod, defaultHealthStartPeriod)),
+	}, nil
+}
+
+// shellOf は、CMD-SHELL のヘルスチェックを実行するシェルを返す。
+// イメージの SHELL が空でなければそれを、空なら Docker の Linux での既定値 ["/bin/sh", "-c"] を返す。
+func shellOf(shell []string) []string {
+	if len(shell) > 0 {
+		return shell
+	}
+	return []string{"/bin/sh", "-c"}
+}
+
+// firstPositive は、a が正なら a を、そうでなければ b を返す。
+// イメージの HEALTHCHECK に負の時間が入っていても、0 と同じく未指定として扱う。
+// 負の時間は spec.Marshal がエラーにするので、未指定として既定値に倒すほうが、利用者が原因を追わずに済むためである。
+func firstPositive(a, b time.Duration) time.Duration {
+	if a > 0 {
+		return a
+	}
+	return b
+}
+
+// usageError は、compose ファイルか引数の誤りを示すエラーである。build は終了コード 2 で終える。
+type usageError struct{ err error }
+
+func (e usageError) Error() string { return e.err.Error() }
+func (e usageError) Unwrap() error { return e.err }
+
+// isUsageError は、err が usageError を含むかどうかを返す。
+func isUsageError(err error) bool {
+	_, ok := errors.AsType[usageError](err)
+	return ok
+}

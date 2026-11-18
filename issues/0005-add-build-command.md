@@ -77,7 +77,7 @@ docs/design.md の「ホスト用 CLI」と「統合イメージの構造」の�
 - `Health` は次のとおりに決める。
   - compose の `healthcheck` を省略し、イメージにも `HEALTHCHECK` がなければ、ヘルスチェックをしない（`Health` を nil にする）。
   - `Test` は compose の値、なければイメージの `HEALTHCHECK` の値を使う。結果が空か、先頭が `NONE` なら、ヘルスチェックをしない。
-  - 先頭が `CMD` なら残りの要素を、`CMD-SHELL` なら `["/bin/sh", "-c", <残りの要素を空白でつないだ文字列>]` を `Test` にする。先頭がそれ以外ならエラーにして終了コード 1 で終わる（compose の値は 0003 で検査済みなので、イメージの `HEALTHCHECK` が不正な場合だけに起きる）。
+  - 先頭が `CMD` なら残りの要素を、`CMD-SHELL` なら `<シェル>` に `<残りの要素を空白でつないだ文字列>` を続けたものを `Test` にする。`<シェル>` は、サービスのイメージの `SHELL`（設定の `Shell`）が空でなければそれを、空なら `["/bin/sh", "-c"]` を使う。Docker Engine も `CMD-SHELL` のヘルスチェックをコンテナの `SHELL` で実行する（moby の `daemon/health.go` の `getShell`）。`SHELL` で `pipefail` などを指定したイメージや、`/bin/sh` を持たないイメージで、ヘルスチェックの結果を Docker と揃えるためである。先頭がそれ以外ならエラーにして終了コード 1 で終わる（compose の値は 0003 で検査済みなので、イメージの `HEALTHCHECK` が不正な場合だけに起きる）。
   - `Interval`、`Timeout`、`StartPeriod` は、それぞれ compose の値、イメージの `HEALTHCHECK` の値、既定値の順に、0 でない最初のものを使う。既定値は `Interval` が 2 秒、`Timeout` が 5 秒、`StartPeriod` が 0 である。
   - 試作はイメージの `HEALTHCHECK` から `Interval` だけを引き継ぎ、`Timeout` と `StartPeriod` は引き継いでいなかった。Docker Engine の合成（「現状」を参照）に揃え、3 つとも引き継ぐ。既定値は試作の値を残す。Docker の既定値（30 秒）より短くし、準備完了までの時間を縮めるためである。
 
@@ -119,7 +119,7 @@ docs/design.md の「ホスト用 CLI」と「統合イメージの構造」の�
 - 正常系で確かめること（`-o` で書き出した tar を `tarball.ImageFromPath` で読んで調べる）:
   - レイヤーの数と順序、各サービスのレイヤーの項目が `svc/<サービス名>/` の下にあること、制御用のレイヤーの項目、パーミッション、所有者。
   - イメージの設定（`Entrypoint`、`Cmd`、`User`、`Env`、`WorkingDir`、`ExposedPorts`、`Healthcheck`、`StopSignal`、`os`、`architecture`）とラベル。
-  - `services.json` の内容。`Argv` の合成（`entrypoint` の指定で `CMD` を捨てること、空の指定）、`Env` の合成（置き換えの位置、値なしの変数を加えないこと）、`WorkDir` と `User` の引き継ぎ、`Health` の合成（イメージからの引き継ぎ、`NONE`、`CMD-SHELL`、既定値）、`Runner`。
+  - `services.json` の内容。`Argv` の合成（`entrypoint` の指定で `CMD` を捨てること、空の指定）、`Env` の合成（置き換えの位置、値なしの変数を加えないこと）、`WorkDir` と `User` の引き継ぎ、`Health` の合成（イメージからの引き継ぎ、`NONE`、`CMD-SHELL`、`CMD-SHELL` をイメージの `SHELL` で実行することと `SHELL` がない場合の `/bin/sh -c`、既定値）、`Runner`。
   - `x-ocicompose.base` を省略した場合に、runner のレイヤーがなく、設定の `os` と `architecture` が対象のプラットフォームになること。
   - 同じ入力から 2 回ビルドして、統合イメージのダイジェストが一致すること。
   - `TMPDIR` を空のディレクトリにしてビルドし、終了後にそのディレクトリが空であること（作業ディレクトリが消えていること）。

@@ -15,5 +15,6 @@
   - 統合イメージの起動設定 `/.ocicompose/services.json` の型と読み書きを `internal/spec` に定義した
   - compose ファイルの解析を `internal/compose` に実装した。試作で対応していた項目（`image`、`entrypoint`、`command`、`environment`、`user`、`working_dir`、`depends_on`、`healthcheck`、`x-ocicompose`）を読み、誤りを位置つきのエラーとして返す
   - イメージの取得と平坦化を `internal/image` に実装した。`docker-daemon:`、`docker-archive:`、接頭辞なしの参照からイメージを取得し、`os` と `architecture` が対象のプラットフォームと一致しなければエラーにする。サービスのイメージは、whiteout を適用して `svc/<サービス名>/` の下に移した 1 枚のレイヤーに平坦化する。平坦化したレイヤーでは、ハードリンクをリンク先より後ろに置く
+  - ホスト用 CLI に `build` サブコマンドを実装した。compose ファイルのイメージを取得して平坦化し、runner イメージ、サービスのレイヤー、イメージ内用バイナリと `services.json` を収めた制御用のレイヤーを重ねた統合イメージを組み立てて、`-o` で tar に書き出すか `--load` で Docker に読み込む。対応するオプションは `-f`、`-t`、`--load`、`-o`、`--platform` である。サービスのヘルスチェックは、`interval`、`timeout`、`start_period` を項目ごとにイメージの `HEALTHCHECK` から引き継ぎ、`CMD-SHELL` の形のコマンドをイメージの `SHELL`（なければ `/bin/sh -c`）で実行する。作業ディレクトリは、失敗とシグナルによる中断を含めてビルドの終了時に消す
 - FIX
   - `services.json` の読み込みで、大文字と小文字だけが違うキー、重複したキー、未知の依存の条件を拒否するようにした。負の時間と未知の依存の条件を書き出さないようにした。読み込みと書き出しで、UTF-8 として不正なバイト列を U+FFFD に置き換えずに拒否するようにした

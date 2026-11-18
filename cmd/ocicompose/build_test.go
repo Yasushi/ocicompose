@@ -1,0 +1,869 @@
+package main
+
+import (
+	"archive/tar"
+	"bytes"
+	"debug/elf"
+	"encoding/binary"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/go-containerregistry/pkg/name"
+	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/empty"
+	"github.com/google/go-containerregistry/pkg/v1/mutate"
+	"github.com/google/go-containerregistry/pkg/v1/tarball"
+
+	"github.com/Yasushi/ocicompose/internal/embedded"
+	"github.com/Yasushi/ocicompose/internal/image"
+	"github.com/Yasushi/ocicompose/internal/spec"
+	"github.com/Yasushi/ocicompose/internal/version"
+)
+
+// このファイルは build サブコマンドの結合テストである。
+// run を呼び、-o で書き出した統合イメージの tar を tarball.ImageFromPath で読んで調べる。
+// Docker とネットワークは使わない。入力のイメージは、テストの中でレイヤーを組み立てて docker save 形式の tar に書き出し、
+// compose ファイルの image に docker-archive:<相対パス> で書く。
+// イメージ内用バイナリは、ELF のヘッダーだけを持つファイルをテストの中で作り、OCICOMPOSE_INIT_BINARY で渡す。
+//
+// どのテストも TMPDIR を空のディレクトリにして実行し、終了後にそのディレクトリが空であること（作業ディレクトリが消えていること）を確かめる。
+// t.Setenv を使うので、テストは並行に実行しない。
+
+// testItem は、テストで作るレイヤーの 1 項目である。
+type testItem struct {
+	// hdr は項目のヘッダーである。Size は body から決めるので設定しなくてよい。
+	hdr tar.Header
+	// body は通常のファイルの中身である。
+	body string
+}
+
+// testFile は通常のファイルの項目を返す。パーミッションは 0644 にする。
+func testFile(name, body string) testItem {
+	return testItem{hdr: tar.Header{Typeflag: tar.TypeReg, Name: name, Mode: 0o644}, body: body}
+}
+
+// testLayer は items を順に書いた非圧縮の tar から、メモリの上で読むレイヤーを作る。
+func testLayer(t *testing.T, items ...testItem) v1.Layer {
+	t.Helper()
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	for _, it := range items {
+		hdr := it.hdr
+		if hdr.Typeflag == tar.TypeReg {
+			hdr.Size = int64(len(it.body))
+		}
+		if err := tw.WriteHeader(&hdr); err != nil {
+			t.Fatalf("テスト用レイヤーの項目 %q のヘッダーを書けなかった: %v", hdr.Name, err)
+		}
+		if _, err := io.WriteString(tw, it.body); err != nil {
+			t.Fatalf("テスト用レイヤーの項目 %q の中身を書けなかった: %v", hdr.Name, err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatalf("テスト用レイヤーの tar を閉じられなかった: %v", err)
+	}
+	b := buf.Bytes()
+	layer, err := tarball.LayerFromOpener(func() (io.ReadCloser, error) {
+		return io.NopCloser(bytes.NewReader(b)), nil
+	})
+	if err != nil {
+		t.Fatalf("テスト用レイヤーを作れなかった: %v", err)
+	}
+	return layer
+}
+
+// writeTestImage は、layers を土台から順に重ね、設定ファイルの os と architecture を platform に、
+// 設定を cfg にしたイメージを、dir の下の file に docker save 形式で書き出す。
+func writeTestImage(t *testing.T, dir, file string, platform v1.Platform, cfg v1.Config, layers ...v1.Layer) {
+	t.Helper()
+	img, err := mutate.AppendLayers(empty.Image, layers...)
+	if err != nil {
+		t.Fatalf("テスト用イメージにレイヤーを重ねられなかった: %v", err)
+	}
+	cf, err := img.ConfigFile()
+	if err != nil {
+		t.Fatalf("テスト用イメージの設定ファイルを読めなかった: %v", err)
+	}
+	cf = cf.DeepCopy()
+	cf.OS = platform.OS
+	cf.Architecture = platform.Architecture
+	cf.Variant = platform.Variant
+	cf.Config = cfg
+	img, err = mutate.ConfigFile(img, cf)
+	if err != nil {
+		t.Fatalf("テスト用イメージの設定ファイルを差し替えられなかった: %v", err)
+	}
+	tag, err := name.NewTag("test/" + strings.TrimSuffix(file, ".tar") + ":1")
+	if err != nil {
+		t.Fatalf("テスト用イメージのタグを作れなかった: %v", err)
+	}
+	if err := tarball.WriteToFile(filepath.Join(dir, file), tag, img); err != nil {
+		t.Fatalf("テスト用イメージ %s を書き出せなかった: %v", file, err)
+	}
+}
+
+// writeFakeInit は、マシンの種類が machine の ELF のヘッダーだけを持つファイルを dir の下に作り、そのパスを返す。
+// debug/elf で開けて、マシンの種類を読める最小のファイルである。実行はできない。
+func writeFakeInit(t *testing.T, dir string, machine elf.Machine) string {
+	t.Helper()
+	hdr := elf.Header64{
+		Type:      uint16(elf.ET_EXEC),
+		Machine:   uint16(machine),
+		Version:   uint32(elf.EV_CURRENT),
+		Ehsize:    64,
+		Phentsize: 56,
+		Shentsize: 64,
+	}
+	copy(hdr.Ident[:], elf.ELFMAG)
+	hdr.Ident[elf.EI_CLASS] = byte(elf.ELFCLASS64)
+	hdr.Ident[elf.EI_DATA] = byte(elf.ELFDATA2LSB)
+	hdr.Ident[elf.EI_VERSION] = byte(elf.EV_CURRENT)
+	var buf bytes.Buffer
+	if err := binary.Write(&buf, binary.LittleEndian, &hdr); err != nil {
+		t.Fatalf("偽のイメージ内用バイナリを組み立てられなかった: %v", err)
+	}
+	p := filepath.Join(dir, "init-"+machine.String())
+	if err := os.WriteFile(p, buf.Bytes(), 0o600); err != nil {
+		t.Fatalf("偽のイメージ内用バイナリを書き出せなかった: %v", err)
+	}
+	return p
+}
+
+// writeCompose は、dir の下に compose.yml を書き、そのパスを返す。
+func writeCompose(t *testing.T, dir, body string) string {
+	t.Helper()
+	p := filepath.Join(dir, "compose.yml")
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatalf("compose ファイルを書き出せなかった: %v", err)
+	}
+	return p
+}
+
+// buildEnv は、1 回のビルドのテストに使うディレクトリである。
+type buildEnv struct {
+	// src は compose ファイルと入力のイメージを置くディレクトリである。
+	src string
+	// out は -o の書き出し先を置くディレクトリである。
+	out string
+	// tmp は TMPDIR に設定する空のディレクトリである。
+	tmp string
+}
+
+// newBuildEnv は、テスト用のディレクトリを作り、TMPDIR を空のディレクトリにする。
+// OCICOMPOSE_INIT_BINARY には、amd64 の偽のイメージ内用バイナリを設定する。
+func newBuildEnv(t *testing.T) *buildEnv {
+	t.Helper()
+	e := &buildEnv{src: t.TempDir(), out: t.TempDir(), tmp: t.TempDir()}
+	t.Setenv("TMPDIR", e.tmp)
+	t.Setenv(envInitBinary, writeFakeInit(t, e.src, elf.EM_X86_64))
+	return e
+}
+
+// runBuildCmd は、build サブコマンドを args で実行し、終了コードと標準出力、標準エラー出力を返す。
+// 実行後に、TMPDIR のディレクトリが空であること（作業ディレクトリが消えていること）を確かめる。
+func (e *buildEnv) runBuildCmd(t *testing.T, args ...string) (code int, stdout, stderr string) {
+	t.Helper()
+	var so, se bytes.Buffer
+	code = run(append([]string{"build"}, args...), &so, &se)
+	entries, err := os.ReadDir(e.tmp)
+	if err != nil {
+		t.Fatalf("TMPDIR のディレクトリを読めなかった: %v", err)
+	}
+	if len(entries) != 0 {
+		t.Errorf("ビルドの終了後に TMPDIR のディレクトリに %d 個の項目が残っている（先頭は %s）", len(entries), entries[0].Name())
+	}
+	return code, so.String(), se.String()
+}
+
+// mustBuild は、build サブコマンドを args で実行し、正常終了したことを確かめる。
+func (e *buildEnv) mustBuild(t *testing.T, args ...string) {
+	t.Helper()
+	code, stdout, stderr := e.runBuildCmd(t, args...)
+	if code != exitOK {
+		t.Fatalf("終了コードが %d、期待値は %d。標準エラー出力: %s", code, exitOK, stderr)
+	}
+	if stdout != "" {
+		t.Errorf("標準出力が空であることを期待したが、%q が出力された", stdout)
+	}
+}
+
+// layerEntry は、統合イメージのレイヤーから読んだ 1 項目である。
+type layerEntry struct {
+	hdr  *tar.Header
+	body []byte
+}
+
+// readLayerEntries は layer の非圧縮の tar をすべて読み、項目を順に返す。
+func readLayerEntries(t *testing.T, layer v1.Layer) []layerEntry {
+	t.Helper()
+	rc, err := layer.Uncompressed()
+	if err != nil {
+		t.Fatalf("レイヤーを開けなかった: %v", err)
+	}
+	defer func() {
+		if err := rc.Close(); err != nil {
+			t.Errorf("レイヤーを閉じられなかった: %v", err)
+		}
+	}()
+	tr := tar.NewReader(rc)
+	var out []layerEntry
+	for {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return out
+		}
+		if err != nil {
+			t.Fatalf("レイヤーの tar を読めなかった: %v", err)
+		}
+		body, err := io.ReadAll(tr)
+		if err != nil {
+			t.Fatalf("レイヤーの項目 %q の中身を読めなかった: %v", hdr.Name, err)
+		}
+		out = append(out, layerEntry{hdr: hdr, body: body})
+	}
+}
+
+// entryNames は項目の名前を順に返す。
+func entryNames(entries []layerEntry) []string {
+	out := make([]string, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, e.hdr.Name)
+	}
+	return out
+}
+
+// loadOutput は、-o で書き出した統合イメージを読み、イメージ、設定ファイル、レイヤー、services.json を返す。
+// services.json は、最後のレイヤー（制御用のレイヤー）から読む。
+func loadOutput(t *testing.T, path string) (v1.Image, *v1.ConfigFile, []v1.Layer, *spec.Spec) {
+	t.Helper()
+	img, err := tarball.ImageFromPath(path, nil)
+	if err != nil {
+		t.Fatalf("統合イメージ %s を読めなかった: %v", path, err)
+	}
+	cf, err := img.ConfigFile()
+	if err != nil {
+		t.Fatalf("統合イメージの設定ファイルを読めなかった: %v", err)
+	}
+	layers, err := img.Layers()
+	if err != nil {
+		t.Fatalf("統合イメージのレイヤーを読めなかった: %v", err)
+	}
+	if len(layers) == 0 {
+		t.Fatal("統合イメージにレイヤーがない")
+	}
+	var specJSON []byte
+	for _, e := range readLayerEntries(t, layers[len(layers)-1]) {
+		if "/"+e.hdr.Name == spec.SpecPath {
+			specJSON = e.body
+		}
+	}
+	if specJSON == nil {
+		t.Fatalf("制御用のレイヤーに %s がない", spec.SpecPath)
+	}
+	s, err := spec.Decode(bytes.NewReader(specJSON))
+	if err != nil {
+		t.Fatalf("services.json を読めなかった: %v", err)
+	}
+	return img, cf, layers, s
+}
+
+// linuxAmd64 と linuxArm64 は、テストで使うプラットフォームである。
+var (
+	linuxAmd64 = v1.Platform{OS: "linux", Architecture: "amd64"}
+	linuxArm64 = v1.Platform{OS: "linux", Architecture: "arm64"}
+)
+
+// fullCompose は、TestBuildFull で使う compose ファイルである。
+//
+// 4 つのサービスで、起動設定の合成の各規則を確かめる。
+//   - app：entrypoint の指定でイメージの CMD を捨てる。working_dir と user を compose の値で上書きする。
+//     healthcheck の disable で、イメージの HEALTHCHECK があってもヘルスチェックをしない。
+//   - cache：イメージに HEALTHCHECK がなく、compose の test を文字列で書く（CMD-SHELL になる）。
+//     イメージの SHELL を設定し、CMD-SHELL をそのシェルで実行することを確かめる。時間はすべて既定値になる。
+//   - db：command だけを指定し、イメージの ENTRYPOINT を残す。environment で、イメージの ENV の置き換え、
+//     新しい変数の追加、値なしの変数を確かめる。healthcheck は interval だけを書き、test と start_period をイメージから引き継ぐ。
+//     イメージに SHELL がないので、イメージの CMD-SHELL を /bin/sh -c で実行する。
+//   - web：entrypoint を空で指定して ENTRYPOINT を使わない。healthcheck を書かず、イメージの HEALTHCHECK をすべて引き継ぐ。
+//
+// サービスは名前の降順に書き、統合イメージの中では昇順に並ぶことを確かめる。
+const fullCompose = `x-ocicompose:
+  base: docker-archive:images/runner.tar
+  privileged: true
+services:
+  web:
+    image: docker-archive:images/web.tar
+    entrypoint: []
+    command: ["httpd", "-f"]
+  db:
+    image: docker-archive:images/db.tar
+    command: ["mysqld", "--skip-grant-tables"]
+    environment:
+      - MYSQL_DATABASE=test
+      - NEW_VAR=new
+      - FROM_HOST
+    healthcheck:
+      interval: 4s
+  cache:
+    image: docker-archive:images/cache.tar
+    healthcheck:
+      test: redis-cli ping
+  app:
+    image: docker-archive:images/app.tar
+    entrypoint: ["/bin/run"]
+    working_dir: /work
+    user: "1000"
+    depends_on:
+      db:
+        condition: service_healthy
+      cache:
+        condition: service_started
+    healthcheck:
+      disable: true
+`
+
+// writeFullImages は、fullCompose が参照する入力のイメージを src/images の下に書き出す。
+func writeFullImages(t *testing.T, src string) {
+	t.Helper()
+	dir := filepath.Join(src, "images")
+	if err := os.Mkdir(dir, 0o750); err != nil {
+		t.Fatalf("入力のイメージのディレクトリを作れなかった: %v", err)
+	}
+	// runner イメージ。統合イメージに残す項目（Env、WorkingDir、ラベル）と、統合イメージで消す項目
+	// （Entrypoint、Cmd、User、Healthcheck、StopSignal）の両方を設定する。
+	// ラベル io.ocicompose.version は、統合イメージで上書きされることを確かめるために置く。
+	writeTestImage(t, dir, "runner.tar", linuxAmd64, v1.Config{
+		Entrypoint:   []string{"/bin/runner-entry"},
+		Cmd:          []string{"runner-cmd"},
+		User:         "runner",
+		Env:          []string{"PATH=/usr/bin:/bin", "RUNNER=1"},
+		WorkingDir:   "/runner",
+		ExposedPorts: map[string]struct{}{"9000/tcp": {}},
+		Healthcheck:  &v1.HealthConfig{Test: []string{"CMD", "/bin/runner-check"}},
+		StopSignal:   "SIGQUIT",
+		Labels:       map[string]string{"org.example.runner": "yes", image.LabelVersion: "stale"},
+	}, testLayer(t, testFile("bin/runner-entry", "runner")))
+
+	writeTestImage(t, dir, "app.tar", linuxAmd64, v1.Config{
+		Entrypoint:  []string{"/app/entry"},
+		Cmd:         []string{"serve"},
+		Env:         []string{"PATH=/usr/bin:/bin"},
+		WorkingDir:  "/app",
+		User:        "app",
+		Healthcheck: &v1.HealthConfig{Test: []string{"CMD", "/app/check"}, Interval: 9 * time.Second},
+	}, testLayer(t, testFile("app/entry", "app")))
+
+	writeTestImage(t, dir, "cache.tar", linuxAmd64, v1.Config{
+		Cmd:          []string{"redis-server"},
+		Shell:        []string{"/bin/bash", "-o", "pipefail", "-c"},
+		ExposedPorts: map[string]struct{}{"6379/tcp": {}},
+	}, testLayer(t, testFile("usr/bin/redis-server", "redis")))
+
+	writeTestImage(t, dir, "db.tar", linuxAmd64, v1.Config{
+		Entrypoint:   []string{"docker-entrypoint.sh"},
+		Cmd:          []string{"mysqld"},
+		Env:          []string{"PATH=/usr/bin:/bin", "MYSQL_DATABASE=default", "GOSU_VERSION=1.17"},
+		WorkingDir:   "/var/lib/mysql",
+		User:         "mysql",
+		ExposedPorts: map[string]struct{}{"3306/tcp": {}, "9000/tcp": {}},
+		Healthcheck: &v1.HealthConfig{
+			Test:        []string{"CMD-SHELL", "mysqladmin ping"},
+			Interval:    30 * time.Second,
+			StartPeriod: 7 * time.Second,
+		},
+	}, testLayer(t, testFile("usr/sbin/mysqld", "mysql")))
+
+	writeTestImage(t, dir, "web.tar", linuxAmd64, v1.Config{
+		Entrypoint: []string{"/docker-entrypoint.sh"},
+		Cmd:        []string{"nginx"},
+		Healthcheck: &v1.HealthConfig{
+			Test:        []string{"CMD", "/bin/check", "--quiet"},
+			Interval:    10 * time.Second,
+			Timeout:     3 * time.Second,
+			StartPeriod: 1 * time.Second,
+		},
+	}, testLayer(t, testFile("bin/httpd", "httpd")))
+}
+
+// TestBuildFull は、runner イメージと 4 つのサービスから組み立てた統合イメージの、
+// レイヤー、イメージの設定、services.json を確かめる。
+func TestBuildFull(t *testing.T) {
+	e := newBuildEnv(t)
+	writeFullImages(t, e.src)
+	composePath := writeCompose(t, e.src, fullCompose)
+	out := filepath.Join(e.out, "image.tar")
+	e.mustBuild(t, "-f", composePath, "-t", "example/it:1", "-o", out, "--platform", "linux/amd64")
+
+	_, cf, layers, s := loadOutput(t, out)
+
+	// レイヤーは、runner イメージの 1 枚、サービスの 4 枚（サービス名の昇順）、制御用の 1 枚の順に重なる。
+	if len(layers) != 6 {
+		t.Fatalf("レイヤーの数が %d、期待値は 6", len(layers))
+	}
+	if got := entryNames(readLayerEntries(t, layers[0])); !slices.Equal(got, []string{"bin/runner-entry"}) {
+		t.Errorf("1 枚目のレイヤーが runner イメージのレイヤーではない: %q", got)
+	}
+	serviceFiles := map[string]string{
+		"app":   "app/entry",
+		"cache": "usr/bin/redis-server",
+		"db":    "usr/sbin/mysqld",
+		"web":   "bin/httpd",
+	}
+	for i, svc := range []string{"app", "cache", "db", "web"} {
+		entries := readLayerEntries(t, layers[1+i])
+		prefix := "svc/" + svc + "/"
+		for _, en := range entries {
+			if en.hdr.Name != "svc/" && !strings.HasPrefix(en.hdr.Name, prefix) {
+				t.Errorf("サービス %s のレイヤーに %s の外の項目 %q がある", svc, prefix, en.hdr.Name)
+			}
+		}
+		if !slices.Contains(entryNames(entries), prefix+serviceFiles[svc]) {
+			t.Errorf("サービス %s のレイヤーに %q がない: %q", svc, prefix+serviceFiles[svc], entryNames(entries))
+		}
+	}
+	checkControlLayer(t, layers[5], elf.EM_X86_64)
+
+	// イメージの設定は、runner イメージの設定を元に、init で起動する形に変える。
+	c := cf.Config
+	if want := []string{"/.ocicompose/ocicompose", "init", "--"}; !slices.Equal(c.Entrypoint, want) {
+		t.Errorf("Entrypoint が %q、期待値は %q", c.Entrypoint, want)
+	}
+	if len(c.Cmd) != 0 {
+		t.Errorf("Cmd が空ではない: %q", c.Cmd)
+	}
+	if c.User != "" {
+		t.Errorf("User が空ではない: %q", c.User)
+	}
+	// Env と WorkingDir は runner イメージのものを残す。
+	if want := []string{"PATH=/usr/bin:/bin", "RUNNER=1"}; !slices.Equal(c.Env, want) {
+		t.Errorf("Env が %q、期待値は %q", c.Env, want)
+	}
+	if c.WorkingDir != "/runner" {
+		t.Errorf("WorkingDir が %q、期待値は /runner", c.WorkingDir)
+	}
+	// ExposedPorts は runner イメージと全サービスのイメージの和である。9000/tcp は runner と db の両方にある。
+	wantPorts := map[string]struct{}{"9000/tcp": {}, "6379/tcp": {}, "3306/tcp": {}}
+	if !reflect.DeepEqual(c.ExposedPorts, wantPorts) {
+		t.Errorf("ExposedPorts が %v、期待値は %v", c.ExposedPorts, wantPorts)
+	}
+	if c.Healthcheck != nil {
+		t.Errorf("Healthcheck が空ではない: %+v", c.Healthcheck)
+	}
+	if c.StopSignal != "" {
+		t.Errorf("StopSignal が空ではない: %q", c.StopSignal)
+	}
+	// runner イメージのラベルを残し、ocicompose のラベルを付ける。runner イメージの io.ocicompose.version は上書きする。
+	wantLabels := map[string]string{
+		"org.example.runner": "yes",
+		image.LabelServices:  "app,cache,db,web",
+		image.LabelVersion:   version.String(),
+	}
+	if !reflect.DeepEqual(c.Labels, wantLabels) {
+		t.Errorf("ラベルが %v、期待値は %v", c.Labels, wantLabels)
+	}
+	if cf.OS != "linux" || cf.Architecture != "amd64" || cf.Variant != "" {
+		t.Errorf("プラットフォームが %s/%s/%s、期待値は linux/amd64", cf.OS, cf.Architecture, cf.Variant)
+	}
+
+	want := &spec.Spec{
+		SchemaVersion: spec.SchemaVersion,
+		Services: []spec.Service{
+			{
+				// entrypoint を指定したので、イメージの CMD（serve）を捨てる。
+				// healthcheck の disable で、イメージの HEALTHCHECK があってもヘルスチェックをしない。
+				Name:      "app",
+				Root:      "/svc/app",
+				Argv:      []string{"/bin/run"},
+				Env:       []string{"PATH=/usr/bin:/bin"},
+				WorkDir:   "/work",
+				User:      "1000",
+				DependsOn: map[string]spec.Condition{"db": spec.ConditionHealthy, "cache": spec.ConditionStarted},
+			},
+			{
+				// test を文字列で書いたので CMD-SHELL になり、イメージの SHELL で実行する。時間はすべて既定値である。
+				Name: "cache",
+				Root: "/svc/cache",
+				Argv: []string{"redis-server"},
+				Env:  []string{},
+				Health: &spec.Health{
+					Test:     []string{"/bin/bash", "-o", "pipefail", "-c", "redis-cli ping"},
+					Interval: spec.Duration(2 * time.Second),
+					Timeout:  spec.Duration(5 * time.Second),
+				},
+			},
+			{
+				// command だけを指定したので、イメージの ENTRYPOINT を残す。
+				// MYSQL_DATABASE はイメージの ENV の位置で置き換え、NEW_VAR は末尾に加え、値なしの FROM_HOST は加えない。
+				// interval は compose の値、test と start_period はイメージの値、timeout は既定値である。
+				// イメージに SHELL がないので、CMD-SHELL を /bin/sh -c で実行する。
+				Name:    "db",
+				Root:    "/svc/db",
+				Argv:    []string{"docker-entrypoint.sh", "mysqld", "--skip-grant-tables"},
+				Env:     []string{"PATH=/usr/bin:/bin", "MYSQL_DATABASE=test", "GOSU_VERSION=1.17", "NEW_VAR=new"},
+				WorkDir: "/var/lib/mysql",
+				User:    "mysql",
+				Health: &spec.Health{
+					Test:        []string{"/bin/sh", "-c", "mysqladmin ping"},
+					Interval:    spec.Duration(4 * time.Second),
+					Timeout:     spec.Duration(5 * time.Second),
+					StartPeriod: spec.Duration(7 * time.Second),
+				},
+			},
+			{
+				// entrypoint を空で指定したので、ENTRYPOINT を使わず command だけを実行する。
+				// healthcheck を書いていないので、イメージの HEALTHCHECK をすべて引き継ぐ。
+				Name: "web",
+				Root: "/svc/web",
+				Argv: []string{"httpd", "-f"},
+				Env:  []string{},
+				Health: &spec.Health{
+					Test:        []string{"/bin/check", "--quiet"},
+					Interval:    spec.Duration(10 * time.Second),
+					Timeout:     spec.Duration(3 * time.Second),
+					StartPeriod: spec.Duration(1 * time.Second),
+				},
+			},
+		},
+		// x-ocicompose.user を省略したので、runner イメージの USER を使う。
+		Runner: spec.Runner{User: "runner", Privileged: true},
+	}
+	if !reflect.DeepEqual(s, want) {
+		t.Errorf("services.json の内容が期待値と一致しない\n got: %+v\nwant: %+v", s, want)
+	}
+}
+
+// checkControlLayer は、制御用のレイヤーの項目、パーミッション、所有者、更新時刻と、
+// イメージ内用バイナリの中身のマシンの種類が machine であることを確かめる。
+func checkControlLayer(t *testing.T, layer v1.Layer, machine elf.Machine) {
+	t.Helper()
+	entries := readLayerEntries(t, layer)
+	want := []struct {
+		name     string
+		typeflag byte
+		mode     int64
+	}{
+		{name: ".ocicompose/", typeflag: tar.TypeDir, mode: 0o755},
+		{name: ".ocicompose/ocicompose", typeflag: tar.TypeReg, mode: 0o755},
+		{name: ".ocicompose/services.json", typeflag: tar.TypeReg, mode: 0o644},
+	}
+	if len(entries) != len(want) {
+		t.Fatalf("制御用のレイヤーの項目が %q、期待値は 3 項目", entryNames(entries))
+	}
+	for i, w := range want {
+		h := entries[i].hdr
+		if h.Name != w.name || h.Typeflag != w.typeflag || h.Mode != w.mode {
+			t.Errorf("制御用のレイヤーの %d 番目の項目が %q（種類 %c、パーミッション %o）、期待値は %q（種類 %c、パーミッション %o）",
+				i, h.Name, h.Typeflag, h.Mode, w.name, w.typeflag, w.mode)
+		}
+		if h.Uid != 0 || h.Gid != 0 {
+			t.Errorf("制御用のレイヤーの項目 %q の所有者が %d:%d、期待値は 0:0", h.Name, h.Uid, h.Gid)
+		}
+		if !h.ModTime.Equal(time.Unix(0, 0)) {
+			t.Errorf("制御用のレイヤーの項目 %q の更新時刻が %v、期待値は Unix 時刻 0", h.Name, h.ModTime)
+		}
+	}
+	f, err := elf.NewFile(bytes.NewReader(entries[1].body))
+	if err != nil {
+		t.Fatalf("制御用のレイヤーのイメージ内用バイナリが ELF ではない: %v", err)
+	}
+	if f.Machine != machine {
+		t.Errorf("制御用のレイヤーのイメージ内用バイナリのマシンの種類が %s、期待値は %s", f.Machine, machine)
+	}
+}
+
+// TestBuildWithoutBase は、x-ocicompose.base を省略した場合に、runner のレイヤーがなく、
+// 設定ファイルのプラットフォームが --platform の値になることを確かめる。
+// --platform に variant 付きの linux/arm64/v8 を指定し、variant も設定ファイルに入ることを確かめる。
+func TestBuildWithoutBase(t *testing.T) {
+	e := newBuildEnv(t)
+	t.Setenv(envInitBinary, writeFakeInit(t, e.src, elf.EM_AARCH64))
+	// 入力のイメージの variant は省略する。取得の検査は variant を比べないので、linux/arm64/v8 の対象として受け付ける。
+	writeTestImage(t, e.src, "svc.tar", linuxArm64, v1.Config{Cmd: []string{"/bin/svc"}},
+		testLayer(t, testFile("bin/svc", "svc")))
+	composePath := writeCompose(t, e.src, `x-ocicompose:
+  user: tester
+services:
+  only:
+    image: docker-archive:svc.tar
+`)
+	out := filepath.Join(e.out, "image.tar")
+	e.mustBuild(t, "-f", composePath, "-t", "example/it:1", "-o", out, "--platform", "linux/arm64/v8")
+
+	_, cf, layers, s := loadOutput(t, out)
+	// runner のレイヤーがないので、サービスの 1 枚と制御用の 1 枚だけになる。
+	if len(layers) != 2 {
+		t.Fatalf("レイヤーの数が %d、期待値は 2", len(layers))
+	}
+	checkControlLayer(t, layers[1], elf.EM_AARCH64)
+	if cf.OS != "linux" || cf.Architecture != "arm64" || cf.Variant != "v8" {
+		t.Errorf("プラットフォームが %s/%s/%s、期待値は linux/arm64/v8", cf.OS, cf.Architecture, cf.Variant)
+	}
+	if cf.Config.ExposedPorts != nil {
+		t.Errorf("ExposedPorts が空ではない: %v", cf.Config.ExposedPorts)
+	}
+	// x-ocicompose.user を指定したので、テストコマンドのユーザーはその値になる。
+	if want := (spec.Runner{User: "tester"}); s.Runner != want {
+		t.Errorf("Runner が %+v、期待値は %+v", s.Runner, want)
+	}
+}
+
+// TestBuildReproducible は、同じ入力から 2 回ビルドした統合イメージのダイジェストが一致することを確かめる。
+// 2 回目は別の書き出し先に書き、ファイル名や書き出した時刻がダイジェストに影響しないことも確かめる。
+func TestBuildReproducible(t *testing.T) {
+	e := newBuildEnv(t)
+	writeFullImages(t, e.src)
+	composePath := writeCompose(t, e.src, fullCompose)
+
+	var digests []v1.Hash
+	for _, file := range []string{"first.tar", "second.tar"} {
+		out := filepath.Join(e.out, file)
+		e.mustBuild(t, "-f", composePath, "-t", "example/it:1", "-o", out, "--platform", "linux/amd64")
+		img, _, _, _ := loadOutput(t, out)
+		d, err := img.Digest()
+		if err != nil {
+			t.Fatalf("%s のダイジェストを求められなかった: %v", file, err)
+		}
+		digests = append(digests, d)
+	}
+	if digests[0] != digests[1] {
+		t.Errorf("同じ入力からビルドした統合イメージのダイジェストが一致しない: %s と %s", digests[0], digests[1])
+	}
+}
+
+// TestBuildOutputPermission は、-o で書き出したファイルのパーミッションが umask に従うことを確かめる。
+// 一時ファイルを rename して書き出すので、一時ファイルの作り方によっては 0600 になりうるためである。
+func TestBuildOutputPermission(t *testing.T) {
+	e := newBuildEnv(t)
+	writeTestImage(t, e.src, "svc.tar", linuxAmd64, v1.Config{Cmd: []string{"/bin/svc"}})
+	composePath := writeCompose(t, e.src, "services:\n  only:\n    image: docker-archive:svc.tar\n")
+	out := filepath.Join(e.out, "image.tar")
+	e.mustBuild(t, "-f", composePath, "-t", "example/it:1", "-o", out, "--platform", "linux/amd64")
+
+	// umask を知るため、同じディレクトリに 0666 を指定してファイルを作り、そのパーミッションと比べる。
+	ref := filepath.Join(e.out, "ref")
+	if err := os.WriteFile(ref, nil, 0o666); err != nil { //nolint:gosec // G306: umask を適用した結果のパーミッションを知るため。
+		t.Fatalf("比較用のファイルを作れなかった: %v", err)
+	}
+	want, err := os.Stat(ref)
+	if err != nil {
+		t.Fatalf("比較用のファイルの情報を読めなかった: %v", err)
+	}
+	got, err := os.Stat(out)
+	if err != nil {
+		t.Fatalf("書き出した統合イメージの情報を読めなかった: %v", err)
+	}
+	if got.Mode().Perm() != want.Mode().Perm() {
+		t.Errorf("書き出した統合イメージのパーミッションが %o、期待値は %o", got.Mode().Perm(), want.Mode().Perm())
+	}
+}
+
+// TestBuildHelp は、-h と --help で使い方を標準出力に書いて正常終了することを確かめる。
+func TestBuildHelp(t *testing.T) {
+	for _, arg := range []string{"-h", "--help"} {
+		t.Run(arg, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			if code := run([]string{"build", arg}, &stdout, &stderr); code != exitOK {
+				t.Errorf("終了コードが %d、期待値は %d", code, exitOK)
+			}
+			checkOutput(t, "標準出力", stdout.String(), "ocicompose build")
+			checkOutput(t, "標準エラー出力", stderr.String(), "")
+		})
+	}
+}
+
+// TestBuildErrors は、ビルドに失敗する場合の終了コードと標準エラー出力のメッセージを確かめる。
+// あわせて、-o の書き出し先とその一時ファイルが残らず、作業ディレクトリも残らないことを確かめる。
+func TestBuildErrors(t *testing.T) {
+	// 正常な compose ファイルである。引数の誤りのケースで使う。
+	const okCompose = "services:\n  only:\n    image: docker-archive:svc.tar\n"
+	cases := []struct {
+		name string
+		// compose は compose ファイルの中身である。
+		compose string
+		// setup は、入力のイメージや環境変数を用意する。nil なら、linux/amd64 の svc.tar だけを用意する。
+		setup func(t *testing.T, e *buildEnv)
+		// args は、-f のあとに続く引数である。{out} は -o の書き出し先のパスに置き換える。
+		args       []string
+		wantCode   int
+		wantStderr string
+		// notStderr は、標準エラー出力に含まれてはならない文字列である。空なら確かめない。
+		notStderr string
+	}{
+		// 終了コード 2：引数の誤り。
+		{name: "-t がない", compose: okCompose, args: []string{"-o", "{out}"},
+			wantCode: exitUsage, wantStderr: "-t is required"},
+		{name: "-t が不正", compose: okCompose, args: []string{"-t", "Bad Tag", "-o", "{out}"},
+			wantCode: exitUsage, wantStderr: "invalid tag"},
+		{name: "-t がダイジェストの参照", compose: okCompose,
+			args:     []string{"-t", "example/it@sha256:" + strings.Repeat("0", 64), "-o", "{out}"},
+			wantCode: exitUsage, wantStderr: "invalid tag"},
+		{name: "--load と -o のどちらもない", compose: okCompose, args: []string{"-t", "example/it:1"},
+			wantCode: exitUsage, wantStderr: "either --load or -o is required"},
+		{name: "--platform の OS が linux ではない", compose: okCompose,
+			args:     []string{"-t", "example/it:1", "-o", "{out}", "--platform", "windows/amd64"},
+			wantCode: exitUsage, wantStderr: "must be linux/<arch>"},
+		{name: "--platform に arch がない", compose: okCompose,
+			args:     []string{"-t", "example/it:1", "-o", "{out}", "--platform", "linux"},
+			wantCode: exitUsage, wantStderr: "must be linux/<arch>"},
+		{name: "--platform が未対応の arch", compose: okCompose,
+			args:     []string{"-t", "example/it:1", "-o", "{out}", "--platform", "linux/riscv64"},
+			wantCode: exitUsage, wantStderr: "unsupported platform"},
+		{name: "--platform が arm64/v8 以外の variant", compose: okCompose,
+			args:     []string{"-t", "example/it:1", "-o", "{out}", "--platform", "linux/amd64/v2"},
+			wantCode: exitUsage, wantStderr: "the only variant accepted is linux/arm64/v8"},
+		{name: "位置引数", compose: okCompose, args: []string{"-t", "example/it:1", "-o", "{out}", "extra"},
+			wantCode: exitUsage, wantStderr: "unexpected arguments"},
+		{name: "未知のフラグ", compose: okCompose, args: []string{"-t", "example/it:1", "-o", "{out}", "--nope"},
+			wantCode: exitUsage, wantStderr: "flag provided but not defined"},
+		// 終了コード 2：compose ファイルの誤り。
+		{name: "compose ファイルの誤り", compose: "services:\n  only: {}\n",
+			args: []string{"-t", "example/it:1", "-o", "{out}"}, wantCode: exitUsage, wantStderr: "compose.yml"},
+		{name: "Argv が空になるサービス", compose: "services:\n  empty:\n    image: docker-archive:empty.tar\n",
+			setup: func(t *testing.T, e *buildEnv) {
+				writeTestImage(t, e.src, "empty.tar", linuxAmd64, v1.Config{})
+			},
+			args: []string{"-t", "example/it:1", "-o", "{out}"}, wantCode: exitUsage, wantStderr: "service empty: nothing to run"},
+		// 終了コード 1：取得、イメージの誤り、イメージ内用バイナリの誤り。
+		{name: "存在しない docker-archive: のファイル", compose: "services:\n  only:\n    image: docker-archive:missing.tar\n",
+			args: []string{"-t", "example/it:1", "-o", "{out}"}, wantCode: exitFailure, wantStderr: "missing.tar"},
+		{name: "アーキテクチャの不一致", compose: okCompose,
+			setup: func(t *testing.T, e *buildEnv) {
+				writeTestImage(t, e.src, "svc.tar", linuxArm64, v1.Config{Cmd: []string{"/bin/svc"}})
+			},
+			args:     []string{"-t", "example/it:1", "-o", "{out}", "--platform", "linux/amd64"},
+			wantCode: exitFailure, wantStderr: "image platform is linux/arm64, but the target platform is linux/amd64"},
+		{name: "イメージの HEALTHCHECK が不正", compose: okCompose,
+			setup: func(t *testing.T, e *buildEnv) {
+				writeTestImage(t, e.src, "svc.tar", linuxAmd64, v1.Config{
+					Cmd:         []string{"/bin/svc"},
+					Healthcheck: &v1.HealthConfig{Test: []string{"BOGUS", "x"}},
+				})
+			},
+			args: []string{"-t", "example/it:1", "-o", "{out}"}, wantCode: exitFailure, wantStderr: "invalid healthcheck test"},
+		{name: "OCICOMPOSE_INIT_BINARY が ELF ではない", compose: okCompose,
+			setup: func(t *testing.T, e *buildEnv) {
+				writeTestImage(t, e.src, "svc.tar", linuxAmd64, v1.Config{Cmd: []string{"/bin/svc"}})
+				p := filepath.Join(e.src, "not-elf")
+				if err := os.WriteFile(p, []byte("#!/bin/sh\n"), 0o600); err != nil {
+					t.Fatalf("ELF ではないファイルを作れなかった: %v", err)
+				}
+				t.Setenv(envInitBinary, p)
+			},
+			args: []string{"-t", "example/it:1", "-o", "{out}"}, wantCode: exitFailure, wantStderr: "is not an ELF binary",
+			// イメージ内用バイナリの誤りは、イメージを取得する前に判定する。
+			notStderr: "fetching"},
+		{name: "OCICOMPOSE_INIT_BINARY のマシンの種類が対象の arch と一致しない", compose: okCompose,
+			setup: func(t *testing.T, e *buildEnv) {
+				writeTestImage(t, e.src, "svc.tar", linuxAmd64, v1.Config{Cmd: []string{"/bin/svc"}})
+				t.Setenv(envInitBinary, writeFakeInit(t, e.src, elf.EM_AARCH64))
+			},
+			args:     []string{"-t", "example/it:1", "-o", "{out}", "--platform", "linux/amd64"},
+			wantCode: exitFailure, wantStderr: "is built for EM_AARCH64, but the target is linux/amd64",
+			// イメージ内用バイナリの誤りは、イメージを取得する前に判定する。
+			notStderr: "fetching"},
+		{name: "OCICOMPOSE_INIT_BINARY が存在しない", compose: okCompose,
+			setup: func(t *testing.T, e *buildEnv) {
+				writeTestImage(t, e.src, "svc.tar", linuxAmd64, v1.Config{Cmd: []string{"/bin/svc"}})
+				t.Setenv(envInitBinary, filepath.Join(e.src, "missing-init"))
+			},
+			args: []string{"-t", "example/it:1", "-o", "{out}"}, wantCode: exitFailure, wantStderr: "read OCICOMPOSE_INIT_BINARY",
+			// イメージ内用バイナリの誤りは、イメージを取得する前に判定する。
+			notStderr: "fetching"},
+		{name: "OCICOMPOSE_INIT_BINARY がなく埋め込みもない", compose: okCompose,
+			setup: func(t *testing.T, e *buildEnv) {
+				// make build で埋め込んだ状態では、このケースは起きない。
+				if _, err := embedded.InitBinary("amd64"); !errors.Is(err, embedded.ErrNotEmbedded) {
+					t.Skip("イメージ内用バイナリが埋め込まれているので、埋め込みがない場合を確かめられない")
+				}
+				writeTestImage(t, e.src, "svc.tar", linuxAmd64, v1.Config{Cmd: []string{"/bin/svc"}})
+				t.Setenv(envInitBinary, "")
+			},
+			args:     []string{"-t", "example/it:1", "-o", "{out}", "--platform", "linux/amd64"},
+			wantCode: exitFailure, wantStderr: "build ocicompose with `make build`, or set OCICOMPOSE_INIT_BINARY",
+			// イメージ内用バイナリの誤りは、イメージを取得する前に判定する。
+			notStderr: "fetching"},
+		// 終了コード 1：書き出しの失敗。書き出し先のディレクトリが存在しない。
+		{name: "-o のディレクトリが存在しない", compose: okCompose,
+			args:     []string{"-t", "example/it:1", "-o", "{out}/../missing/image.tar"},
+			wantCode: exitFailure, wantStderr: "write "},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newBuildEnv(t)
+			if tc.setup != nil {
+				tc.setup(t, e)
+			} else {
+				writeTestImage(t, e.src, "svc.tar", linuxAmd64, v1.Config{Cmd: []string{"/bin/svc"}})
+			}
+			composePath := writeCompose(t, e.src, tc.compose)
+			out := filepath.Join(e.out, "image.tar")
+			// 入力のイメージは linux/amd64 なので、ホストのアーキテクチャによらず --platform linux/amd64 を先に置く。
+			// flag パッケージはあとに指定した値を使うので、tc.args の --platform で上書きできる。
+			args := []string{"-f", composePath, "--platform", "linux/amd64"}
+			for _, a := range tc.args {
+				args = append(args, strings.ReplaceAll(a, "{out}", out))
+			}
+
+			code, stdout, stderr := e.runBuildCmd(t, args...)
+			if code != tc.wantCode {
+				t.Errorf("終了コードが %d、期待値は %d。標準エラー出力: %s", code, tc.wantCode, stderr)
+			}
+			checkOutput(t, "標準出力", stdout, "")
+			if !strings.Contains(stderr, tc.wantStderr) {
+				t.Errorf("標準エラー出力に %q が含まれていない: %q", tc.wantStderr, stderr)
+			}
+			if tc.notStderr != "" && strings.Contains(stderr, tc.notStderr) {
+				t.Errorf("標準エラー出力に %q が含まれている: %q", tc.notStderr, stderr)
+			}
+			// 失敗したときは、-o の書き出し先にも、その一時ファイルにも、何も残さない。
+			entries, err := os.ReadDir(e.out)
+			if err != nil {
+				t.Fatalf("書き出し先のディレクトリを読めなかった: %v", err)
+			}
+			if len(entries) != 0 {
+				t.Errorf("失敗したのに、書き出し先のディレクトリに %d 個の項目が残っている（先頭は %s）", len(entries), entries[0].Name())
+			}
+		})
+	}
+}
+
+// TestBuildOutputRenameFailure は、統合イメージを一時ファイルに書き終えたあとの rename に失敗した場合に、
+// 終了コード 1 で終わり、一時ファイルを消すことを確かめる。
+// 書き出し先に空でないディレクトリを指定すると、ファイルをディレクトリの名前へ rename できないので、書き出しの最後の段階で失敗する。
+func TestBuildOutputRenameFailure(t *testing.T) {
+	e := newBuildEnv(t)
+	writeTestImage(t, e.src, "svc.tar", linuxAmd64, v1.Config{Cmd: []string{"/bin/svc"}})
+	composePath := writeCompose(t, e.src, "services:\n  only:\n    image: docker-archive:svc.tar\n")
+	out := filepath.Join(e.out, "image.tar")
+	if err := os.MkdirAll(filepath.Join(out, "keep"), 0o750); err != nil {
+		t.Fatalf("書き出し先のディレクトリを作れなかった: %v", err)
+	}
+
+	code, stdout, stderr := e.runBuildCmd(t, "-f", composePath, "-t", "example/it:1", "-o", out, "--platform", "linux/amd64")
+	if code != exitFailure {
+		t.Errorf("終了コードが %d、期待値は %d。標準エラー出力: %s", code, exitFailure, stderr)
+	}
+	checkOutput(t, "標準出力", stdout, "")
+	checkOutput(t, "標準エラー出力", stderr, "write "+out)
+	// 書き出し先のディレクトリの隣に一時ファイルが残らず、書き出し先のディレクトリの中身も変わらない。
+	entries, err := os.ReadDir(e.out)
+	if err != nil {
+		t.Fatalf("書き出し先の親ディレクトリを読めなかった: %v", err)
+	}
+	if got := len(entries); got != 1 || entries[0].Name() != "image.tar" {
+		names := make([]string, 0, got)
+		for _, en := range entries {
+			names = append(names, en.Name())
+		}
+		t.Errorf("書き出し先の親ディレクトリの項目が %q、期待値は image.tar だけ", names)
+	}
+	if _, err := os.Stat(filepath.Join(out, "keep")); err != nil {
+		t.Errorf("書き出し先のディレクトリの中身が失われた: %v", err)
+	}
+}

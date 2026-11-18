@@ -65,8 +65,9 @@ mise を有効にしたシェル（`mise activate`）で実行するか、`mise 
 イメージ内用バイナリを埋め込まずにビルドしたホスト用 CLI では、`embedded.InitBinary` が `embedded.ErrNotEmbedded` を返す。
 `internal/embedded` のテストは、埋め込んでいない状態（`ErrNotEmbedded` を返す）と埋め込んだ状態（ELF 形式のバイナリを返す）の両方を正常として扱う。
 
-対象のアーキテクチャは、`internal/embedded.SupportedArchs` と Makefile の `INIT_ARCHS` の 2 箇所に書いている。
-アーキテクチャを増減するときは、両方を同時に変える。
+対象のアーキテクチャは、`internal/embedded` の `SupportedArchs` と `elfMachines`（アーキテクチャから ELF のマシンの種類への対応）、Makefile の `INIT_ARCHS` の 3 箇所に書いている。
+アーキテクチャを増減するときは、3 箇所を同時に変える。
+`SupportedArchs` と `elfMachines` の要素が一致することは、`internal/embedded` のテストで確かめる。
 
 ## バージョン文字列
 
@@ -96,12 +97,12 @@ docs/design.md の「リポジトリの構成」にあるほかのパッケー�
 
 | パス | 内容 |
 |---|---|
-| `cmd/ocicompose/` | ホスト用 CLI。現時点では `version` サブコマンドだけを実装している |
+| `cmd/ocicompose/` | ホスト用 CLI。`build` サブコマンド（`--pull`、`--interpolate`、`--env-file`、`--bake-binds`、`--strict` を除く）と `version` サブコマンドを実装している。`build` は、引数の解析、サービスの起動設定の合成、統合イメージの書き出しを受け持ち、イメージの取得、平坦化、統合イメージの組み立ては `internal/image` に任せる |
 | `cmd/ocicompose-init/` | イメージ内用バイナリ。統合イメージには `/.ocicompose/ocicompose` の名前で置く。現時点では `version` サブコマンドだけを実装している |
 | `internal/embedded/` | イメージ内用バイナリの埋め込み |
 | `internal/version/` | バージョン文字列 |
 | `internal/compose/` | compose ファイルの解析。compose ファイルに書かれた値だけを表し、イメージの設定との合成は行わない |
-| `internal/image/` | イメージの取得と、サービスのイメージの 1 枚のレイヤーへの平坦化。一時ファイルは、呼び出し側が渡す作業ディレクトリの下にだけ作る。現時点では、統合イメージの組み立ては実装していない |
+| `internal/image/` | イメージの取得、サービスのイメージの 1 枚のレイヤーへの平坦化、統合イメージの組み立て。一時ファイルは、呼び出し側が渡す作業ディレクトリの下にだけ作る |
 | `internal/spec/` | 統合イメージの起動設定 `services.json` の型と読み書き、統合イメージの中のパスの定数。ホスト用 CLI とイメージ内用バイナリで共有する |
 | `docs/` | 設計書などの文書 |
 | `issues/` | issue の Markdown ファイル。運用は issues-workflow スキルに従う |
@@ -111,7 +112,7 @@ docs/design.md の「リポジトリの構成」にあるほかのパッケー�
 
 各 `main` パッケージは、処理の本体を `run(args []string, stdout, stderr io.Writer) int` に置き、`main` は `os.Exit(run(...))` だけを行う。
 テストから引数と出力先を渡して `run` を呼び、終了コードと出力を確かめるためである。
-終了コードは docs/design.md の「終了コード」の表に従い、引数の誤りは 2 にする。
+終了コードは docs/design.md の「終了コード」の表に従い、引数と compose ファイルの誤りは 2、それ以外の失敗は 1 にする。
 
 試作（`poc/`）はリポジトリに含めていない。
 手元に置く場合も、Makefile は `./poc/` 以下を再ビルドの判定の対象から外している。
