@@ -92,7 +92,7 @@ Go のファイルと Makefile はタブでインデントし、それ以外は�
 ## コードの配置
 
 現時点のディレクトリ構成は次のとおりである。
-docs/design.md の「リポジトリの構成」にあるほかのパッケージ（`internal/compose`、`internal/image` など）は、実装に合わせて追加する。
+docs/design.md の「リポジトリの構成」にあるほかのパッケージ（`internal/image` など）は、実装に合わせて追加する。
 
 | パス | 内容 |
 |---|---|
@@ -100,6 +100,7 @@ docs/design.md の「リポジトリの構成」にあるほかのパッケー�
 | `cmd/ocicompose-init/` | イメージ内用バイナリ。統合イメージには `/.ocicompose/ocicompose` の名前で置く。現時点では `version` サブコマンドだけを実装している |
 | `internal/embedded/` | イメージ内用バイナリの埋め込み |
 | `internal/version/` | バージョン文字列 |
+| `internal/compose/` | compose ファイルの解析。compose ファイルに書かれた値だけを表し、イメージの設定との合成は行わない |
 | `internal/spec/` | 統合イメージの起動設定 `services.json` の型と読み書き、統合イメージの中のパスの定数。ホスト用 CLI とイメージ内用バイナリで共有する |
 | `docs/` | 設計書などの文書 |
 | `issues/` | issue の Markdown ファイル。運用は issues-workflow スキルに従う |

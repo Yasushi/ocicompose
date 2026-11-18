@@ -1,0 +1,52 @@
+# 対応するすべての項目を書いた compose ファイルである。
+# サービスはサービス名の降順に書き、解析結果がサービス名の昇順に並ぶことを確かめる。
+x-ocicompose:
+  base: ghcr.io/example/runner:1
+  user: "1000:1000"
+  privileged: true
+
+services:
+  web:
+    image: nginx:1.27
+    entrypoint: ["/docker-entrypoint.sh"]
+    command: nginx -g 'daemon off;'
+    environment:
+      - NGINX_PORT=8080
+      - EMPTY=
+      - FROM_HOST
+      - WITH_EQUALS=a=b
+    user: nginx
+    working_dir: /usr/share/nginx/html
+    depends_on:
+      - app
+  app:
+    image: example/app:latest
+    entrypoint: /app/entrypoint.sh --verbose
+    command: [/app/server, --port, "8080"]
+    environment:
+      DB_HOST: db
+      EMPTY: ""
+      FROM_HOST:
+      PORT: 8080
+    user: "1000"
+    working_dir: /app
+    depends_on:
+      db:
+        condition: service_healthy
+        restart: true
+      cache:
+        condition: service_started
+    healthcheck:
+      test: curl -f http://localhost:8080/healthz
+      interval: 5s
+      timeout: 2s
+      start_period: 1m30s
+  db:
+    image: mysql:8
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1"]
+      interval: 2s
+  cache:
+    image: redis:7
+    healthcheck:
+      disable: true
