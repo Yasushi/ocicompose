@@ -211,5 +211,5 @@ type Healthcheck struct {
 ### PR とマージコミット
 
 - ブランチ：`feature/add-compose-parser`
-- PR：未作成（作成後に追記する）
+- PR：https://github.com/Yasushi/ocicompose/pull/5
 - マージコミット：未マージ（マージ後に追記する）
