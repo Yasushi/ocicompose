@@ -133,8 +133,8 @@ func (d *decoder) loadDocument(data []byte) (*yaml.Node, error) {
 // yamlError は YAML のライブラリが返したエラーを Error に変換する。
 // 位置の情報があれば、それを行と列に使う。
 func (d *decoder) yamlError(err error) *Error {
-	var le *yaml.LoadError
-	if !errors.As(err, &le) {
+	le, ok := errors.AsType[*yaml.LoadError](err)
+	if !ok {
 		return &Error{File: d.file, Reason: "invalid YAML: " + err.Error(), Err: err}
 	}
 	reason := "invalid YAML: " + le.Message
@@ -157,19 +157,26 @@ func (d *decoder) yamlError(err error) *Error {
 //
 // マージキーで取り込んだキーと明示したキーの関係は、ここでは扱わない。
 // ここで比べるのは、ファイルに書いたキー同士だけである。マージキー（<<）を 2 回書いた場合も重複として扱う。
+// マージキーと、引用符で囲んだ文字列のキー "<<" は別のキーとして比べる。expand もこの 2 つを別に扱うからである。
 func (d *decoder) checkDuplicateKeys(n *yaml.Node, path string) error {
+	// keyID はキーを比べるときの同一性である。
+	type keyID struct {
+		merge bool
+		value string
+	}
 	switch n.Kind {
 	case yaml.MappingNode:
-		seen := map[string]bool{}
+		seen := map[keyID]bool{}
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			k, v := n.Content[i], n.Content[i+1]
 			kr := resolve(k)
 			var childPath string
 			if kr.Kind == yaml.ScalarNode {
-				if seen[kr.Value] {
+				id := keyID{merge: kr.Tag == tagMerge, value: kr.Value}
+				if seen[id] {
 					return d.errorf(k, joinKey(path, kr.Value), "duplicate key %q", kr.Value)
 				}
-				seen[kr.Value] = true
+				seen[id] = true
 				childPath = joinKey(path, kr.Value)
 			} else {
 				// スカラーでないキーは、文字列のキーとして比べられないので重複を確かめない。
@@ -315,6 +322,25 @@ func (d *decoder) sequence(n *yaml.Node, path string) ([]*yaml.Node, error) {
 		return nil, d.errorf(n, path, "must be a sequence")
 	}
 	return r.Content, nil
+}
+
+// stringSequence は、n を文字列の列として読む。
+// 列でも null でもなければエラーにし、null の要素もエラーにする。
+// null と空の列からは長さ 0 の非 nil の列を返す。呼び出し側は、省略の意味を持たせたい null を先に扱う。
+func (d *decoder) stringSequence(n *yaml.Node, path string) ([]string, error) {
+	items, err := d.sequence(n, path)
+	if err != nil {
+		return nil, err
+	}
+	ss := make([]string, 0, len(items))
+	for i, c := range items {
+		s, err := d.requiredString(c, joinIndex(path, i))
+		if err != nil {
+			return nil, err
+		}
+		ss = append(ss, s)
+	}
+	return ss, nil
 }
 
 // optionalString は、n を文字列として読む。

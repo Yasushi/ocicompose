@@ -559,6 +559,12 @@ func TestParseErrors(t *testing.T) {
 			want: "c.yml:4:18: services.a.depends_on.b: depends on undefined service \"b\"",
 		},
 		{
+			// service_completed_successfully の要素は依存に含めないが、依存先の存在は確かめる。
+			name: "service_completed_successfully で存在しないサービスへの依存",
+			yaml: "services:\n  a:\n    image: x\n    depends_on:\n      migrte:\n        condition: service_completed_successfully\n",
+			want: "c.yml:5:7: services.a.depends_on.migrte: depends on undefined service \"migrte\"",
+		},
+		{
 			name: "列の形式で依存が重複",
 			yaml: "services:\n  a:\n    image: x\n    depends_on: [b, b]\n  b:\n    image: x\n",
 			want: "c.yml:4:21: services.a.depends_on[1]: duplicate dependency \"b\"",
@@ -691,6 +697,51 @@ func TestParseErrors(t *testing.T) {
 			if err.Error() != tt.want {
 				t.Errorf("エラーメッセージが期待と異なる:\n got: %s\nwant: %s", err, tt.want)
 			}
+		})
+	}
+}
+
+// TestParseAccepts は、誤りと紛らわしいが正しい compose ファイルを受け付けることを確かめる。
+func TestParseAccepts(t *testing.T) {
+	tests := []struct {
+		name string
+		yaml string
+		// check は解析結果を確かめる。
+		check func(t *testing.T, p *Project)
+	}{
+		{
+			// service_completed_successfully の要素は依存に含めないので、循環の探索でも辿らない。
+			name: "service_completed_successfully の要素は循環をなさない",
+			yaml: "services:\n" +
+				"  a:\n    image: x\n    depends_on:\n      b:\n        condition: service_completed_successfully\n" +
+				"  b:\n    image: x\n    depends_on: [a]\n",
+			check: func(t *testing.T, p *Project) {
+				if p.Services[0].DependsOn != nil {
+					t.Errorf("a の依存が空ではない: %v", p.Services[0].DependsOn)
+				}
+				if !reflect.DeepEqual(p.Services[1].DependsOn, map[string]spec.Condition{"a": spec.ConditionStarted}) {
+					t.Errorf("b の依存が期待と異なる: %v", p.Services[1].DependsOn)
+				}
+			},
+		},
+		{
+			// 引用符で囲んだ "<<" は文字列のキーであり、マージキーとは別のキーなので、重複ではない。
+			name: "文字列のキー << とマージキーの併記",
+			yaml: "services:\n  a:\n    \"<<\": 1\n    <<: {user: u}\n    image: x\n",
+			check: func(t *testing.T, p *Project) {
+				if p.Services[0].User != "u" {
+					t.Errorf("マージキーで取り込んだ user が期待と異なる: %q", p.Services[0].User)
+				}
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p, err := Parse([]byte(tt.yaml), "c.yml")
+			if err != nil {
+				t.Fatalf("解析に失敗した: %v", err)
+			}
+			tt.check(t, p)
 		})
 	}
 }

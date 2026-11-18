@@ -11,7 +11,6 @@ import (
 	"cmp"
 	"errors"
 	"io/fs"
-	"maps"
 	"os"
 	"path"
 	"regexp"
@@ -183,18 +182,18 @@ func (d *decoder) services(n *yaml.Node) ([]Service, error) {
 	slices.SortFunc(es, func(a, b entry) int { return cmp.Compare(a.key, b.key) })
 
 	svcs := make([]Service, 0, len(es))
-	// deps は、依存の検査でエラーの位置に使う depends_on の要素のノードを、サービスごとに持つ。
-	deps := map[string]map[string]*yaml.Node{}
+	// deps は、サービス名ごとの depends_on の要素である。依存先の存在と循環の検査に使う。
+	deps := map[string][]dependency{}
 	for _, e := range es {
 		if !serviceNamePattern.MatchString(e.key) {
 			return nil, d.errorf(e.keyNode, joinKey(p, e.key), "invalid service name %q: must match %s", e.key, serviceNamePattern)
 		}
-		s, depNodes, err := d.service(e.key, e.value, joinKey(p, e.key))
+		s, sdeps, err := d.service(e.key, e.value, joinKey(p, e.key))
 		if err != nil {
 			return nil, err
 		}
 		svcs = append(svcs, s)
-		deps[s.Name] = depNodes
+		deps[s.Name] = sdeps
 	}
 	if err := d.checkDependencies(svcs, deps); err != nil {
 		return nil, err
@@ -203,14 +202,15 @@ func (d *decoder) services(n *yaml.Node) ([]Service, error) {
 }
 
 // service は 1 つのサービスを解析する。
-// 2 つ目の戻り値は、依存するサービス名から、その depends_on の要素のノードへのマップである。
-func (d *decoder) service(name string, n *yaml.Node, p string) (Service, map[string]*yaml.Node, error) {
+// 2 つ目の戻り値は depends_on の要素であり、依存に含めない要素（service_completed_successfully）も含む。
+// Service.DependsOn は、この要素から作る。
+func (d *decoder) service(name string, n *yaml.Node, p string) (Service, []dependency, error) {
 	s := Service{Name: name}
 	es, err := d.mapping(n, p)
 	if err != nil {
 		return s, nil, err
 	}
-	var depNodes map[string]*yaml.Node
+	var deps []dependency
 	var imageSet bool
 	for _, e := range es {
 		kp := joinKey(p, e.key)
@@ -228,7 +228,7 @@ func (d *decoder) service(name string, n *yaml.Node, p string) (Service, map[str
 		case "working_dir":
 			s.WorkingDir, err = d.workingDir(e.value, kp)
 		case "depends_on":
-			s.DependsOn, depNodes, err = d.dependsOn(e.value, kp)
+			deps, err = d.dependsOn(e.value, kp)
 		case "healthcheck":
 			s.Healthcheck, err = d.healthcheck(e.value, kp)
 		}
@@ -239,7 +239,16 @@ func (d *decoder) service(name string, n *yaml.Node, p string) (Service, map[str
 	if !imageSet || s.Image == "" {
 		return s, nil, d.errorf(n, joinKey(p, "image"), "image is required")
 	}
-	return s, depNodes, nil
+	for _, dep := range deps {
+		if dep.skipped {
+			continue
+		}
+		if s.DependsOn == nil {
+			s.DependsOn = map[string]spec.Condition{}
+		}
+		s.DependsOn[dep.name] = dep.cond
+	}
+	return s, deps, nil
 }
 
 // argv は entrypoint と command を解析する。
@@ -258,15 +267,7 @@ func (d *decoder) argv(n *yaml.Node, p string) ([]string, error) {
 		}
 		return words, nil
 	case yaml.SequenceNode:
-		args := make([]string, 0, len(r.Content))
-		for i, c := range r.Content {
-			s, err := d.requiredString(c, joinIndex(p, i))
-			if err != nil {
-				return nil, err
-			}
-			args = append(args, s)
-		}
-		return args, nil
+		return d.stringSequence(n, p)
 	default:
 		return nil, d.errorf(n, p, "must be a string or a sequence of strings")
 	}
@@ -355,69 +356,73 @@ func (d *decoder) environment(n *yaml.Node, p string) ([]EnvVar, error) {
 	return vars, nil
 }
 
-// dependsOn は depends_on を解析する。
+// dependency は depends_on の 1 要素の解析結果である。
+type dependency struct {
+	// name は依存するサービス名である。
+	name string
+	// cond は起動を待つ条件である。skipped が true なら使わない。
+	cond spec.Condition
+	// skipped は、condition が service_completed_successfully であり、依存に含めないことを表す。
+	// 依存に含めない要素も、依存先が存在することは確かめる。サービス名の書き損じを見逃さないためである。
+	skipped bool
+	// node は要素のノードである。依存の検査のエラーの位置に使う。
+	node *yaml.Node
+}
+
+// dependsOn は depends_on を解析し、要素をファイルに書いた順に返す。
 //
 // 列の形式は、各要素を service_started の依存にする。
 // マップの形式は、condition を省略した要素を service_started にし、service_started と service_healthy をそのまま使う。
-// service_completed_successfully の要素は依存に含めない。それ以外の condition はエラーにする。
+// service_completed_successfully の要素は、skipped を true にして依存に含めない。それ以外の condition はエラーにする。
 //
-// 2 つ目の戻り値は、依存するサービス名から、その要素のノードへのマップである。
 // 依存先の存在と循環は、全サービスを読んだあとに checkDependencies で確かめる。
-func (d *decoder) dependsOn(n *yaml.Node, p string) (map[string]spec.Condition, map[string]*yaml.Node, error) {
+func (d *decoder) dependsOn(n *yaml.Node, p string) ([]dependency, error) {
 	if isNull(n) {
-		return nil, nil, nil
+		return nil, nil
 	}
-	deps := map[string]spec.Condition{}
-	nodes := map[string]*yaml.Node{}
+	var deps []dependency
 	switch resolve(n).Kind {
 	case yaml.SequenceNode:
 		items, err := d.sequence(n, p)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
+		seen := map[string]bool{}
 		for i, c := range items {
 			ip := joinIndex(p, i)
 			name, err := d.requiredString(c, ip)
 			if err != nil {
-				return nil, nil, err
+				return nil, err
 			}
 			// compose の仕様は depends_on の列の要素に重複を許さない（JSON Schema の uniqueItems）。
-			if _, dup := nodes[name]; dup {
-				return nil, nil, d.errorf(c, ip, "duplicate dependency %q", name)
+			if seen[name] {
+				return nil, d.errorf(c, ip, "duplicate dependency %q", name)
 			}
-			deps[name] = spec.ConditionStarted
-			nodes[name] = c
+			seen[name] = true
+			deps = append(deps, dependency{name: name, cond: spec.ConditionStarted, node: c})
 		}
 	case yaml.MappingNode:
 		es, err := d.mapping(n, p)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		for _, e := range es {
-			kp := joinKey(p, e.key)
-			cond, skip, err := d.dependencyCondition(e.value, kp)
+			cond, skipped, err := d.dependencyCondition(e.value, joinKey(p, e.key))
 			if err != nil {
-				return nil, nil, err
+				return nil, err
 			}
-			if skip {
-				continue
-			}
-			deps[e.key] = cond
-			nodes[e.key] = e.keyNode
+			deps = append(deps, dependency{name: e.key, cond: cond, skipped: skipped, node: e.keyNode})
 		}
 	default:
-		return nil, nil, d.errorf(n, p, "must be a sequence or a mapping")
+		return nil, d.errorf(n, p, "must be a sequence or a mapping")
 	}
-	if len(deps) == 0 {
-		return nil, nil, nil
-	}
-	return deps, nodes, nil
+	return deps, nil
 }
 
 // dependencyCondition は、depends_on のマップの形式の 1 要素の値から、起動を待つ条件を読む。
 // condition 以外のキー（restart、required など）は読み飛ばす。
-// skip が true なら、condition が service_completed_successfully であり、依存に含めない。
-func (d *decoder) dependencyCondition(n *yaml.Node, p string) (cond spec.Condition, skip bool, err error) {
+// skipped が true なら、condition が service_completed_successfully であり、依存に含めない。
+func (d *decoder) dependencyCondition(n *yaml.Node, p string) (cond spec.Condition, skipped bool, err error) {
 	es, err := d.mapping(n, p)
 	if err != nil {
 		return "", false, err
@@ -449,19 +454,22 @@ func (d *decoder) dependencyCondition(n *yaml.Node, p string) (cond spec.Conditi
 }
 
 // checkDependencies は、依存先のサービスが存在することと、依存が循環していないことを確かめる。
-// deps は、サービス名ごとに、依存するサービス名から depends_on の要素のノードへのマップである。
+// deps は、サービス名ごとの depends_on の要素である。
+// 依存先の存在は、依存に含めない要素（skipped）についても確かめる。循環は、依存に含める要素だけで探す。
 //
 // 探索はサービス名の昇順で行い、依存先もサービス名の昇順に辿る。同じ入力から同じメッセージが出るようにするためである。
-func (d *decoder) checkDependencies(svcs []Service, deps map[string]map[string]*yaml.Node) error {
-	byName := make(map[string]*Service, len(svcs))
-	for i := range svcs {
-		byName[svcs[i].Name] = &svcs[i]
-	}
+func (d *decoder) checkDependencies(svcs []Service, deps map[string][]dependency) error {
+	// edges は、サービス名ごとの、依存に含める要素をサービス名の昇順に並べたものである。
+	edges := make(map[string][]dependency, len(svcs))
 	for _, s := range svcs {
-		for _, dep := range slices.Sorted(maps.Keys(s.DependsOn)) {
-			if _, ok := byName[dep]; !ok {
-				return d.errorf(deps[s.Name][dep], joinKey("services."+s.Name+".depends_on", dep),
-					"depends on undefined service %q", dep)
+		sorted := slices.SortedFunc(slices.Values(deps[s.Name]), func(a, b dependency) int { return cmp.Compare(a.name, b.name) })
+		for _, dep := range sorted {
+			if _, ok := deps[dep.name]; !ok {
+				return d.errorf(dep.node, joinKey("services."+s.Name+".depends_on", dep.name),
+					"depends on undefined service %q", dep.name)
+			}
+			if !dep.skipped {
+				edges[s.Name] = append(edges[s.Name], dep)
 			}
 		}
 	}
@@ -479,16 +487,16 @@ func (d *decoder) checkDependencies(svcs []Service, deps map[string]map[string]*
 	visit = func(name string) error {
 		state[name] = visiting
 		stack = append(stack, name)
-		for _, dep := range slices.Sorted(maps.Keys(byName[name].DependsOn)) {
-			switch state[dep] {
+		for _, dep := range edges[name] {
+			switch state[dep.name] {
 			case visiting:
 				// stack の中の dep から現在のサービスまでと、dep に戻る辺が循環をなす。
-				start := slices.Index(stack, dep)
-				cycle := append(slices.Clone(stack[start:]), dep)
-				return d.errorf(deps[name][dep], joinKey("services."+name+".depends_on", dep),
+				start := slices.Index(stack, dep.name)
+				cycle := append(slices.Clone(stack[start:]), dep.name)
+				return d.errorf(dep.node, joinKey("services."+name+".depends_on", dep.name),
 					"dependency cycle: %s", strings.Join(cycle, " -> "))
 			case unvisited:
-				if err := visit(dep); err != nil {
+				if err := visit(dep.name); err != nil {
 					return err
 				}
 			}
@@ -565,13 +573,9 @@ func (d *decoder) healthTest(n *yaml.Node, p string) ([]string, error) {
 	default:
 		return nil, d.errorf(n, p, "must be a string or a sequence of strings")
 	}
-	test := make([]string, 0, len(r.Content))
-	for i, c := range r.Content {
-		s, err := d.requiredString(c, joinIndex(p, i))
-		if err != nil {
-			return nil, err
-		}
-		test = append(test, s)
+	test, err := d.stringSequence(n, p)
+	if err != nil {
+		return nil, err
 	}
 	if len(test) == 0 {
 		return nil, d.errorf(n, p, "must not be empty")
