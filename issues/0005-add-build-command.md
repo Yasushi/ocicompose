@@ -12,7 +12,7 @@
 
 - `0002`（完了 2026-11-17）: `services.json` を書き出すため。
 - `0003`（完了 2026-11-18）: compose ファイルを読むため。
-- `0004`（open）: イメージの取得と平坦化のため。
+- `0004`（完了 2026-11-18）: イメージの取得と平坦化のため。
 
 ## 目的
 
@@ -28,8 +28,8 @@ docs/design.md の「ホスト用 CLI」と「統合イメージの構造」の�
 - `cmd/ocicompose/main.go` の `run` は `version` だけを受け付ける。終了コードの定数は `exitOK`（0）と `exitUsage`（2）だけがある。
 - `internal/embedded.InitBinary(arch)` は、埋め込んだイメージ内用バイナリを返す。埋め込んでいなければ `embedded.ErrNotEmbedded` を返す。`go test` ではイメージ内用バイナリを埋め込まないので、テストでは常に `ErrNotEmbedded` になる。
 - `internal/version.String()` はバージョン文字列を返す。
-- 0003 で、`internal/compose.Load` が compose ファイルの値だけを表す `compose.Project` を返す予定である。イメージの設定との合成と、ヘルスチェックの既定値の適用は 0003 では行わず、この issue で行う。
-- 0004 で、`internal/image` の `Fetcher.Fetch` がイメージを取得し、`Flatten` がサービスのレイヤーを作る予定である。どちらも一時ファイルを呼び出し側が渡す作業ディレクトリの下に作り、作業ディレクトリの作成と削除は呼び出し側に任せる。
+- `internal/compose.Load` は、compose ファイルの値だけを表す `compose.Project` を返す。イメージの設定との合成と、ヘルスチェックの既定値の適用は 0003 では行っておらず、この issue で行う。
+- `internal/image` の `Fetcher.Fetch` がイメージを取得し、`Flatten` がサービスのレイヤーを作る。どちらも一時ファイルを、呼び出し側が渡す作業ディレクトリ（`Fetcher.WorkDir` と `Flatten` の `workDir`）の下にだけ作り、作業ディレクトリの作成と削除は呼び出し側に任せる。`Fetch` は、`docker-daemon:` の参照を `docker save --platform` で、接頭辞なしの参照をレジストリから、それぞれ作業ディレクトリの下の tar に書き出してから読む。
 - Docker Engine は、コンテナの設定のヘルスチェックの各項目（`Test`、`Interval`、`Timeout`、`StartPeriod`、`Retries` など）が空か 0 なら、イメージの `HEALTHCHECK` の値を使う（moby の `daemon/commit.go` の `merge`）。
 
 ## 設計方針
@@ -58,7 +58,7 @@ docs/design.md の「ホスト用 CLI」と「統合イメージの構造」の�
 8. 作業ディレクトリを消す。
 
 - SIGINT と SIGTERM は `signal.NotifyContext` で受け、取得と `docker` コマンドの実行に渡す `context.Context` をキャンセルする。キャンセルで処理が戻ったら、作業ディレクトリを消して終了コード 1 で終わる。
-- 作業ディレクトリは、統合イメージを書き出し終えるまで消さない。0004 の平坦化したレイヤーと `docker-daemon:` のイメージは、読み出すたびに作業ディレクトリの下のファイルを開くためである。
+- 作業ディレクトリは、統合イメージを書き出し終えるまで消さない。平坦化したレイヤーと、`docker-daemon:` と接頭辞なしの参照から取得したイメージは、読み出すたびに作業ディレクトリの下のファイルを開くためである。
 
 ### サービスの起動設定の合成
 
