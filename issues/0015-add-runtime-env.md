@@ -6,12 +6,12 @@
 - Model: Opus 5.5
 - Branch: feature/add-runtime-env
 - Polished: {YYYY-MM-DD}
-- Refreshed: 2026-11-18
+- Refreshed: 2026-11-20
 
 ## 前提となる issue
 
 - `0003`（完了 2026-11-18）: compose ファイルの解析に加えるため。
-- `0007`（open）: init がサービスに環境変数を渡すため。
+- `0007`（完了 2026-11-20）: init がサービスに環境変数を渡すため。
 - `0012`（open）: `env_file` 中の `=` を含まない行を値なしの変数として扱うかを確定させるため。
 
 ## 目的
@@ -27,6 +27,7 @@ docs/design.md の「起動時の環境変数」に従い、`environment` に値
 
 - 0003 の解析は、`environment` の値なしの変数を `compose.EnvVar` の `Value` が nil の要素として返す（リスト形式で `=` を含まない要素と、マップ形式で値が null の要素）。マップ形式の空文字列は、空文字列を指す `Value` になる。
 - 値なしの変数を `services.json` に記録する処理と、init が起動時に値を補う処理はない。
+- 0007 の init（`internal/supervisor/supervisor_linux.go`）は、サービスとヘルスチェックに `services.json` の `Env` だけを渡す（`HOME` がなければ、解決したユーザーのホームディレクトリを加える）。init のコンテナの環境変数は渡さない。
 
 ## 設計方針
 
