@@ -6,10 +6,11 @@
 - Model: Opus 5.5
 - Branch: feature/add-graceful-stop
 - Polished: {YYYY-MM-DD}
+- Refreshed: 2026-11-20
 
 ## 前提となる issue
 
-- `0007`（open）: 停止処理を持つ init を変えるため。
+- `0007`（完了 2026-11-20）: 停止処理を持つ init を変えるため。
 - `0009`（open）: 停止処理を E2E テストで確かめるため。
 
 ## 目的
@@ -22,7 +23,8 @@ docs/design.md の「停止」に従い、init の停止処理を試作から 3 
 
 ## 現状
 
-- 0007 で、試作の `shutdown`（`poc/ocicompose-poc/initproc_linux.go`）と同じ挙動を移している予定である。試作はテストコマンドにシグナルを送らず、SIGKILL までの待ち時間は 20 秒である。
+- 0007 で、停止処理を `internal/supervisor/supervisor_linux.go` の `shutdown` に実装した。テストコマンドにはシグナルを送らない。動いているサービスのプロセスグループに `services.json` の順に SIGTERM を送り、`stopTimeout`（20 秒）以内にすべて終わらなければ、残りに SIGKILL を送る。
+- 停止したときの終了コードは `stopExitCode` が決める。テストコマンドを指定していれば 128 + シグナル番号、指定していなければ 0 である。
 
 ## 設計方針
 
