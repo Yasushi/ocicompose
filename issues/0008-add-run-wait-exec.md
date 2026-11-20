@@ -2,7 +2,7 @@
 
 - Priority: High
 - Created: 2026-11-16
-- Completed: {YYYY-MM-DD}
+- Completed: 2026-11-20
 - Model: Opus 5.5
 - Branch: feature/add-run-wait-exec
 - Polished: 2026-11-20
@@ -186,3 +186,72 @@ macOS と Linux のどちらでも実行できる。
 - CHANGELOG.md の `## develop` の ADD に、イメージ内用バイナリの `run`、`wait`、`exec` サブコマンドを実装した旨のエントリがある。
 
 ## 解決方法
+
+`internal/runner` に `run`、`wait`、`exec` の本体を実装し、`cmd/ocicompose-init` のサブコマンドから呼ぶようにした。
+完了条件の単体テスト、`make check`、手元の Docker での手作業の確認は、すべて期待どおりの結果になった。
+
+### 変更内容
+
+- `internal/runner/runner.go`（ビルドタグなし）：引数の解析（`parseRunArgs`、`parseWaitArgs`、`parseExecArgs`）、準備完了を待つ処理（`waitReady`）、終了コードの決定（`exitCode`）、`HOME` の置き換え（`replaceHome`）、サービスの検索（`findService`）と、サブコマンドの入口 `Run`、`Wait`、`Exec` を置いた。
+- `internal/runner/runner_linux.go`：bounding set と ambient set の消去、`no_new_privs`、ユーザーの切り替え、`capset`、chroot、`syscall.Exec` を置いた。`prctl` と `capset` は `golang.org/x/sys/unix` のものを使い、`golang.org/x/sys` を `go.mod` の直接の依存にした。
+- `internal/runner/runner_other.go`（`!linux`）：`run` と `exec` を、`<サブコマンド> is only supported on linux` を出して終了コード 1 で終わらせる。
+- exec の `ENOENT` とそれ以外の処理の `ENOENT`（`services.json` がないなど）を区別するため、`syscall.Exec` のエラーを `ExecError` で包み、`exitCode` は `ExecError` の `ENOENT` だけを 127 にする。
+- `-h` と `--help` は、使い方を標準エラー出力に出して終了コード 0 で終わる。設計方針に記述がないので、`flag` の `ErrHelp` を引数の誤りとしない扱いにした。
+- `cmd/ocicompose-init/main.go`：`run`、`wait`、`exec` を振り分け、パッケージコメントと使い方の表示に加えた。
+- docs/design.md の「終了コード」の表の 126 と 127 の行を「`run` と `exec`」に変えた。CODEBASE.md の「コードの配置」の表と CHANGELOG.md の `## develop` の ADD を更新した。
+
+### 単体テスト
+
+`make check`（`go vet`、`golangci-lint run`、`go test -race ./...`）が通る。
+Linux 向けのファイルは macOS ではビルドされないので、`GOOS=linux golangci-lint run ./...` も実行し、指摘がないことを確かめた。
+Linux 上での `go test` は実行していない。
+
+### 手作業での確認
+
+確認に使った compose ファイルは次の 3 つで、`x-ocicompose` だけが異なる。
+
+```yaml
+x-ocicompose:
+  base: docker-daemon:debian:13
+  user: nobody          # user.yml。nouser.yml では行ごと省き、privileged.yml では privileged: true にする
+services:
+  db:
+    image: docker-daemon:debian:12
+    command: ["sleep", "infinity"]
+```
+
+`make build` の後、`./bin/ocicompose build -f <ファイル> -t ocicompose-0008:<名前> --load` で統合イメージを作り、`docker run --rm --entrypoint /.ocicompose/ocicompose ocicompose-0008:<名前> <サブコマンド>` で確かめた。
+
+| イメージ | 引数 | 結果 | 終了コード |
+|---|---|---|---|
+| user | `run --no-wait -- sh -c 'id; grep -E "^(CapEff\|CapBnd\|NoNewPrivs)" /proc/self/status'` | `uid=65534(nobody) gid=65534(nogroup)`、CapEff と CapBnd が `0000000000000000`、NoNewPrivs が 1 | 0 |
+| nouser | 同上 | `uid=0(root) gid=0(root)`、CapEff と CapBnd が `0000000000000000`、NoNewPrivs が 1 | 0 |
+| privileged | 同上 | `uid=0(root)`、CapEff と CapBnd が `00000000a80425fb`（Docker の既定のケーパビリティ）、NoNewPrivs が 0 | 0 |
+| user | `run --no-wait -- no-such-command` | `"no-such-command" in /: executable file not found in PATH` | 127 |
+| user | `run --no-wait -- ./missing.sh` | `exec ./missing.sh: no such file or directory` | 127 |
+| user | `run --timeout 1s -- true` | `services not ready after 1s` | 1 |
+| user | `wait --timeout 1s` | `services not ready after 1s` | 1 |
+| user | `run --` | `invalid arguments: no command specified` と使い方 | 2 |
+| user | `exec db ls /` | サービスの rootfs の `/`（`bin`、`boot`、`dev`、`etc` ほか）の一覧 | 0 |
+| user | `exec db cat /etc/debian_version` | `12.12`（runner の Debian 13 ではなく、サービスの Debian 12 の rootfs で動いている） | 0 |
+| user | `exec db sh -c 'id; pwd'` | `uid=0(root)`、作業ディレクトリは `/` | 0 |
+| user | `exec nope ls` | `unknown service nope` | 2 |
+| user | `exec db no-such` | `"no-such" in /svc/db: executable file not found in PATH` | 127 |
+| user | `docker run -w /tmp` で `run --no-wait -- sh -c 'echo HOME=$HOME; pwd'` | `HOME=/nonexistent`（Debian の nobody のホームディレクトリ）、作業ディレクトリは `/tmp` のまま | 0 |
+| nouser | `run --no-wait -- sh -c 'mount -t tmpfs none /mnt'` | `mount: /mnt: permission denied.`（uid 0 でもケーパビリティがない） | 32（mount の終了コード） |
+
+準備完了を待つ処理は、`--entrypoint sh` で起動し、1 秒後に `/run/ocicompose/ready` を作るバックグラウンドの処理と並べて確かめた。
+`wait --timeout 5s` は終了コード 0、続く `run --timeout 5s -- id -u` は `65534` を出して終了コード 0 で終わった。
+
+`exec db` の中では `/proc` が mount されていないので、`/proc/self/status` を読めない。
+サービスの rootfs への `/proc` の mount は init（0007）が行うので、この issue の範囲外である。
+
+### 実行環境
+
+- ホスト：macOS 26.6.2、arm64
+- Docker：Docker Desktop、クライアントとサーバーとも 29.9.3、カーネル 7.0.14-linuxkit（linux/arm64）
+- Go 1.27.4（darwin/arm64）、golangci-lint 2.15.0
+
+### PR とマージコミット
+
+未作成。
