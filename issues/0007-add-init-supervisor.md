@@ -12,7 +12,7 @@
 
 - `0002`（完了 2026-11-17）: `services.json` を読むため。
 - `0006`（完了 2026-11-20）: chroot 先のコマンドとユーザーを解決するため。
-- `0008`（open）: init はテストコマンドを `run --no-wait --` 経由で起動するため。`run` がなければ、完了条件のテストコマンドの終了コードを確かめられない。
+- `0008`（完了 2026-11-20）: init はテストコマンドを `run --no-wait --` 経由で起動するため。`run` がなければ、完了条件のテストコマンドの終了コードを確かめられない。
 
 ## 関連 issue
 
@@ -39,7 +39,7 @@ init がなければ、統合イメージでサービスもテストコマンド
 
 ### イメージ内用バイナリと統合イメージ
 
-- `cmd/ocicompose-init/main.go` の `run` は `version` だけを受け付け、それ以外のサブコマンドを `unknown command` として終了コード 2（`exitUsage`）で返す。
+- `cmd/ocicompose-init/main.go` の `run` は `run`、`wait`、`exec`、`version` を受け付け、それ以外のサブコマンド（`init` を含む）を `unknown command` として終了コード 2（`exitUsage`）で返す。`run`、`wait`、`exec` の本体は `internal/runner` にあり、`run` は `runner.Run(args[1:], stderr)` の戻り値を終了コードにする。
 - `internal/image/assemble.go` は、統合イメージの `Entrypoint` を `[spec.BinPath, "init", "--"]`（`/.ocicompose/ocicompose init --`）、`Cmd` を空、`User` を空（root）にする。`docker run <統合イメージ> ./it.sh` では、init は `init -- ./it.sh` の引数で起動する。
 - `internal/supervisor` は存在しない。CODEBASE.md の「コードの配置」は、`internal/supervisor` を実装に合わせて追加するとしている。docs/design.md の「リポジトリの構成」は、`internal/supervisor` を init の本体（Linux 専用）としている。
 
