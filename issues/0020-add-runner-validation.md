@@ -6,12 +6,12 @@
 - Model: Opus 5.5
 - Branch: feature/add-runner-validation
 - Polished: {YYYY-MM-DD}
-- Refreshed: 2026-11-18
+- Refreshed: 2026-11-20
 
 ## 前提となる issue
 
 - `0005`（完了 2026-11-18）: build に検査を加えるため。
-- `0006`（open）: runner の rootfs でユーザーを解決するため。
+- `0006`（完了 2026-11-20）: runner の rootfs でユーザーを解決するため。
 
 ## 目的
 
