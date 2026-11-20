@@ -6,10 +6,11 @@
 - Model: Opus 5.5
 - Branch: feature/add-run-wait-exec
 - Polished: {YYYY-MM-DD}
+- Refreshed: 2026-11-20
 
 ## 前提となる issue
 
-- `0006`（open）: コマンドとユーザーを解決するため。
+- `0006`（完了 2026-11-20）: コマンドとユーザーを解決するため。
 - `0007`（open）: init がテストコマンドを `run` 経由で実行し、`wait` が init の作る `/run/ocicompose/ready` を待つため。
 
 ## 目的
