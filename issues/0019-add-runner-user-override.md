@@ -10,7 +10,7 @@
 
 ## 前提となる issue
 
-- `0007`（open）: init がユーザーを決めるため。
+- `0007`（完了 2026-11-20）: init がユーザーを決めるため。
 - `0008`（完了 2026-11-20）: run がユーザーを読むため。
 
 ## 目的
@@ -24,7 +24,8 @@ Linux のホストでの利用に必要だが、uid を揃える runner イメ�
 
 ## 現状
 
-- 試作は `x-ocicompose.user` と runner イメージの `USER` だけでユーザーを決める。
+- build は、`services.json` の `runner.user` を `x-ocicompose.user` から、なければ runner イメージの `USER` から決める（`cmd/ocicompose/build.go`）。`run`（0008）は `runner.user` のユーザーでテストコマンドを実行する。
+- 0007 の init は、テストコマンドを `run --no-wait` 経由で起動する。ユーザーの決定と `/run/ocicompose/runner.json` の書き出しはしない。
 
 ## 設計方針
 
