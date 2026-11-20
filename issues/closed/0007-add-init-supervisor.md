@@ -308,3 +308,8 @@ redis が `/proc` を読めずにカーネルの検査に失敗したためと�
 
 `EACCES` に対する `--security-opt apparmor=unconfined` の案内は確かめていない。この環境では mount の失敗が `EPERM` になり、`EACCES` を起こせなかったためである。
 案内の文言の決定は `TestMountHint` で確かめた。
+
+### PR とマージコミット
+
+- PR：https://github.com/Yasushi/ocicompose/pull/10
+- マージコミット：`f915baa`（`main` への squash merge）
