@@ -39,6 +39,7 @@ docker compose と同じ解決順にするための変更である。`docker-dae
 
 - 単体テスト：`--pull` の値の解析。
 - E2E テスト：ローカルにだけあるタグを `missing` で解決できること、`never` でローカルにないとエラーになること、アーキテクチャの不一致のエラー。
+- E2E テスト：0009 の `examples/mysql-redis` を `--pull always` でビルドする場合を加える。既定の `missing` では、手元の Docker にイメージがあるとレジストリから取得する経路（Docker Hub の接続先を `registry-1.docker.io` に書き換える処理を含む）を通らなくなるためである。既定の `missing` のビルドもそのまま残す（0009 の polish での判断）。
 
 ## 完了条件
 
