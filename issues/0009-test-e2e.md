@@ -17,7 +17,7 @@
 ## 関連 issue
 
 - `0001`（pending）: CI を使うと判断した時点で、この E2E テストを CI に組み込む。もう一方のアーキテクチャでの確認も、そのときに行う。
-- `0010`、`0015`、`0017`: 停止処理、`docker run -e` で渡す値、`--bake-binds` の確認を、それぞれの issue でこの E2E テストに加える。
+- `0010`（open）、`0015`（open）、`0017`（open）: 停止処理、`docker run -e` で渡す値、`--bake-binds` の確認を、それぞれの issue でこの E2E テストに加える。
 - `0014`（open）: `healthcheck.retries` の確認を、この E2E テストに加える。
 - `0018`（open）: `--pull` の確認を、この E2E テストに加える。既定の `--pull missing` では、手元の Docker にイメージがあるとレジストリから取得する経路を通らなくなるので、0018 で `--pull always` でビルドする場合も加える。この issue の `docker-daemon:` の書き方は、0018 のあとも残す。
 
@@ -40,6 +40,7 @@ init と `run` の動作は、Linux のコンテナの中でしか確かめら�
 - `examples/` と E2E テストは存在しない。Makefile に `e2e` ターゲットはない。
 - `make check` の `go test -race ./...` は、Docker を使うテストを含まない。
 - `.golangci.yml` は、ビルドタグを指定していない（`run.build-tags` がない）。
+- init（`internal/supervisor`）は、ログを `[ocicompose] ` を先頭に付けて標準エラー出力に書き、サービスの出力を `<サービス名を 8 文字に左詰めしたもの>| ` を先頭に付けて標準出力に書く。テストコマンドの標準出力と標準エラー出力は、init のものをそのまま使う。
 - `internal/compose` は、`healthcheck` の `retries` などの未対応のキーを、警告もエラーもなしに読み飛ばす。警告は 0011 で加える。
 - docs/design.md の「サンプル」は、`examples/runner-debian/Dockerfile` の内容を定めている。Debian 13（`debian:13-slim`）に `ca-certificates`、`default-mysql-client`、`redis-tools` を入れ、uid 1000 のユーザー `runner` を作り、`USER runner` と `WORKDIR /work` を設定する。
 - docs/design.md の「実装時に確かめる事項」は、Debian の `default-mysql-client`（MariaDB のクライアント）が MySQL 8.0 の既定の認証方式 `caching_sha2_password` で接続できるかを、実装時に確かめるとしている。
@@ -116,7 +117,7 @@ init と `run` の動作は、Linux のコンテナの中でしか確かめら�
 - `e2e/testdata/fallback/compose.yml` に、`busybox` のサービスを 1 つ置く。コマンドは `sleep 3600` で、ヘルスチェックは書かない。`x-ocicompose.base` には、`examples/mysql-redis/compose.yml` と同じく `docker-daemon:ocicompose-e2e/runner-debian:latest` を書く。
 - `--cap-add SYS_ADMIN` を付けずに起動し、テストコマンド `true` で、次を確かめる。
   - 終了コード 0 で終わる。
-  - init のログに、代替モードに切り替えた旨と、`--cap-add SYS_ADMIN` の案内が出る。
+  - init のログに、代替モードに切り替えた旨（`falling back to device nodes without /proc and /sys`）と、`--cap-add SYS_ADMIN` の案内（`add --cap-add SYS_ADMIN to docker run`）が出る。
 - 別のコンテナを、同じく `--cap-add SYS_ADMIN` なしで、テストコマンドなしで起動し、`docker exec <コンテナ> /.ocicompose/ocicompose exec <サービス名> ls /dev` で `null`、`zero`、`urandom` があることを確かめる。
 
 ### 文書
