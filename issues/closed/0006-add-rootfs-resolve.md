@@ -2,7 +2,7 @@
 
 - Priority: High
 - Created: 2026-11-16
-- Completed: {YYYY-MM-DD}
+- Completed: 2026-11-20
 - Model: Opus 5.5
 - Branch: feature/add-rootfs-resolve
 - Polished: 2026-11-18
@@ -184,3 +184,31 @@ rootfs の断片は、各テストの中で `t.TempDir()` の下にファイル�
 - `CHANGELOG.md` の `## develop` の ADD に、chroot 先の rootfs での PATH とユーザーの解決を `internal/rootfs` に実装した旨のエントリがある。
 
 ## 解決方法
+
+`internal/rootfs` に、設計方針のとおり `ErrNotFound`、`User`、`Resolve`、`LookPath`、`LookupUser`、`ParseUser` を実装した。
+Linux 固有の型とビルドタグは使っていない。
+
+### 変更したファイル
+
+- `internal/rootfs/rootfs.go`：`ErrNotFound`、`Resolve`、`LookPath`。既定の PATH は公開しない定数 `defaultPath` に置いた。
+- `internal/rootfs/user.go`：`User`、`LookupUser`、`ParseUser`。`/etc/passwd` と `/etc/group` の各行は、末尾の `\r` を除いてから照合する。
+- `internal/rootfs/rootfs_test.go`、`internal/rootfs/user_test.go`：テスト方針の各項目の単体テスト。テスト方針にない次の場合も確かめている。
+  - シンボリックリンクを 40 回までたどれ、41 回目でエラーになる。
+  - CRLF の改行の行を照合できる。
+  - 補助グループの照合に使った `/etc/group` の行の gid が数値でない場合に、エラーになる。
+  - `/etc/passwd` がディレクトリで読めない場合に、エラーになる。
+  - 空のコマンド名のエラーが `ErrNotFound` を満たさない。
+- `CODEBASE.md`：「コードの配置」の表に `internal/rootfs/` を加えた。
+- `CHANGELOG.md`：`## develop` の ADD にエントリを加えた。
+
+テストデータの `/etc/passwd` の形式の文字列は gosec の G101 に該当するため、理由を書いた `nolint` を付けた。
+
+### 検証
+
+`make check`（`go vet`、`golangci-lint run`、`go test -race ./...`）が通った。
+実行した環境は macOS（Darwin arm64）である。Linux では実行していない。
+
+### コミットと PR
+
+- 実装のコミット：`0a8bc41`（ブランチ `feature/add-rootfs-resolve`）
+- PR とマージコミット：未作成

@@ -104,6 +104,7 @@ docs/design.md の「リポジトリの構成」にあるほかのパッケー�
 | `internal/compose/` | compose ファイルの解析。compose ファイルに書かれた値だけを表し、イメージの設定との合成は行わない |
 | `internal/image/` | イメージの取得、サービスのイメージの 1 枚のレイヤーへの平坦化、統合イメージの組み立て。一時ファイルは、呼び出し側が渡す作業ディレクトリの下にだけ作る |
 | `internal/spec/` | 統合イメージの起動設定 `services.json` の型と読み書き、統合イメージの中のパスの定数。ホスト用 CLI とイメージ内用バイナリで共有する |
+| `internal/rootfs/` | chroot 先の rootfs を起点にした、シンボリックリンクの解決、PATH の探索、ユーザーの解決。chroot する前のプロセスが使う。rootfs の中のファイルだけを読み、Linux 固有の型を使わない |
 | `docs/` | 設計書などの文書 |
 | `issues/` | issue の Markdown ファイル。運用は issues-workflow スキルに従う |
 
