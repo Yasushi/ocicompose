@@ -254,4 +254,5 @@ services:
 
 ### PR とマージコミット
 
-未作成。
+- PR：https://github.com/Yasushi/ocicompose/pull/9
+- マージコミット：`0e5b09a`（`main` への squash merge）
