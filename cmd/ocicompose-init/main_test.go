@@ -25,6 +25,14 @@ func TestRun(t *testing.T) {
 		{name: "引数なし", args: nil, wantCode: exitUsage, wantStderr: "Usage:"},
 		// ヘルプの要求は、使い方を標準出力に出して正常終了する。
 		{name: "ヘルプ", args: []string{"--help"}, wantCode: exitOK, wantStdout: "Usage:"},
+		// run、wait、exec の引数の誤りは、終了コード 2 で終わる。OS に依存せず、services.json も読まない。
+		{name: "run にコマンドなし", args: []string{"run", "--"}, wantCode: exitUsage, wantStderr: "ocicompose run: invalid arguments: no command specified"},
+		{name: "run に解析できない --timeout", args: []string{"run", "--timeout", "soon", "--", "true"}, wantCode: exitUsage, wantStderr: "ocicompose run: invalid arguments"},
+		{name: "run に 0s の --timeout", args: []string{"run", "--timeout", "0s", "--", "true"}, wantCode: exitUsage, wantStderr: "--timeout must be positive"},
+		{name: "wait に余分な引数", args: []string{"wait", "extra"}, wantCode: exitUsage, wantStderr: "ocicompose wait: invalid arguments: unexpected arguments"},
+		{name: "wait に負の --timeout", args: []string{"wait", "--timeout", "-1s"}, wantCode: exitUsage, wantStderr: "--timeout must be positive"},
+		{name: "exec に引数なし", args: []string{"exec"}, wantCode: exitUsage, wantStderr: "ocicompose exec: invalid arguments"},
+		{name: "exec にコマンドなし", args: []string{"exec", "db"}, wantCode: exitUsage, wantStderr: "ocicompose exec: invalid arguments"},
 		// 未知のサブコマンドは、引数の誤りとして終了コード 2 で終わる。
 		{name: "未知のサブコマンド", args: []string{"nope"}, wantCode: exitUsage, wantStderr: "unknown command"},
 	}
