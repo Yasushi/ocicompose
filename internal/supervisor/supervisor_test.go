@@ -1,0 +1,580 @@
+package supervisor
+
+import (
+	"bytes"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/Yasushi/ocicompose/internal/spec"
+)
+
+// TestParseArgs は、init の引数から先頭の -- を 1 つだけ取り除いてテストコマンドを取り出すことを確かめる。
+func TestParseArgs(t *testing.T) {
+	cases := []struct {
+		name string
+		args []string
+		want []string
+	}{
+		// 引数がなければ、テストコマンドはない。
+		{name: "引数なし", args: nil, want: nil},
+		// -- だけなら、テストコマンドはない。
+		{name: "-- だけ", args: []string{"--"}, want: nil},
+		// 先頭の -- を取り除き、残りをテストコマンドとする。
+		{name: "-- の後にコマンド", args: []string{"--", "./it.sh", "-v"}, want: []string{"./it.sh", "-v"}},
+		// -- がなくても、すべてをテストコマンドとする。init はオプションを受け付けない。
+		{name: "-- なし", args: []string{"./it.sh", "-v"}, want: []string{"./it.sh", "-v"}},
+		// 取り除く -- は 1 つだけで、2 つ目の -- はテストコマンドの一部である。
+		{name: "-- が 2 つ", args: []string{"--", "--", "x"}, want: []string{"--", "x"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := parseArgs(tc.args)
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("テストコマンドが %q、期待値は %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestParseReadyTimeout は、OCICOMPOSE_READY_TIMEOUT の値から準備完了を待つ時間を決める規則を確かめる。
+func TestParseReadyTimeout(t *testing.T) {
+	cases := []struct {
+		name    string
+		value   string
+		want    time.Duration
+		wantErr bool
+	}{
+		// 未設定は os.Getenv が空文字列を返すので、空文字列と同じく既定の 180 秒になる。
+		{name: "空文字列", value: "", want: 180 * time.Second},
+		// time.ParseDuration の形式で指定できる。
+		{name: "3m", value: "3m", want: 3 * time.Minute},
+		{name: "5s", value: "5s", want: 5 * time.Second},
+		// 解析できない値は誤りである。単位のない数も time.ParseDuration は受け付けない。
+		{name: "解析できない値", value: "soon", wantErr: true},
+		{name: "単位のない数", value: "180", wantErr: true},
+		// 0 と負の値は、待たずに失敗することになるので誤りである。
+		{name: "0s", value: "0s", wantErr: true},
+		{name: "負の値", value: "-1s", wantErr: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := parseReadyTimeout(tc.value)
+			if tc.wantErr {
+				if !errors.Is(err, errUsage) {
+					t.Fatalf("errUsage を包んだエラーを期待したが、%v が返った", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("予期しないエラー: %v", err)
+			}
+			if got != tc.want {
+				t.Errorf("待ち時間が %s、期待値は %s", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestRunReadyTimeoutError は、OCICOMPOSE_READY_TIMEOUT の誤りで、OS に関係なく終了コード 2 になることを確かめる。
+// 誤りは services.json を読む前に検出するので、統合イメージの外でも確かめられる。
+func TestRunReadyTimeoutError(t *testing.T) {
+	t.Setenv(ReadyTimeoutEnv, "0s")
+	var stdout, stderr bytes.Buffer
+	code := Run([]string{"--"}, &stdout, &stderr)
+	if code != ExitUsage {
+		t.Errorf("終了コードが %d、期待値は %d", code, ExitUsage)
+	}
+	if !strings.HasPrefix(stderr.String(), logPrefix) || !strings.Contains(stderr.String(), ReadyTimeoutEnv) {
+		t.Errorf("ログに接頭辞と環境変数の名前が含まれていない: %q", stderr.String())
+	}
+	if stdout.Len() != 0 {
+		t.Errorf("標準出力が空であることを期待したが、%q が出力された", stdout.String())
+	}
+}
+
+// svc は、名前と依存だけを持つサービスを作る。テストの表を短く書くための補助である。
+func svc(name string, deps map[string]spec.Condition) spec.Service {
+	return spec.Service{Name: name, DependsOn: deps}
+}
+
+// TestCheckDeps は、依存の検査がサービス名の重複、依存先がない依存、循環する依存をエラーにすることを確かめる。
+func TestCheckDeps(t *testing.T) {
+	cases := []struct {
+		name     string
+		services []spec.Service
+		wantErr  string // 空なら成功を期待する
+	}{
+		// 依存のないサービスと、正しい依存の連なりは通る。
+		{
+			name: "正しい依存",
+			services: []spec.Service{
+				svc("db", nil),
+				svc("cache", nil),
+				svc("app", map[string]spec.Condition{"db": spec.ConditionHealthy, "cache": spec.ConditionStarted}),
+			},
+		},
+		// サービスがなくても通る。
+		{name: "サービスなし", services: nil},
+		// 依存先が存在しなければ、依存する側と依存先の名前を含むエラーにする。
+		{
+			name:     "依存先がない",
+			services: []spec.Service{svc("app", map[string]spec.Condition{"db": spec.ConditionHealthy})},
+			wantErr:  "service app depends on unknown service db",
+		},
+		// 自分自身への依存は循環である。
+		{
+			name:     "自己参照",
+			services: []spec.Service{svc("a", map[string]spec.Condition{"a": spec.ConditionStarted})},
+			wantErr:  "dependency cycle: a -> a",
+		},
+		// 3 つのサービスの循環は、services の順に深さ優先でたどった経路で示す。
+		{
+			name: "3 つのサービスの循環",
+			services: []spec.Service{
+				svc("a", map[string]spec.Condition{"b": spec.ConditionStarted}),
+				svc("b", map[string]spec.Condition{"c": spec.ConditionHealthy}),
+				svc("c", map[string]spec.Condition{"a": spec.ConditionStarted}),
+			},
+			wantErr: "dependency cycle: a -> b -> c -> a",
+		},
+		// 循環に入る前の経路は、エラーに含めない。
+		{
+			name: "循環の手前の経路",
+			services: []spec.Service{
+				svc("app", map[string]spec.Condition{"x": spec.ConditionStarted}),
+				svc("x", map[string]spec.Condition{"y": spec.ConditionStarted}),
+				svc("y", map[string]spec.Condition{"x": spec.ConditionStarted}),
+			},
+			wantErr: "dependency cycle: x -> y -> x",
+		},
+		// 同じ名前のサービスが 2 つあると、状態を名前で引けないので誤りにする。
+		{
+			name:     "サービス名の重複",
+			services: []spec.Service{svc("db", nil), svc("db", nil)},
+			wantErr:  "duplicate service name db",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := checkDeps(tc.services)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("予期しないエラー: %v", err)
+				}
+				return
+			}
+			if err == nil || err.Error() != tc.wantErr {
+				t.Errorf("エラーが %v、期待値は %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+// set は、名前の並びから集合を作る。
+func set(names ...string) map[string]bool {
+	m := make(map[string]bool, len(names))
+	for _, n := range names {
+		m[n] = true
+	}
+	return m
+}
+
+// TestStartable は、起動済みと healthy の集合から、起動できるサービスを services の順に選ぶことを確かめる。
+func TestStartable(t *testing.T) {
+	services := []spec.Service{
+		// web は、db の healthy と cache の起動の両方を待つ。複数の依存の例である。
+		svc("web", map[string]spec.Condition{"db": spec.ConditionHealthy, "cache": spec.ConditionStarted}),
+		// db は依存がない。
+		svc("db", nil),
+		// worker は cache の起動を待つ。service_started の依存の例である。
+		svc("worker", map[string]spec.Condition{"cache": spec.ConditionStarted}),
+		// cache は依存がない。
+		svc("cache", nil),
+		// migrate は db の healthy を待つ。service_healthy の依存の例である。
+		svc("migrate", map[string]spec.Condition{"db": spec.ConditionHealthy}),
+	}
+	// 起動の進み方に沿って、起動済みと healthy の集合を順に変える。
+	steps := []struct {
+		name    string
+		started map[string]bool
+		healthy map[string]bool
+		want    []string
+	}{
+		// 最初は依存のないサービスだけを、services の順に選ぶ。
+		{name: "初期状態", started: set(), healthy: set(), want: []string{"db", "cache"}},
+		// cache を起動すると、service_started で待つ worker を選ぶ。起動済みの db と cache は再び選ばない。
+		// web は db の healthy も待つので、まだ選ばない。
+		{name: "db と cache を起動", started: set("db", "cache"), healthy: set(), want: []string{"worker"}},
+		// cache だけが healthy でも、web と migrate が待つのは db の healthy なので、何も選ばない。
+		{name: "cache が healthy", started: set("db", "cache", "worker"), healthy: set("cache", "worker"), want: nil},
+		// db が healthy になると、web と migrate を services の順に選ぶ。
+		{name: "db が healthy", started: set("db", "cache", "worker"), healthy: set("db", "cache", "worker"), want: []string{"web", "migrate"}},
+		// すべて起動済みなら、何も選ばない。
+		{name: "すべて起動済み", started: set("web", "db", "worker", "cache", "migrate"), healthy: set("db", "cache"), want: nil},
+	}
+	for _, tc := range steps {
+		t.Run(tc.name, func(t *testing.T) {
+			got := startable(services, tc.started, tc.healthy)
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("選んだサービスが %q、期待値は %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestHosts は、コンテナの /etc/hosts に追記する内容と、サービスの rootfs の /etc/hosts の内容を確かめる。
+func TestHosts(t *testing.T) {
+	// 行に並べるサービス名は、services.json の順である。
+	names := serviceNames([]spec.Service{svc("db", nil), svc("cache", nil)})
+	if !slices.Equal(names, []string{"db", "cache"}) {
+		t.Fatalf("サービス名の並びが %q", names)
+	}
+	line := containerHostsLine(names)
+	if line != "127.0.0.1\tdb cache" {
+		t.Errorf("コンテナの /etc/hosts に追記する行が %q", line)
+	}
+	if got := containerHostsLine(nil); got != "" {
+		t.Errorf("サービスがないときの行が %q、空文字列を期待した", got)
+	}
+
+	cases := []struct {
+		name    string
+		current string
+		want    string
+	}{
+		// Docker が書いた /etc/hosts の末尾に、1 行を追記する。
+		{name: "追記する", current: "127.0.0.1\tlocalhost\n172.17.0.2\tabc\n", want: "127.0.0.1\tdb cache\n"},
+		// 末尾に改行がなければ、先に改行を書く。
+		{name: "末尾に改行がない", current: "127.0.0.1\tlocalhost", want: "\n127.0.0.1\tdb cache\n"},
+		// 空のファイルには、その行だけを書く。
+		{name: "空のファイル", current: "", want: "127.0.0.1\tdb cache\n"},
+		// 同じ行がすでにあれば、追記しない。docker restart で init が再び動いた場合である。
+		{name: "同じ行がある", current: "127.0.0.1\tlocalhost\n127.0.0.1\tdb cache\n", want: ""},
+		// 最後の行が改行なしで同じ行でも、追記しない。
+		{name: "改行のない同じ行がある", current: "127.0.0.1\tlocalhost\n127.0.0.1\tdb cache", want: ""},
+		// サービス名の一部だけが一致する行は、同じ行ではない。
+		{name: "一部だけ一致する行", current: "127.0.0.1\tdb\n", want: "127.0.0.1\tdb cache\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := hostsAppendix([]byte(tc.current), line); got != tc.want {
+				t.Errorf("追記する内容が %q、期待値は %q", got, tc.want)
+			}
+		})
+	}
+
+	want := "127.0.0.1\tlocalhost db cache\n::1\tlocalhost ip6-localhost ip6-loopback\n"
+	if got := serviceHosts(names); got != want {
+		t.Errorf("サービスの /etc/hosts が %q、期待値は %q", got, want)
+	}
+}
+
+// TestStatusExitCode は、プロセスの終了ステータスから終了コードへの変換を確かめる。
+// WaitStatus の値は、Linux と macOS で共通の表現（終了コードは 8 ビット左にずらした値、シグナルは下位 7 ビット）で作る。
+func TestStatusExitCode(t *testing.T) {
+	cases := []struct {
+		name string
+		ws   syscall.WaitStatus
+		want int
+	}{
+		// 通常の終了は、その終了コードを返す。
+		{name: "終了コード 0", ws: syscall.WaitStatus(0), want: 0},
+		{name: "終了コード 3", ws: syscall.WaitStatus(3 << 8), want: 3},
+		{name: "終了コード 255", ws: syscall.WaitStatus(255 << 8), want: 255},
+		// シグナルによる終了は、128 + シグナル番号を返す。
+		{name: "SIGTERM", ws: syscall.WaitStatus(syscall.SIGTERM), want: 143},
+		{name: "SIGKILL", ws: syscall.WaitStatus(syscall.SIGKILL), want: 137},
+		// コアダンプのビットが立っていても、シグナル番号だけを使う。
+		{name: "SIGSEGV でコアダンプ", ws: syscall.WaitStatus(0x80 | syscall.SIGSEGV), want: 128 + int(syscall.SIGSEGV)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := statusExitCode(tc.ws); got != tc.want {
+				t.Errorf("終了コードが %d、期待値は %d", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestStopExitCode は、SIGTERM か SIGINT で停止したときの終了コードを確かめる。
+// テストコマンドを指定したかどうかだけで決まり、準備完了の前か、テストコマンドの実行中かには依らない。
+func TestStopExitCode(t *testing.T) {
+	cases := []struct {
+		name       string
+		hasCommand bool
+		sig        syscall.Signal
+		want       int
+	}{
+		// テストコマンドを指定していれば、準備完了の前でもテストコマンドの実行中でも、128 + シグナル番号を返す。
+		// テストが終わっていないのに docker run が 0 で終わらないようにするためである。
+		{name: "テストコマンドあり SIGTERM", hasCommand: true, sig: syscall.SIGTERM, want: 143},
+		{name: "テストコマンドあり SIGINT", hasCommand: true, sig: syscall.SIGINT, want: 130},
+		// テストコマンドを指定していなければ、docker stop は通常の終わり方なので 0 を返す。
+		{name: "テストコマンドなし SIGTERM", hasCommand: false, sig: syscall.SIGTERM, want: 0},
+		{name: "テストコマンドなし SIGINT", hasCommand: false, sig: syscall.SIGINT, want: 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := stopExitCode(tc.hasCommand, tc.sig); got != tc.want {
+				t.Errorf("終了コードが %d、期待値は %d", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestSignalName は、停止のログに出すシグナルの名前を確かめる。
+func TestSignalName(t *testing.T) {
+	cases := map[syscall.Signal]string{
+		syscall.SIGTERM: "SIGTERM",
+		syscall.SIGINT:  "SIGINT",
+		syscall.SIGHUP:  "signal 1", // 停止に使わないシグナルは番号で示す
+	}
+	for sig, want := range cases {
+		if got := signalName(sig); got != want {
+			t.Errorf("シグナル %d の名前が %q、期待値は %q", int(sig), got, want)
+		}
+	}
+}
+
+// TestOutputPrefix は、サービス名を 8 文字に左詰めした接頭辞を確かめる。
+func TestOutputPrefix(t *testing.T) {
+	cases := map[string]string{
+		"db":         "db      | ",
+		"12345678":   "12345678| ",
+		"longername": "longername| ", // 8 文字より長い名前は切り詰めない
+	}
+	for name, want := range cases {
+		if got := outputPrefix(name); got != want {
+			t.Errorf("%s の接頭辞が %q、期待値は %q", name, got, want)
+		}
+	}
+}
+
+// recordingWriter は、Write の呼び出しごとに書かれた内容を記録する。
+// 1 行が 1 回の Write で書かれることを確かめるために使う。
+type recordingWriter struct {
+	writes []string
+}
+
+// Write は、p を 1 回分の書き込みとして記録する。
+func (w *recordingWriter) Write(p []byte) (int, error) {
+	w.writes = append(w.writes, string(p))
+	return len(p), nil
+}
+
+// TestCopyLines は、サービスの出力の各行に接頭辞を付けて、1 行ずつ書くことを確かめる。
+func TestCopyLines(t *testing.T) {
+	const maxLen = 16 // bufio.Reader の最小の大きさ
+	cases := []struct {
+		name  string
+		input string
+		want  []string
+	}{
+		// 複数行は、行ごとに接頭辞を付けて 1 回ずつ書く。
+		{name: "複数行", input: "a\nbb\n", want: []string{"p| a\n", "p| bb\n"}},
+		// 最後の行に改行がなければ、改行を補う。
+		{name: "最後の行に改行がない", input: "a\nlast", want: []string{"p| a\n", "p| last\n"}},
+		// 空の行も 1 行として書く。
+		{name: "空の行", input: "\n", want: []string{"p| \n"}},
+		// 入力が空なら、何も書かない。
+		{name: "空の入力", input: "", want: nil},
+		// maxLen バイトを超える行は、maxLen バイトごとに分けて別の行として書く。
+		{
+			name:  "長い行",
+			input: strings.Repeat("x", 40) + "\n",
+			want:  []string{"p| " + strings.Repeat("x", 16) + "\n", "p| " + strings.Repeat("x", 16) + "\n", "p| " + strings.Repeat("x", 8) + "\n"},
+		},
+		// 改行を含めて maxLen バイトの行は、分けずに書く。
+		{
+			name:  "改行を含めて maxLen バイトの行",
+			input: strings.Repeat("y", 15) + "\n",
+			want:  []string{"p| " + strings.Repeat("y", 15) + "\n"},
+		},
+		// 改行を除いて maxLen バイトの行は、maxLen バイトで分けた後に、残りの改行だけの空の行を書かない。
+		{
+			name:  "改行を除いて maxLen バイトの行",
+			input: strings.Repeat("z", 16) + "\nnext\n",
+			want:  []string{"p| " + strings.Repeat("z", 16) + "\n", "p| next\n"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var w recordingWriter
+			var mu sync.Mutex
+			if err := copyLines(&w, &mu, "p| ", strings.NewReader(tc.input), maxLen); err != nil {
+				t.Fatalf("予期しないエラー: %v", err)
+			}
+			if !slices.Equal(w.writes, tc.want) {
+				t.Errorf("書き込みが %q、期待値は %q", w.writes, tc.want)
+			}
+		})
+	}
+}
+
+// TestWithHome は、サービスの環境変数に HOME がないときだけ、ユーザーのホームディレクトリを加えることを確かめる。
+func TestWithHome(t *testing.T) {
+	cases := []struct {
+		name string
+		env  []string
+		home string
+		want []string
+	}{
+		// HOME がなければ、末尾に加える。
+		{name: "HOME がない", env: []string{"PATH=/bin"}, home: "/var/lib/mysql", want: []string{"PATH=/bin", "HOME=/var/lib/mysql"}},
+		// HOME があれば、イメージか compose の値を優先して変えない。
+		{name: "HOME がある", env: []string{"HOME=/data"}, home: "/root", want: []string{"HOME=/data"}},
+		// ホームディレクトリが空なら、加えない。
+		{name: "ホームディレクトリが空", env: []string{"PATH=/bin"}, home: "", want: []string{"PATH=/bin"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := withHome(tc.env, tc.home); !slices.Equal(got, tc.want) {
+				t.Errorf("環境変数が %q、期待値は %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestMountHint は、mount の失敗の errno から、docker run に付けるオプションの案内を決めることを確かめる。
+func TestMountHint(t *testing.T) {
+	if got := mountHint(syscall.EPERM); !strings.Contains(got, "--cap-add SYS_ADMIN") {
+		t.Errorf("EPERM の案内が %q", got)
+	}
+	if got := mountHint(syscall.EACCES); !strings.Contains(got, "--security-opt apparmor=unconfined") {
+		t.Errorf("EACCES の案内が %q", got)
+	}
+	if got := mountHint(syscall.ENOENT); got != "" {
+		t.Errorf("ENOENT の案内が %q、空文字列を期待した", got)
+	}
+}
+
+// TestEnsureDir は、rootfs の中のディレクトリを、シンボリックリンクで rootfs の外に出ずに用意することを確かめる。
+func TestEnsureDir(t *testing.T) {
+	outside := t.TempDir()
+	root := t.TempDir()
+
+	// 存在しないディレクトリは作り、umask に関係なく指定の権限にする。
+	host, err := ensureDir(root, "/tmp", fs.ModeSticky|0o777)
+	if err != nil {
+		t.Fatalf("予期しないエラー: %v", err)
+	}
+	if host != filepath.Join(root, "tmp") {
+		t.Errorf("返したパスが %s", host)
+	}
+	fi, err := os.Stat(host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode()&(fs.ModeSticky|fs.ModePerm) != fs.ModeSticky|0o777 {
+		t.Errorf("権限が %s、1777 を期待した", fi.Mode())
+	}
+
+	// すでにあるディレクトリは、そのまま使う。
+	if _, err = ensureDir(root, "/tmp", 0o755); err != nil {
+		t.Errorf("既存のディレクトリでエラー: %v", err)
+	}
+
+	// 親のディレクトリが絶対パスのシンボリックリンクなら、rootfs の中で解決する。
+	// ホストの側でたどると outside（rootfs の外）に作ってしまう。
+	if err = os.Mkdir(filepath.Join(root, "real"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Symlink("/real", filepath.Join(root, "link")); err != nil {
+		t.Fatal(err)
+	}
+	host, err = ensureDir(root, "/link/sub", 0o755)
+	if err != nil {
+		t.Fatalf("予期しないエラー: %v", err)
+	}
+	if host != filepath.Join(root, "real", "sub") {
+		t.Errorf("親のシンボリックリンクを rootfs の中で解決していない: %s", host)
+	}
+
+	// 最後の要素が rootfs の中のディレクトリを指すシンボリックリンクなら、その先を使う。
+	if err = os.Symlink("/real", filepath.Join(root, "dev")); err != nil {
+		t.Fatal(err)
+	}
+	host, err = ensureDir(root, "/dev", 0o755)
+	if err != nil {
+		t.Fatalf("予期しないエラー: %v", err)
+	}
+	if host != filepath.Join(root, "real") {
+		t.Errorf("最後の要素のシンボリックリンクを rootfs の中で解決していない: %s", host)
+	}
+
+	// 最後の要素が自分自身を指すシンボリックリンク（/proc が /proc を指す）なら、リンクを消してディレクトリを作る。
+	// ホストの側でたどると、コンテナの /proc に mount してしまう。
+	if err = os.Symlink("/proc", filepath.Join(root, "proc")); err != nil {
+		t.Fatal(err)
+	}
+	host, err = ensureDir(root, "/proc", 0o755)
+	if err != nil {
+		t.Fatalf("予期しないエラー: %v", err)
+	}
+	fi, err = os.Lstat(host)
+	if err != nil || !fi.IsDir() || host != filepath.Join(root, "proc") {
+		t.Errorf("循環するシンボリックリンクをディレクトリに置き換えていない: %s %v", host, err)
+	}
+
+	// 存在しない先を指すシンボリックリンクも、リンクを消してディレクトリを作る。rootfs の外には何も作らない。
+	if err = os.Symlink(filepath.Join(outside, "sys"), filepath.Join(root, "sys")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = ensureDir(root, "/sys", 0o755); err != nil {
+		t.Fatalf("予期しないエラー: %v", err)
+	}
+	if _, err = os.Lstat(filepath.Join(outside, "sys")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("rootfs の外にディレクトリを作った: %v", err)
+	}
+
+	// ディレクトリでないファイルは、エラーにする。
+	if err = os.WriteFile(filepath.Join(root, "file"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = ensureDir(root, "/file", 0o755); err == nil {
+		t.Error("ディレクトリでないファイルでエラーにならなかった")
+	}
+}
+
+// TestReplaceFile は、rootfs の中のファイルを消してから作り直し、シンボリックリンクの先に書き込まないことを確かめる。
+func TestReplaceFile(t *testing.T) {
+	outside := t.TempDir()
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "etc"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	// /etc/hosts が rootfs の外を指すシンボリックリンクでも、リンクを消して rootfs の中に作る。
+	target := filepath.Join(outside, "hosts")
+	if err := os.WriteFile(target, []byte("outside\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(root, "etc", "hosts")); err != nil {
+		t.Fatal(err)
+	}
+	if err := replaceFile(root, "/etc/hosts", []byte("inside\n"), 0o644); err != nil {
+		t.Fatalf("予期しないエラー: %v", err)
+	}
+	fi, err := os.Lstat(filepath.Join(root, "etc", "hosts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !fi.Mode().IsRegular() || fi.Mode().Perm() != 0o644 {
+		t.Errorf("作ったファイルの種類と権限が %s、0644 の通常のファイルを期待した", fi.Mode())
+	}
+	data, err := os.ReadFile(filepath.Join(root, "etc", "hosts")) //nolint:gosec // G304: root は t.TempDir() で作ったディレクトリである。
+	if err != nil || string(data) != "inside\n" {
+		t.Errorf("作ったファイルの内容が %q (%v)", data, err)
+	}
+	data, _ = os.ReadFile(target) //nolint:gosec // G304: target は t.TempDir() の下のパスである。
+	if string(data) != "outside\n" {
+		t.Errorf("rootfs の外のファイルが書き換わった: %q", data)
+	}
+}

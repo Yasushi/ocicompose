@@ -93,12 +93,12 @@ Go のファイルと Makefile はタブでインデントし、それ以外は�
 ## コードの配置
 
 現時点のディレクトリ構成は次のとおりである。
-docs/design.md の「リポジトリの構成」にあるほかのパッケージ（`internal/supervisor` など）は、実装に合わせて追加する。
+docs/design.md の「リポジトリの構成」にあるほかのパッケージは、実装に合わせて追加する。
 
 | パス | 内容 |
 |---|---|
 | `cmd/ocicompose/` | ホスト用 CLI。`build` サブコマンド（`--pull`、`--interpolate`、`--env-file`、`--bake-binds`、`--strict` を除く）と `version` サブコマンドを実装している。`build` は、引数の解析、サービスの起動設定の合成、統合イメージの書き出しを受け持ち、イメージの取得、平坦化、統合イメージの組み立ては `internal/image` に任せる |
-| `cmd/ocicompose-init/` | イメージ内用バイナリ。統合イメージには `/.ocicompose/ocicompose` の名前で置く。`run`、`wait`、`exec`、`version` サブコマンドを実装している。`run`、`wait`、`exec` は、引数を `internal/runner` に渡し、その戻り値を終了コードにする |
+| `cmd/ocicompose-init/` | イメージ内用バイナリ。統合イメージには `/.ocicompose/ocicompose` の名前で置く。`init`、`run`、`wait`、`exec`、`version` サブコマンドを実装している。`init` は引数を `internal/supervisor` に、`run`、`wait`、`exec` は引数を `internal/runner` に渡し、その戻り値を終了コードにする |
 | `internal/embedded/` | イメージ内用バイナリの埋め込み |
 | `internal/version/` | バージョン文字列 |
 | `internal/compose/` | compose ファイルの解析。compose ファイルに書かれた値だけを表し、イメージの設定との合成は行わない |
@@ -106,6 +106,7 @@ docs/design.md の「リポジトリの構成」にあるほかのパッケー�
 | `internal/spec/` | 統合イメージの起動設定 `services.json` の型と読み書き、統合イメージの中のパスの定数。ホスト用 CLI とイメージ内用バイナリで共有する |
 | `internal/rootfs/` | chroot 先の rootfs を起点にした、シンボリックリンクの解決、PATH の探索、ユーザーの解決。chroot する前のプロセスが使う。rootfs の中のファイルだけを読み、Linux 固有の型を使わない |
 | `internal/runner/` | イメージ内用バイナリの `run`、`wait`、`exec` サブコマンドの本体。引数の解析、準備完了を待つ処理、終了コードの決定はビルドタグのないファイルに置き、ケーパビリティ、ユーザーの切り替え、chroot、exec は `runner_linux.go` に置く |
+| `internal/supervisor/` | イメージ内用バイナリの `init` サブコマンドの本体。引数と環境変数の解析、依存の検査、起動できるサービスの選択、`/etc/hosts` に書く内容の生成、終了コードの決定、サービスの出力への接頭辞の付与、rootfs の中のディレクトリとファイルの用意はビルドタグのないファイルに置き、プロセスの起動、chroot、mount、mknod、ゾンビプロセスの回収、シグナルの受信は `supervisor_linux.go` に置く |
 | `docs/` | 設計書などの文書 |
 | `issues/` | issue の Markdown ファイル。運用は issues-workflow スキルに従う |
 

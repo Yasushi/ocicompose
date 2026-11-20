@@ -2,7 +2,7 @@
 
 - Priority: High
 - Created: 2026-11-16
-- Completed: {YYYY-MM-DD}
+- Completed: 2026-11-20
 - Model: Opus 5.5
 - Branch: feature/add-init-supervisor
 - Polished: 2026-11-20
@@ -212,3 +212,99 @@ macOS と Linux のどちらでも実行できる。
 - CHANGELOG.md の `## develop` の ADD に、イメージ内用バイナリの `init` サブコマンドを実装した旨のエントリがある。
 
 ## 解決方法
+
+`internal/supervisor` に `init` の本体を実装し、`cmd/ocicompose-init` の `init` サブコマンドから呼ぶようにした。
+単体テスト、`make check`、手元の Docker での手作業の確認は、すべて完了条件どおりの結果になった。
+`docker run -it` でテストコマンドのプロセスグループを端末の前面にする処理は、確かめていない。
+
+### 変更内容
+
+- `internal/supervisor/supervisor.go`（ビルドタグなし）：入口の `Run`、引数の解析（`parseArgs`）、`OCICOMPOSE_READY_TIMEOUT` の解析（`parseReadyTimeout`）、依存の検査（`checkDeps`）、起動できるサービスの選択（`startable`）、`/etc/hosts` に書く内容の生成（`containerHostsLine`、`hostsAppendix`、`serviceHosts`）、終了コードの決定（`statusExitCode`、`stopExitCode`）、出力への接頭辞の付与（`outputPrefix`、`copyLines`）、`HOME` の追加（`withHome`）、mount の失敗に対する案内（`mountHint`）、rootfs の中のディレクトリとファイルの用意（`ensureDir`、`replaceFile`）を置いた。
+- `internal/supervisor/supervisor_linux.go`：起動の準備（`prepare`、`prepareRootfs`、`fallbackDev`）、イベントループ（`loop`）、プロセスの起動（`syscall.ForkExec`）、ゾンビプロセスの回収（`procTable`）、ヘルスチェック、停止（`shutdown`）を置いた。
+- `internal/supervisor/supervisor_other.go`（`!linux`）：`init is only supported on linux` を出して終了コード 1 で終わる。
+- `cmd/ocicompose-init/main.go`：`init` を振り分け、パッケージコメントと使い方の表示に加えた。
+- docs/design.md の「終了コード」の表に、シグナルで停止した場合の 2 行を加えた。CODEBASE.md の「コードの配置」の表と CHANGELOG.md の `## develop` の ADD を更新した。
+
+### 設計方針に書かれていない点の扱い
+
+- `checkDeps` は、依存先がない依存と循環する依存に加えて、サービス名の重複もエラーにする。init はサービスの状態を名前で引くので、重複すると状態が一意に決まらないためである。
+- `ensureDir` は、親のディレクトリに加えて、最後の要素のシンボリックリンクも rootfs の中で解決する。解決できない（存在しない先を指すか循環する）リンクは消してディレクトリを作る。親だけを解決すると、`/svc/<名前>/proc` 自体が `/proc` を指すリンクのときに、`mount` がホストの側でリンクをたどり、コンテナの `/proc` に mount するためである。
+- `copyLines` は、改行を除いて 64 KiB ちょうどの行を分けた後に、残りの改行だけの空の行を書かない。
+- 停止の処理の最後に、サービスの出力の残りを書き終えるまで最大 1 秒（`flushTimeout`）待つ。サービスが起動した子孫のプロセスがパイプを開いたまま残ると読み取りが EOF にならないので、上限を設けた。
+- 停止の処理に入るときに、実行中のヘルスチェックのプロセスグループに SIGKILL を送る。
+
+### 単体テスト
+
+`make check`（`go vet`、`golangci-lint run`、`go test -race ./...`）が通る。
+Linux 向けのファイルは macOS ではビルドされないので、`GOOS=linux golangci-lint run ./...` も実行し、指摘がないことを確かめた。
+`GOOS=linux GOARCH=arm64 go test -c` で作ったテストのバイナリを `debian:13` のコンテナで実行し、`internal/supervisor` の単体テストが Linux でも通ることを確かめた。
+
+### 手作業での確認
+
+実行した環境は次のとおりである。
+
+- ホスト：macOS 26.6.2、arm64
+- Docker：Docker Desktop 4.100.0（Engine 29.9.3、linux/arm64、カーネル 7.0.14-linuxkit）
+
+確認に使った compose ファイルは次の 3 つである。
+
+```yaml
+# compose.yml
+x-ocicompose:
+  base: docker.io/library/busybox:1.37
+services:
+  cache:
+    image: docker.io/library/redis:8
+    healthcheck:
+      test: redis-cli ping
+      interval: 1s
+      timeout: 3s
+  app:
+    image: docker.io/library/busybox:1.37
+    command: sh -c 'echo app started after cache; exec sleep 3600'
+    depends_on:
+      cache:
+        condition: service_healthy
+```
+
+```yaml
+# fail.yml
+x-ocicompose:
+  base: docker.io/library/busybox:1.37
+services:
+  broken:
+    image: docker.io/library/busybox:1.37
+    command: sleep 3600
+    healthcheck:
+      test: exit 1
+      interval: 1s
+```
+
+```yaml
+# plain.yml
+x-ocicompose:
+  base: docker.io/library/busybox:1.37
+services:
+  app:
+    image: docker.io/library/busybox:1.37
+    command: sleep 3600
+```
+
+`make build` の後、`./bin/ocicompose build -f <ファイル> -t ocicompose-0007:<main|fail|plain> --load` で統合イメージを作った。
+表の `<権限>` は `--cap-add SYS_ADMIN --security-opt apparmor=unconfined` を表す。
+
+| 確認する項目 | コマンド | 結果 | 終了コード |
+|---|---|---|---|
+| 起動の順序と準備完了、テストコマンドの終了コード | `docker run --rm <権限> ocicompose-0007:main sh -c 'exit 3'` | ログが `cache: started` → `cache: healthy (attempt 1)` → `app: started` → `READY (app,cache)` → `command exited with 3` → `app: SIGTERM`、`cache: SIGTERM` の順に出た。サービスの出力は `cache   \| ` と `app     \| ` の接頭辞付きで出た | 3 |
+| テストコマンドなしでの準備完了のファイル | `docker run -d <権限> ocicompose-0007:main` の後、`docker exec` で `/.ocicompose/ocicompose wait --timeout 30s` と `cat /run/ocicompose/ready` | `wait` は終了コード 0、`ready` の内容は `2026-11-20T13:56:38Z`。コンテナの `/etc/hosts` の末尾に `127.0.0.1<TAB>app cache` が追記された | なし |
+| テストコマンドなしでの `docker stop` | 上のコンテナを `docker stop` | `received SIGTERM, stopping` の後に各サービスに SIGTERM を送った | 0 |
+| テストコマンドの実行中の `docker stop` | `docker run -d <権限> ocicompose-0007:main sleep 60` で準備完了を待ってから `docker stop` | `received SIGTERM, stopping` の後に各サービスに SIGTERM を送った | 143 |
+| 準備完了の待ち時間の超過 | `docker run --rm <権限> -e OCICOMPOSE_READY_TIMEOUT=5s ocicompose-0007:fail true` | `broken: not healthy after 5s` | 1 |
+| 代替モード | `docker run --rm ocicompose-0007:plain sh -c 'ls -l /svc/app/dev; exit 0'` | `app: mount proc on /svc/app/proc: operation not permitted; falling back to device nodes without /proc and /sys (add --cap-add SYS_ADMIN to docker run)` と `app: rootfs prepared in fallback mode` が出た。`/svc/app/dev` に `null`、`zero`、`full`、`random`、`urandom`、`tty`（0666 の文字デバイス）、`shm` と `pts`（1777）、`/proc/self/fd` を指す `fd` があった | 0 |
+
+`--cap-add SYS_ADMIN` なしで `ocicompose-0007:main` を起動すると、代替モードの案内は出たが、redis 8 が `Failed to test the kernel for a bug that could lead to data corruption during background save` を出して終了コード 1 で終わり、init は `cache: exited unexpectedly (1)` で終了コード 1 になった。
+redis が `/proc` を読めずにカーネルの検査に失敗したためと推定される。代替モードは `/proc` なしで続ける設計なので、`/proc` を必要とするサービスは代替モードでは動かない。
+代替モードのデバイスは、redis を含まない `plain.yml` で確かめた。
+
+`EACCES` に対する `--security-opt apparmor=unconfined` の案内は確かめていない。この環境では mount の失敗が `EPERM` になり、`EACCES` を起こせなかったためである。
+案内の文言の決定は `TestMountHint` で確かめた。

@@ -1,15 +1,15 @@
 // ocicompose-init はイメージ内用バイナリである。
 //
 // 統合イメージには /.ocicompose/ocicompose の名前で置き、PID 1 として動かす。
-// 現時点では、次のサブコマンドを実装している。
+// 次のサブコマンドを実装している。
 //
+//   - init：PID 1 として、サービスを起動し、ヘルスチェックで準備完了を判定して、テストコマンドを run 経由で実行する
 //   - run：テストコマンドを、ケーパビリティを落とし、指定のユーザーに切り替えて、runner の rootfs で実行する
 //   - wait：準備完了まで待つ
 //   - exec：サービスの rootfs の中で、root のままケーパビリティを保ってコマンドを実行する。デバッグ用であり、テストコマンドに使わせない
 //   - version：バージョン文字列を表示する
 //
-// run、wait、exec の処理の本体は internal/runner にある。
-// init サブコマンドは docs/design.md に従って追加する。
+// init の処理の本体は internal/supervisor に、run、wait、exec の処理の本体は internal/runner にある。
 //
 // このバイナリはホスト用 CLI に埋め込んで配布するので、利用者が直接インストールすることはない。
 package main
@@ -20,6 +20,7 @@ import (
 	"os"
 
 	"github.com/Yasushi/ocicompose/internal/runner"
+	"github.com/Yasushi/ocicompose/internal/supervisor"
 	"github.com/Yasushi/ocicompose/internal/version"
 )
 
@@ -34,6 +35,7 @@ const (
 // usage は引数の誤りやヘルプの要求に対して表示する使い方である。
 // 統合イメージの中での名前に合わせ、コマンド名は ocicompose と表示する。
 const usage = `Usage:
+  ocicompose init -- [cmd...]                         start services and run cmd when ready (PID 1)
   ocicompose wait [--timeout 3m]                      wait for services to be ready
   ocicompose run [--no-wait] [--timeout 3m] -- cmd... run a command with dropped privileges
   ocicompose exec <service> cmd...                    run a command in a service rootfs as root
@@ -53,6 +55,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	switch args[0] {
+	case "init":
+		return supervisor.Run(args[1:], stdout, stderr)
 	case "run":
 		return runner.Run(args[1:], stderr)
 	case "wait":

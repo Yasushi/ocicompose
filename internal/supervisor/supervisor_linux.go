@@ -1,0 +1,720 @@
+package supervisor
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/Yasushi/ocicompose/internal/rootfs"
+	"github.com/Yasushi/ocicompose/internal/spec"
+)
+
+// supported は、init がこの OS で動くかどうかを示す。
+const supported = true
+
+// containerHostsPath と containerResolvPath は、コンテナの /etc/hosts と /etc/resolv.conf のパスである。
+const (
+	containerHostsPath  = "/etc/hosts"
+	containerResolvPath = "/etc/resolv.conf"
+)
+
+// stopTimeout は、サービスに SIGTERM を送ってから SIGKILL に切り替えるまでの待ち時間である。
+// 0010 で docs/design.md の「停止」のとおりに変える。
+const stopTimeout = 20 * time.Second
+
+// maxLineLength は、サービスの出力の 1 行として書く最大のバイト数である。
+// これを超える行は、この長さごとに分けて別の行として書く。
+const maxLineLength = 64 * 1024
+
+// flushTimeout は、停止の処理の最後に、サービスの出力の残りを書き終えるまで待つ時間の上限である。
+// サービスが起動した子孫のプロセスがパイプを開いたまま残ると、EOF にならず読み終わらないので、上限を設ける。
+const flushTimeout = time.Second
+
+// procKind は、init が起動したプロセスの種類である。
+type procKind int
+
+const (
+	// kindService はサービスのプロセスである。
+	kindService procKind = iota
+	// kindHealth はヘルスチェックのプロセスである。
+	kindHealth
+	// kindCommand はテストコマンド（run --no-wait）のプロセスである。
+	kindCommand
+)
+
+// proc は、init が起動したプロセスの登録内容である。
+type proc struct {
+	kind procKind
+	st   *serviceState // kindService と kindHealth のときの対象のサービス。kindCommand では nil
+}
+
+// reaped は、回収したプロセスの登録内容と終了ステータスである。
+type reaped struct {
+	pid    int
+	p      *proc
+	status syscall.WaitStatus
+}
+
+// procTable は、init が起動したプロセスを pid で引く表である。
+//
+// プロセスの起動と pid の登録を、回収と同じロックの中で行う。
+// 起動の直後にプロセスが終わっても、登録より先に wait4 で回収されて終了ステータスを取り逃がすことがないようにするためである。
+// os/exec の Cmd.Wait は、wait4(-1) の回収と同じ pid を奪い合うので使わない。
+type procTable struct {
+	mu    sync.Mutex
+	procs map[int]*proc
+}
+
+// spawn は、ロックを取ったまま start でプロセスを起動し、返った pid に p を登録する。
+func (t *procTable) spawn(p *proc, start func() (int, error)) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	pid, err := start()
+	if err != nil {
+		return 0, err
+	}
+	t.procs[pid] = p
+	return pid, nil
+}
+
+// reap は、終わった子プロセスを wait4(-1, WNOHANG) で返す値がなくなるまで回収する。
+// 登録のあるプロセスは登録を消して返し、登録のないプロセスは init に付け替えられた孤児として捨てる。
+func (t *procTable) reap() []reaped {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var out []reaped
+	for {
+		var ws syscall.WaitStatus
+		pid, err := syscall.Wait4(-1, &ws, syscall.WNOHANG, nil)
+		if errors.Is(err, syscall.EINTR) {
+			continue
+		}
+		if err != nil || pid <= 0 {
+			// ECHILD は子プロセスがないこと、0 は終わった子プロセスがないことを示す。
+			return out
+		}
+		if p, ok := t.procs[pid]; ok {
+			delete(t.procs, pid)
+			out = append(out, reaped{pid: pid, p: p, status: ws})
+		}
+	}
+}
+
+// healthState は、1 つのサービスのヘルスチェックの状態である。
+type healthState struct {
+	pid       int         // 実行中のヘルスチェックの pid。実行中でなければ 0
+	attempts  int         // 実行した回数。起動に失敗した回も数える
+	timedOut  bool        // 実行中のヘルスチェックに Timeout を過ぎて SIGKILL を送ったか
+	timer     *time.Timer // 実行中のヘルスチェックの Timeout のタイマー
+	loggedErr bool        // ヘルスチェックの起動の失敗をログに出したか
+}
+
+// serviceState は、1 つのサービスの実行時の状態である。
+type serviceState struct {
+	svc     *spec.Service
+	cred    *syscall.Credential // サービスとヘルスチェックを動かすユーザー
+	env     []string            // サービスとヘルスチェックに渡す環境変数
+	workDir string              // サービスとヘルスチェックの作業ディレクトリ
+	pid     int                 // サービスのプロセスの pid
+	started bool
+	healthy bool
+	exited  bool
+	health  healthState
+}
+
+// eventKind は、タイマーからイベントループに送るイベントの種類である。
+type eventKind int
+
+const (
+	// evHealthRun は、ヘルスチェックを実行する時刻になったことを示す。
+	evHealthRun eventKind = iota
+	// evHealthTimeout は、pid のヘルスチェックが Timeout を過ぎたことを示す。
+	evHealthTimeout
+)
+
+// event は、タイマーからイベントループに送るイベントである。
+type event struct {
+	kind eventKind
+	st   *serviceState
+	pid  int
+}
+
+// supervisor は init の実行時の状態である。
+// procs と out 以外のフィールドは、イベントループのゴルーチンだけが読み書きする。
+type supervisor struct {
+	log      *logger
+	out      io.Writer  // サービスの出力の書き込み先
+	outMu    sync.Mutex // out への 1 行の書き込みを排他する
+	cmd      []string   // テストコマンド。なければ nil
+	services []spec.Service
+	states   []*serviceState
+	procs    procTable
+	devNull  *os.File
+	sigs     chan os.Signal
+	events   chan event
+	done     chan struct{} // 停止の処理に入ったら閉じる。タイマーがイベントを送るのをやめる
+	readers  sync.WaitGroup
+	ready    bool
+}
+
+// run は init の本体である。
+func run(cmd []string, timeout time.Duration, stdout io.Writer, log *logger) int {
+	s, err := spec.Load(spec.SpecPath)
+	if err != nil {
+		log.Printf("%v", err)
+		return ExitFailure
+	}
+	if err = checkDeps(s.Services); err != nil {
+		log.Printf("%v", err)
+		return ExitFailure
+	}
+
+	// シグナルの受信は、プロセスを起動する前に始める。起動の直後に終わったプロセスの SIGCHLD を取り逃がさないためである。
+	sigs := make(chan os.Signal, 64)
+	signal.Notify(sigs, syscall.SIGCHLD, syscall.SIGTERM, syscall.SIGINT)
+	defer signal.Stop(sigs)
+
+	if err = prepare(s.Services, log); err != nil {
+		log.Printf("prepare: %v", err)
+		return ExitFailure
+	}
+	devNull, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
+	if err != nil {
+		log.Printf("%v", err)
+		return ExitFailure
+	}
+	defer func() { _ = devNull.Close() }()
+
+	sv := &supervisor{
+		log:      log,
+		out:      stdout,
+		cmd:      cmd,
+		services: s.Services,
+		procs:    procTable{procs: make(map[int]*proc)},
+		devNull:  devNull,
+		sigs:     sigs,
+		events:   make(chan event),
+		done:     make(chan struct{}),
+	}
+	for i := range s.Services {
+		sv.states = append(sv.states, &serviceState{svc: &s.Services[i]})
+	}
+	return sv.loop(timeout)
+}
+
+// prepare は、サービスを起動する前の準備（docs/design.md の「サービスの起動」の 2 と 3）を行う。
+func prepare(services []spec.Service, log *logger) error {
+	if err := os.MkdirAll(spec.RunDir, 0o755); err != nil { //nolint:gosec // G301: 準備完了のファイルは runner のユーザーも読めなければならない
+		return err
+	}
+	// 初期状態を docker commit で焼き込んだイメージには、前回の実行で作った準備完了のファイルが残っている。
+	if err := os.Remove(spec.ReadyPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	names := serviceNames(services)
+	if err := appendContainerHosts(names); err != nil {
+		return err
+	}
+	hosts := []byte(serviceHosts(names))
+	resolv, err := os.ReadFile(containerResolvPath)
+	resolvOK := err == nil
+	for i := range services {
+		if err := prepareRootfs(&services[i], hosts, resolv, resolvOK, log); err != nil {
+			return fmt.Errorf("%s: %w", services[i].Name, err)
+		}
+	}
+	return nil
+}
+
+// appendContainerHosts は、コンテナの /etc/hosts の末尾に、全サービス名を 127.0.0.1 とする行を追記する。
+// Docker はコンテナの /etc/hosts を bind mount で置くので、ファイルを置き換えずに追記する。
+func appendContainerHosts(names []string) error {
+	cur, err := os.ReadFile(containerHostsPath)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	app := hostsAppendix(cur, containerHostsLine(names))
+	if app == "" {
+		return nil
+	}
+	f, err := os.OpenFile(containerHostsPath, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o644) //nolint:gosec // G302: /etc/hosts はすべてのユーザーが読めなければならない
+	if err != nil {
+		return err
+	}
+	if _, err = io.WriteString(f, app); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+// mountSpec は、サービスの rootfs に行う 1 つの mount である。
+type mountSpec struct {
+	source string
+	target string
+	fstype string
+	flags  uintptr
+}
+
+// prepareRootfs は、サービス svc の rootfs に、ディレクトリ、/etc/hosts、/etc/resolv.conf、/proc、/dev、/sys を用意する。
+// mount のどれかが失敗したら、そのサービスで mount したものを外し、代替モードで /dev を用意する。
+func prepareRootfs(svc *spec.Service, hosts, resolv []byte, resolvOK bool, log *logger) error {
+	root := svc.Root
+	dirs := make(map[string]string)
+	for _, d := range []string{"proc", "dev", "sys", "tmp", "etc", "run"} {
+		host, err := ensureDir(root, "/"+d, 0o755)
+		if err != nil {
+			return err
+		}
+		dirs[d] = host
+	}
+	if err := os.Chmod(dirs["tmp"], fs.ModeSticky|0o777); err != nil {
+		return err
+	}
+	if err := replaceFile(root, "/etc/hosts", hosts, 0o644); err != nil {
+		return err
+	}
+	if resolvOK {
+		if err := replaceFile(root, "/etc/resolv.conf", resolv, 0o644); err != nil {
+			return err
+		}
+	}
+
+	mounts := []mountSpec{
+		{source: "proc", target: dirs["proc"], fstype: "proc", flags: unix.MS_NOSUID | unix.MS_NODEV | unix.MS_NOEXEC},
+		{source: "/dev", target: dirs["dev"], flags: unix.MS_BIND | unix.MS_REC},
+		{source: "/sys", target: dirs["sys"], flags: unix.MS_BIND | unix.MS_REC},
+	}
+	var mounted []string
+	for _, m := range mounts {
+		err := unix.Mount(m.source, m.target, m.fstype, m.flags, "")
+		if err == nil {
+			mounted = append(mounted, m.target)
+			continue
+		}
+		for i := len(mounted) - 1; i >= 0; i-- {
+			if uerr := unix.Unmount(mounted[i], unix.MNT_DETACH); uerr != nil {
+				log.Printf("%s: unmount %s: %v", svc.Name, mounted[i], uerr)
+			}
+		}
+		msg := fmt.Sprintf("%s: mount %s on %s: %v; falling back to device nodes without /proc and /sys", svc.Name, m.source, m.target, err)
+		if hint := mountHint(err); hint != "" {
+			msg += " (" + hint + ")"
+		}
+		log.Printf("%s", msg)
+		if err = fallbackDev(svc, dirs["dev"], log); err != nil {
+			return err
+		}
+		log.Printf("%s: rootfs prepared in fallback mode", svc.Name)
+		return nil
+	}
+	log.Printf("%s: rootfs prepared with mounts", svc.Name)
+	return nil
+}
+
+// device は、代替モードで作る文字デバイスである。
+type device struct {
+	name         string
+	major, minor uint32
+}
+
+// fallbackDevices は、代替モードで作る文字デバイスの一覧である。
+var fallbackDevices = []device{
+	{name: "null", major: 1, minor: 3},
+	{name: "zero", major: 1, minor: 5},
+	{name: "full", major: 1, minor: 7},
+	{name: "random", major: 1, minor: 8},
+	{name: "urandom", major: 1, minor: 9},
+	{name: "tty", major: 5, minor: 0},
+}
+
+// fallbackDev は、代替モードで、ホストのパス dev のディレクトリに基本的なデバイスを用意する。
+// mknod の失敗は、デバイス名と errno をログに出して続ける。
+func fallbackDev(svc *spec.Service, dev string, log *logger) error {
+	for _, d := range fallbackDevices {
+		p := filepath.Join(dev, d.name)
+		if fi, err := os.Lstat(p); err == nil && fi.Mode()&fs.ModeCharDevice != 0 {
+			continue
+		}
+		if err := unix.Mknod(p, unix.S_IFCHR|0o666, int(unix.Mkdev(d.major, d.minor))); err != nil { //nolint:gosec // G115: デバイス番号は 0 から 9 の定数で、int に収まる
+			log.Printf("%s: mknod /dev/%s: %v", svc.Name, d.name, err)
+			continue
+		}
+		// 作った後に権限を設定し直し、umask で権限が狭まらないようにする。
+		if err := os.Chmod(p, 0o666); err != nil { //nolint:gosec // G302: 基本的なデバイスは、すべてのユーザーが読み書きできなければならない
+			log.Printf("%s: chmod /dev/%s: %v", svc.Name, d.name, err)
+		}
+	}
+	for _, d := range []string{"/dev/shm", "/dev/pts"} {
+		if _, err := ensureDir(svc.Root, d, fs.ModeSticky|0o777); err != nil {
+			return err
+		}
+	}
+	fd := filepath.Join(dev, "fd")
+	if _, err := os.Lstat(fd); errors.Is(err, fs.ErrNotExist) {
+		if err = os.Symlink("/proc/self/fd", fd); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// loop は、サービスの起動から停止までのイベントループである。終了コードを返す。
+func (sv *supervisor) loop(timeout time.Duration) int {
+	// 準備完了の待ち時間は、最初のサービスを起動する前から数える。
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+	if code, stop := sv.advance(); stop {
+		return sv.shutdown(code)
+	}
+	for {
+		select {
+		case sig := <-sv.sigs:
+			s, _ := sig.(syscall.Signal)
+			if s == syscall.SIGCHLD {
+				for _, r := range sv.procs.reap() {
+					if code, stop := sv.handleExit(r); stop {
+						return sv.shutdown(code)
+					}
+				}
+				if code, stop := sv.advance(); stop {
+					return sv.shutdown(code)
+				}
+				continue
+			}
+			sv.log.Printf("received %s, stopping", signalName(s))
+			return sv.shutdown(stopExitCode(len(sv.cmd) > 0, s))
+		case ev := <-sv.events:
+			sv.handleEvent(ev)
+		case <-deadline.C:
+			if sv.ready {
+				continue
+			}
+			for _, st := range sv.states {
+				if !st.healthy {
+					sv.log.Printf("%s: not healthy after %s", st.svc.Name, timeout)
+				}
+			}
+			return sv.shutdown(ExitFailure)
+		}
+	}
+}
+
+// advance は、起動できるサービスをすべて起動し、全サービスが healthy なら準備完了にしてテストコマンドを起動する。
+// 停止の処理に入るべきなら、終了コードと true を返す。
+func (sv *supervisor) advance() (int, bool) {
+	for {
+		started := make(map[string]bool, len(sv.states))
+		healthy := make(map[string]bool, len(sv.states))
+		for _, st := range sv.states {
+			started[st.svc.Name] = st.started
+			healthy[st.svc.Name] = st.healthy
+		}
+		names := startable(sv.services, started, healthy)
+		if len(names) == 0 {
+			break
+		}
+		// ヘルスチェックのないサービスは起動した時点で healthy になり、それを待つサービスが起動できるようになるので、選び直す。
+		for _, name := range names {
+			st := sv.state(name)
+			if err := sv.startService(st); err != nil {
+				sv.log.Printf("%s: start: %v", name, err)
+				return ExitFailure, true
+			}
+		}
+	}
+	if sv.ready {
+		return 0, false
+	}
+	for _, st := range sv.states {
+		if !st.healthy {
+			return 0, false
+		}
+	}
+	sv.ready = true
+	data := []byte(time.Now().Format(time.RFC3339) + "\n")
+	if err := os.WriteFile(spec.ReadyPath, data, 0o644); err != nil { //nolint:gosec // G306: run と wait は runner のユーザーで準備完了のファイルを確かめる
+		sv.log.Printf("%v", err)
+		return ExitFailure, true
+	}
+	sv.log.Printf("READY (%s)", strings.Join(serviceNames(sv.services), ","))
+	if len(sv.cmd) > 0 {
+		if err := sv.startCommand(); err != nil {
+			sv.log.Printf("command: start: %v", err)
+			return ExitFailure, true
+		}
+	}
+	return 0, false
+}
+
+// state は、名前が name のサービスの状態を返す。checkDeps で名前の一意性を確かめているので、必ず見つかる。
+func (sv *supervisor) state(name string) *serviceState {
+	for _, st := range sv.states {
+		if st.svc.Name == name {
+			return st
+		}
+	}
+	panic("unknown service " + name)
+}
+
+// handleExit は、回収したプロセスの終了を処理する。停止の処理に入るべきなら、終了コードと true を返す。
+func (sv *supervisor) handleExit(r reaped) (int, bool) {
+	switch r.p.kind {
+	case kindService:
+		r.p.st.exited = true
+		sv.log.Printf("%s: exited unexpectedly (%d)", r.p.st.svc.Name, statusExitCode(r.status))
+		return ExitFailure, true
+	case kindHealth:
+		sv.healthDone(r.p.st, r.status)
+		return 0, false
+	default:
+		code := statusExitCode(r.status)
+		sv.log.Printf("command exited with %d", code)
+		return code, true
+	}
+}
+
+// handleEvent は、タイマーから届いたイベントを処理する。
+func (sv *supervisor) handleEvent(ev event) {
+	st := ev.st
+	switch ev.kind {
+	case evHealthRun:
+		if !st.healthy && !st.exited {
+			sv.runHealth(st)
+		}
+	case evHealthTimeout:
+		h := &st.health
+		if h.pid != 0 && h.pid == ev.pid {
+			h.timedOut = true
+			_ = syscall.Kill(-h.pid, syscall.SIGKILL)
+		}
+	}
+}
+
+// after は、d の後に ev をイベントループに送るタイマーを作る。
+// 停止の処理に入った後は送らない。
+func (sv *supervisor) after(d time.Duration, ev event) *time.Timer {
+	return time.AfterFunc(d, func() {
+		select {
+		case sv.events <- ev:
+		case <-sv.done:
+		}
+	})
+}
+
+// startService は、サービスのプロセスを起動する。
+// ヘルスチェックがなければ、起動した時点で healthy とする。あれば、Interval の後に 1 回目を実行する。
+func (sv *supervisor) startService(st *serviceState) error {
+	svc := st.svc
+	if len(svc.Argv) == 0 {
+		return errors.New("empty command")
+	}
+	pathEnv, _ := lookupEnv(svc.Env, "PATH")
+	path, err := rootfs.LookPath(svc.Root, svc.Argv[0], pathEnv)
+	if err != nil {
+		return err
+	}
+	u, err := rootfs.LookupUser(svc.Root, svc.User)
+	if err != nil {
+		return err
+	}
+	st.cred = &syscall.Credential{Uid: u.UID, Gid: u.GID, Groups: u.Groups}
+	st.env = withHome(svc.Env, u.Home)
+	st.workDir = svc.WorkDir
+	if st.workDir == "" {
+		st.workDir = "/"
+	}
+
+	r, w, err := os.Pipe()
+	if err != nil {
+		return err
+	}
+	attr := &syscall.ProcAttr{
+		Dir:   st.workDir,
+		Env:   st.env,
+		Files: []uintptr{sv.devNull.Fd(), w.Fd(), w.Fd()},
+		Sys:   &syscall.SysProcAttr{Chroot: svc.Root, Credential: st.cred, Setpgid: true},
+	}
+	pid, err := sv.procs.spawn(&proc{kind: kindService, st: st}, func() (int, error) {
+		return syscall.ForkExec(path, svc.Argv, attr) //nolint:gosec // G204: compose ファイルに書かれたサービスのコマンドを起動するのがこの関数の役割である。
+	})
+	// 書き込み側はサービスのプロセスだけが持つ。init が閉じないと、サービスが終わっても読み取りが EOF にならない。
+	_ = w.Close()
+	if err != nil {
+		_ = r.Close()
+		return err
+	}
+	st.pid = pid
+	st.started = true
+	sv.readers.Go(func() {
+		defer func() { _ = r.Close() }()
+		_ = copyLines(sv.out, &sv.outMu, outputPrefix(svc.Name), r, maxLineLength)
+	})
+	sv.log.Printf("%s: started pid %d: %s", svc.Name, pid, strings.Join(svc.Argv, " "))
+	if svc.Health == nil {
+		st.healthy = true
+	} else {
+		sv.after(time.Duration(svc.Health.Interval), event{kind: evHealthRun, st: st})
+	}
+	return nil
+}
+
+// runHealth は、サービスのヘルスチェックを 1 回起動し、Timeout のタイマーを掛ける。
+// 起動に失敗したら、1 回目だけ理由をログに出し、失敗として Interval の後に次を実行する。
+func (sv *supervisor) runHealth(st *serviceState) {
+	h := &st.health
+	hc := st.svc.Health
+	h.attempts++
+	pid, err := sv.startHealth(st)
+	if err != nil {
+		if !h.loggedErr {
+			sv.log.Printf("%s: healthcheck: start: %v", st.svc.Name, err)
+			h.loggedErr = true
+		}
+		sv.after(time.Duration(hc.Interval), event{kind: evHealthRun, st: st})
+		return
+	}
+	h.pid = pid
+	h.timedOut = false
+	h.timer = sv.after(time.Duration(hc.Timeout), event{kind: evHealthTimeout, st: st, pid: pid})
+}
+
+// startHealth は、ヘルスチェックのコマンドを、サービスと同じ rootfs、ユーザー、作業ディレクトリ、環境変数で起動する。
+func (sv *supervisor) startHealth(st *serviceState) (int, error) {
+	test := st.svc.Health.Test
+	if len(test) == 0 {
+		return 0, errors.New("empty command")
+	}
+	pathEnv, _ := lookupEnv(st.env, "PATH")
+	path, err := rootfs.LookPath(st.svc.Root, test[0], pathEnv)
+	if err != nil {
+		return 0, err
+	}
+	null := sv.devNull.Fd()
+	attr := &syscall.ProcAttr{
+		Dir:   st.workDir,
+		Env:   st.env,
+		Files: []uintptr{null, null, null},
+		Sys:   &syscall.SysProcAttr{Chroot: st.svc.Root, Credential: st.cred, Setpgid: true},
+	}
+	return sv.procs.spawn(&proc{kind: kindHealth, st: st}, func() (int, error) {
+		return syscall.ForkExec(path, test, attr) //nolint:gosec // G204: compose ファイルに書かれたヘルスチェックのコマンドを起動するのがこの関数の役割である。
+	})
+}
+
+// healthDone は、ヘルスチェックの終了を処理する。
+// Timeout を過ぎずに終了コード 0 で終われば healthy とし、それ以外は Interval の後に次を実行する。
+func (sv *supervisor) healthDone(st *serviceState, ws syscall.WaitStatus) {
+	h := &st.health
+	if h.timer != nil {
+		h.timer.Stop()
+		h.timer = nil
+	}
+	h.pid = 0
+	if !h.timedOut && ws.Exited() && ws.ExitStatus() == 0 {
+		st.healthy = true
+		sv.log.Printf("%s: healthy (attempt %d)", st.svc.Name, h.attempts)
+		return
+	}
+	if st.exited {
+		return
+	}
+	sv.after(time.Duration(st.svc.Health.Interval), event{kind: evHealthRun, st: st})
+}
+
+// startCommand は、テストコマンドを run --no-wait 経由で起動する。
+// chroot はせず、init の作業ディレクトリ、環境変数、標準入出力をそのまま渡す。
+// init の標準入力が端末なら、テストコマンドのプロセスグループを端末の前面にする。
+// docker run -it で対話的なシェルを動かしたときに、背面のプロセスグループからの読み取りで SIGTTIN を受けて止まるのを避けるためである。
+func (sv *supervisor) startCommand() error {
+	argv := append([]string{spec.BinPath, "run", "--no-wait", "--"}, sv.cmd...)
+	sys := &syscall.SysProcAttr{Setpgid: true}
+	if _, err := unix.IoctlGetTermios(0, unix.TCGETS); err == nil {
+		sys.Foreground = true
+		sys.Ctty = 0
+	}
+	attr := &syscall.ProcAttr{
+		Env:   os.Environ(),
+		Files: []uintptr{0, 1, 2},
+		Sys:   sys,
+	}
+	_, err := sv.procs.spawn(&proc{kind: kindCommand}, func() (int, error) {
+		return syscall.ForkExec(spec.BinPath, argv, attr) //nolint:gosec // G204: 利用者が指定したテストコマンドを run 経由で起動するのがこの関数の役割である。
+	})
+	return err
+}
+
+// shutdown は停止の処理を行い、code を返す。
+//
+// 実行中のヘルスチェックのプロセスグループに SIGKILL を送り、動いているサービスのプロセスグループに SIGTERM を送る。
+// stopTimeout 以内にすべてのサービスが終わらなければ、残りに SIGKILL を送る。テストコマンドにはシグナルを送らない。
+// init が終わると、カーネルが名前空間に残るプロセスをすべて終了させる。
+func (sv *supervisor) shutdown(code int) int {
+	close(sv.done)
+	for _, st := range sv.states {
+		h := &st.health
+		if h.timer != nil {
+			h.timer.Stop()
+		}
+		if h.pid != 0 {
+			_ = syscall.Kill(-h.pid, syscall.SIGKILL)
+		}
+	}
+	running := func() []*serviceState {
+		var out []*serviceState
+		for _, st := range sv.states {
+			if st.started && !st.exited {
+				out = append(out, st)
+			}
+		}
+		return out
+	}
+	for _, st := range running() {
+		_ = syscall.Kill(-st.pid, syscall.SIGTERM)
+		sv.log.Printf("%s: SIGTERM", st.svc.Name)
+	}
+	timer := time.NewTimer(stopTimeout)
+	defer timer.Stop()
+wait:
+	for len(running()) > 0 {
+		select {
+		case sig := <-sv.sigs:
+			// 停止の処理に入った後に受け取った SIGTERM と SIGINT は無視する。すでにサービスに SIGTERM を送っているためである。
+			if sig != syscall.SIGCHLD {
+				continue
+			}
+			for _, r := range sv.procs.reap() {
+				if r.p.kind == kindService {
+					r.p.st.exited = true
+				}
+			}
+		case <-timer.C:
+			for _, st := range running() {
+				_ = syscall.Kill(-st.pid, syscall.SIGKILL)
+				sv.log.Printf("%s: SIGKILL", st.svc.Name)
+			}
+			break wait
+		}
+	}
+
+	flushed := make(chan struct{})
+	go func() {
+		sv.readers.Wait()
+		close(flushed)
+	}()
+	select {
+	case <-flushed:
+	case <-time.After(flushTimeout):
+	}
+	return code
+}
