@@ -6,12 +6,12 @@
 - Model: Opus 5.5
 - Branch: feature/add-healthcheck-retries
 - Polished: {YYYY-MM-DD}
-- Refreshed: 2026-11-18
+- Refreshed: 2026-11-20
 
 ## 前提となる issue
 
 - `0003`（完了 2026-11-18）: compose ファイルの解析に加えるため。
-- `0007`（open）: init のヘルスチェックに加えるため。
+- `0007`（完了 2026-11-20）: init のヘルスチェックに加えるため。
 
 ## 目的
 
@@ -23,7 +23,8 @@ unhealthy なサービスを準備完了の待ち時間（既定 180 秒）よ�
 
 ## 現状
 
-- 試作の `Health`（`poc/ocicompose-poc/spec.go`）は `retries` を持たず、`healthLoop` は回数の上限なしに試し続ける。
+- `spec.Health` は `Test`、`Interval`、`Timeout`、`StartPeriod` を持ち、`retries` を持たない。
+- 0007 の init（`internal/supervisor/supervisor_linux.go`）は、ヘルスチェックの失敗を数えず、healthy になるまで `Interval` ごとに試し続ける。`StartPeriod` は実行の時刻に影響しない。
 
 ## 設計方針
 
