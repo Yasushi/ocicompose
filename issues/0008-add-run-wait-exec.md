@@ -11,7 +11,10 @@
 ## 前提となる issue
 
 - `0006`（完了 2026-11-20）: コマンドとユーザーを解決するため。
-- `0007`（open）: init がテストコマンドを `run` 経由で実行し、`wait` が init の作る `/run/ocicompose/ready` を待つため。
+
+## 関連 issue
+
+- `0007`（open）: init がテストコマンドを `run --no-wait --` 経由で実行するので、0007 はこの issue を前提とする。`wait` と `run` が待つ `/run/ocicompose/ready` は init が作るが、パスは `spec.ReadyPath` として定義済みであり、この issue の単体テストはファイルを作って確かめられる。
 
 ## 目的
 
