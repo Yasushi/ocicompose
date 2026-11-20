@@ -211,4 +211,5 @@ Linux 固有の型とビルドタグは使っていない。
 ### コミットと PR
 
 - 実装のコミット：`0a8bc41`（ブランチ `feature/add-rootfs-resolve`）
-- PR とマージコミット：未作成
+- PR：#8（https://github.com/Yasushi/ocicompose/pull/8）
+- マージコミット：`8a6663c`（`main` への squash merge）
