@@ -6,11 +6,12 @@
 - Model: Opus 5.5
 - Branch: feature/add-runner-user-override
 - Polished: {YYYY-MM-DD}
+- Refreshed: 2026-11-20
 
 ## 前提となる issue
 
 - `0007`（open）: init がユーザーを決めるため。
-- `0008`（open）: run がユーザーを読むため。
+- `0008`（完了 2026-11-20）: run がユーザーを読むため。
 
 ## 目的
 
