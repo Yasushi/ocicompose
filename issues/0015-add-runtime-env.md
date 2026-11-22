@@ -5,14 +5,15 @@
 - Completed: {YYYY-MM-DD}
 - Model: Opus 5.5
 - Branch: feature/add-runtime-env
-- Polished: {YYYY-MM-DD}
+- Polished: 2026-11-22
 - Refreshed: 2026-11-20
 
 ## 前提となる issue
 
 - `0003`（完了 2026-11-18）: compose ファイルの解析に加えるため。
 - `0007`（完了 2026-11-20）: init がサービスに環境変数を渡すため。
-- `0012`（open）: `env_file` 中の `=` を含まない行を値なしの変数として扱うかを確定させるため。
+- `0012`（open）: `env_file` 中の `=` を含まない行を値なしの変数として扱うかを確定させるため。0012 の調査で、docker compose はこの行を `environment` の値なしの変数と同じくシェルなどから値を取る行として扱うと確かめた。
+- `0013`（open）: `env_file` の `=` を含まない行を、`Value` が nil の `compose.EnvVar` として解析結果に入れるため。
 
 ## 目的
 
@@ -26,19 +27,22 @@ docs/design.md の「起動時の環境変数」に従い、`environment` に値
 ## 現状
 
 - 0003 の解析は、`environment` の値なしの変数を `compose.EnvVar` の `Value` が nil の要素として返す（リスト形式で `=` を含まない要素と、マップ形式で値が null の要素）。マップ形式の空文字列は、空文字列を指す `Value` になる。
+- `env_file` は解析しない。0013 で、`=` を含まない行を `Value` が nil の `compose.EnvVar` として解析結果に入れる。
 - 値なしの変数を `services.json` に記録する処理と、init が起動時に値を補う処理はない。
 - 0007 の init（`internal/supervisor/supervisor_linux.go`）は、サービスとヘルスチェックに `services.json` の `Env` だけを渡す（`HOME` がなければ、解決したユーザーのホームディレクトリを加える）。init のコンテナの環境変数は渡さない。
 
 ## 設計方針
 
-- 値なしとして扱う書き方は、リスト形式で `=` を含まない要素と、マップ形式で値が null の要素である。この判定は 0003 の解析で行い、この issue では `compose.EnvVar` の `Value` が nil の要素を値なしの変数として受け取る。`env_file` の `=` を含まない行は 0012 の結果に従う。マップ形式の空文字列は空文字列の値として焼き込む。
+- 値なしとして扱う書き方は、`environment` のリスト形式で `=` を含まない要素、`environment` のマップ形式で値が null の要素、`env_file` の `=` を含まない行の 3 つである。判定は 0003 と 0013 の解析で行い、この issue では `compose.EnvVar` の `Value` が nil の要素を値なしの変数として受け取る。マップ形式の空文字列と、`env_file` の `KEY=` の行は、空文字列の値として焼き込む。
+- `env_file` の `=` を含まない行を値なしの変数として扱う根拠は、0012 で確かめた docker compose の挙動である。docker compose はこの行の値を、`environment` の値なしの変数と同じくシェル（次に `.env`）から取り、見つからなければ変数を渡さない。ocicompose は、`environment` と同じく、これを起動時のコンテナの環境変数から値を取る扱いに読み替える。
+- `environment` に値なしで書いた変数と同じ名前の変数が `env_file` に値付きで書かれている場合は、`environment` を優先して値なしの変数とし、`env_file` の値を焼き込まない。docker compose は値なしの `environment` で `env_file` の値を上書きし、値が見つからなければ変数を渡さない（0012 の出力 A の `NULLOVR`）。この合成は 0013 で実装し、この issue では合成後に `Value` が nil の要素を値なしの変数として扱う。
 - 値なしの変数の名前を `services.json` に記録し、ビルドのログに出す。
 - init は起動時にコンテナの環境変数を読み、定義されている値なしの変数をそのサービスとヘルスチェックの環境変数に加える。定義されていない変数は渡さない。
 - 決まった環境変数をサービスごとに `/run/ocicompose/env/<サービス名>.json`（root 所有、0600）に書き、`exec` もそれを使う。
 
 ## テスト方針
 
-- 単体テスト：値なしの変数の `services.json` への記録（空文字列の値は値なしとして記録しないこと）、起動時の環境変数との合成。値なしの判定（リスト、null、空文字列）は 0003 の単体テストで確かめる。
+- 単体テスト：値なしの変数の `services.json` への記録（空文字列の値は値なしとして記録しないこと）、起動時の環境変数との合成、`env_file` の `=` を含まない行から来た値なしの変数の記録、値なしの `environment` が `env_file` の値を焼き込まないこと。値なしの判定（リスト、null、空文字列）は 0003 の単体テストで、`env_file` の行の判定は 0013 の単体テストで確かめる。
 - E2E テスト：`docker run -e MYSQL_ROOT_PASSWORD=...` で渡した値で mysql に接続できること。
 
 ## 完了条件
