@@ -4,7 +4,12 @@
 // イメージの設定（ENTRYPOINT、CMD、ENV、WORKDIR、USER、HEALTHCHECK）との合成と、ヘルスチェックの既定値の適用は、
 // イメージを取得したあとでしかできないので、build（0005）が行う。
 //
-// ports や networks のように ocicompose が対応しない項目は、どの階層にあっても読み飛ばす（警告は 0011 で加える）。
+// 解析が読むマップ（トップレベル、サービス、healthcheck、depends_on の各依存、x-ocicompose）の中で、
+// ports や networks のように ocicompose が対応しないキーは読み飛ばし、Project.Warnings に警告を加える。
+// x- で始まるキーは、x-ocicompose の中を除いて警告しない。対応しないキーの値の中身は確かめない。
+// 警告の対象は docs/design.md の「対応しない項目」のとおりである。
+// 対応するかどうかは、解析の各関数の switch が読むキーであるかで判定する。
+// 未対応のキーの一覧で判定すると、compose の仕様に項目が増えたときに黙って無視するためである。
 package compose
 
 import (
@@ -29,6 +34,12 @@ type Project struct {
 	Services []Service
 	// X はトップレベルの x-ocicompose である。
 	X XOcicompose
+	// Warnings は、ocicompose が無視する箇所の警告である。
+	// 解析が値を読む順に並ぶ。トップレベルのキーと x-ocicompose の警告がファイルに書いた順に先に並び、
+	// サービスの警告がサービス名の昇順に続く。1 つのマップの中の警告は、ファイルに書いた順に並ぶ。
+	// 依存先がない required: false の依存の警告は、全サービスを読んだあとに確かめるので、サービスの警告の後ろに並ぶ。
+	// 警告がなければ nil である。
+	Warnings []Warning
 }
 
 // XOcicompose はトップレベルの x-ocicompose の値である。書かなかった項目はゼロ値になる。
@@ -108,8 +119,24 @@ const (
 
 // depends_on の condition のうち、ocicompose が対応しない値である。
 // ocicompose はサービスが終了することを異常として扱うので、終了を待つこの条件とは考え方が合わない。
-// この条件の依存は Service.DependsOn に含めない（警告は 0011 で加える）。
+// この条件の依存は Service.DependsOn に含めず、警告を加える。
 const conditionCompletedSuccessfully = "service_completed_successfully"
+
+// 未対応のキーの警告に添える案内である。
+// キーは未対応の項目の名前、値は ocicompose で同じ目的を果たす方法か、その項目を削除してよいことを述べる文である。
+// ここにない項目には案内を添えない。
+var (
+	// topLevelHints は、トップレベルの未対応のキーへの案内である。
+	topLevelHints = map[string]string{
+		"version": `the top-level "version" is obsolete in the compose specification and can be removed`,
+	}
+	// serviceHints は、サービスの未対応のキーへの案内である。
+	serviceHints = map[string]string{
+		"ports":    `the integrated image inherits EXPOSE from each image, so publish ports with "docker run -P" or "-p"`,
+		"networks": "all services share the network namespace of the container and reach each other by service name",
+		"build":    `build the image beforehand and refer to it with "image"`,
+	}
+)
 
 // serviceNamePattern は、サービス名として受け付ける文字列である。
 // サービス名は、統合イメージの中のパス /svc/<サービス名> と、/etc/hosts のホスト名に使う。
@@ -146,13 +173,32 @@ func Parse(data []byte, filename string) (*Project, error) {
 	if resolve(root).Kind != yaml.MappingNode {
 		return nil, d.errorf(root, "", "top level must be a mapping")
 	}
-	if err := d.checkDuplicateKeys(root, ""); err != nil {
+	if err = d.checkDuplicateKeys(root, ""); err != nil {
 		return nil, err
 	}
-	return d.project(root)
+	p, err := d.project(root)
+	if err != nil {
+		return nil, err
+	}
+	p.Warnings = d.warnings
+	return p, nil
 }
 
-// project は、トップレベルのマップから services と x-ocicompose を読む。それ以外のキーは読み飛ばす。
+// unsupportedKey は、キーと値の組 e に警告を加える。e のキーは ocicompose が対応しないキーであり、p はそのキーの位置である。
+// hints に e のキーがあれば、その案内を警告に添える。
+// x- で始まるキーは、compose の仕様の拡張なので警告しない。
+func (d *decoder) unsupportedKey(e entry, p string, hints map[string]string) {
+	if strings.HasPrefix(e.key, "x-") {
+		return
+	}
+	if hint, ok := hints[e.key]; ok {
+		d.warnf(e.keyNode, p, "%q is not supported by ocicompose and is ignored; %s", e.key, hint)
+		return
+	}
+	d.warnf(e.keyNode, p, "%q is not supported by ocicompose and is ignored", e.key)
+}
+
+// project は、トップレベルのマップから services と x-ocicompose を読む。それ以外のキーは読み飛ばし、unsupportedKey で警告する。
 func (d *decoder) project(root *yaml.Node) (*Project, error) {
 	top, err := d.mapping(root, "")
 	if err != nil {
@@ -168,6 +214,8 @@ func (d *decoder) project(root *yaml.Node) (*Project, error) {
 			if p.X, err = d.xOcicompose(e.value); err != nil {
 				return nil, err
 			}
+		default:
+			d.unsupportedKey(e, e.key, topLevelHints)
 		}
 	}
 	if servicesNode == nil {
@@ -244,6 +292,8 @@ func (d *decoder) service(name string, n *yaml.Node, p string) (Service, []depen
 			deps, err = d.dependsOn(e.value, kp)
 		case "healthcheck":
 			s.Healthcheck, err = d.healthcheck(e.value, kp)
+		default:
+			d.unsupportedKey(e, kp, serviceHints)
 		}
 		if err != nil {
 			return s, nil, err
@@ -379,8 +429,8 @@ type dependency struct {
 	// それでも、依存先のサービスがファイルにあることは確かめる。サービス名の書き損じを見逃さないためである。
 	skipped bool
 	// optional は、required: false を書いたことを表す。
-	// 依存先のサービスがファイルになければ、エラーにせず Service.DependsOn から外す。あれば、ほかの依存と同じく含める。
-	// compose の仕様が、required: false の依存先がないことを警告にとどめているためである（警告は 0011 で加える）。
+	// 依存先のサービスがファイルになければ、エラーにせず Service.DependsOn から外し、警告を加える。あれば、ほかの依存と同じく含める。
+	// compose の仕様が、required: false の依存先がないことを警告にとどめているためである。
 	optional bool
 	// node は、依存先のサービス名を書いたノードである。依存先がない、循環しているといったエラーの位置に使う。
 	node *yaml.Node
@@ -443,11 +493,11 @@ func (d *decoder) dependsOn(n *yaml.Node, p string) ([]dependency, error) {
 // condition は次のとおりに扱う。
 //   - 書かなかった場合と null：service_started にする。
 //   - service_started と service_healthy：そのまま使う。
-//   - service_completed_successfully：skipped を true にする。
+//   - service_completed_successfully：skipped を true にし、condition の値の位置に警告を加える。
 //   - それ以外：エラーにする。
 //
 // required は真偽値として読み、false なら optional を true にする。
-// condition と required 以外のキー（restart など）は読み飛ばす。
+// condition と required 以外のキー（restart など）は読み飛ばし、unsupportedKey で警告する。
 func (d *decoder) dependencyEntry(n *yaml.Node, p string) (dependency, error) {
 	dep := dependency{cond: spec.ConditionStarted}
 	es, err := d.mapping(n, p)
@@ -470,6 +520,8 @@ func (d *decoder) dependencyEntry(n *yaml.Node, p string) (dependency, error) {
 				dep.cond = c
 			case conditionCompletedSuccessfully:
 				dep.skipped = true
+				d.warnf(e.value, kp, "condition %q is not supported by ocicompose and the dependency is ignored; "+
+					"ocicompose treats an exited service as a failure, so it cannot wait for a service to complete", s)
 			default:
 				return dep, d.errorf(e.value, kp, "unknown condition %q: must be %q or %q",
 					s, spec.ConditionStarted, spec.ConditionHealthy)
@@ -485,6 +537,8 @@ func (d *decoder) dependencyEntry(n *yaml.Node, p string) (dependency, error) {
 				return dep, err
 			}
 			dep.optional = !required
+		default:
+			d.unsupportedKey(e, kp, nil)
 		}
 	}
 	return dep, nil
@@ -494,7 +548,7 @@ func (d *decoder) dependencyEntry(n *yaml.Node, p string) (dependency, error) {
 // deps は、サービス名から、そのサービスの depends_on に書いた依存への対応である。
 //
 // 次の場合はエラーにする。
-//   - 依存先のサービスがファイルにない。skipped の依存も確かめる。optional の依存なら、エラーにせず Service.DependsOn から外す。
+//   - 依存先のサービスがファイルにない。skipped の依存も確かめる。optional の依存なら、エラーにせず Service.DependsOn から外し、警告を加える。
 //   - 依存が循環している（自分自身への依存を含む）。メッセージには a -> b -> a のように、循環をなすサービス名を並べる。
 //     循環は、Service.DependsOn に含める依存だけで探す。
 //
@@ -508,6 +562,8 @@ func (d *decoder) resolveDependencies(svcs []Service, deps map[string][]dependen
 		for _, dep := range sorted {
 			if _, ok := deps[dep.name]; !ok {
 				if dep.optional {
+					d.warnf(dep.node, joinKey("services."+s.Name+".depends_on", dep.name),
+						"optional dependency on undefined service %q is ignored", dep.name)
 					continue
 				}
 				return d.errorf(dep.node, joinKey("services."+s.Name+".depends_on", dep.name),
@@ -570,6 +626,7 @@ func (d *decoder) resolveDependencies(svcs []Service, deps map[string][]dependen
 }
 
 // healthcheck は healthcheck を読む。null なら nil（書かなかった）を返す。
+// test、disable、interval、timeout、start_period 以外のキー（retries など）は読み飛ばし、unsupportedKey で警告する。
 // disable: true は Test を ["NONE"] にする。disable: true と test を両方書いた場合は、どちらに従うか決められないのでエラーにする。
 func (d *decoder) healthcheck(n *yaml.Node, p string) (*Healthcheck, error) {
 	if isNull(n) {
@@ -598,6 +655,8 @@ func (d *decoder) healthcheck(n *yaml.Node, p string) (*Healthcheck, error) {
 			h.Timeout, err = d.duration(e.value, kp)
 		case "start_period":
 			h.StartPeriod, err = d.duration(e.value, kp)
+		default:
+			d.unsupportedKey(e, kp, nil)
 		}
 		if err != nil {
 			return nil, err
@@ -689,7 +748,8 @@ func (d *decoder) duration(n *yaml.Node, p string) (time.Duration, error) {
 }
 
 // xOcicompose は、トップレベルの x-ocicompose を読む。
-// base と user は文字列、privileged は真偽値として読み、それ以外のキーは読み飛ばす。
+// base と user は文字列、privileged は真偽値として読む。
+// それ以外のキーは読み飛ばして警告する。x-ocicompose は ocicompose 自身の設定なので、未知のキーは書き損じとみなし、x- で始まるキーも警告する。
 func (d *decoder) xOcicompose(n *yaml.Node) (XOcicompose, error) {
 	const p = "x-ocicompose"
 	var x XOcicompose
@@ -706,6 +766,8 @@ func (d *decoder) xOcicompose(n *yaml.Node) (XOcicompose, error) {
 			x.User, _, err = d.optionalString(e.value, kp)
 		case "privileged":
 			x.Privileged, err = d.optionalBool(e.value, kp)
+		default:
+			d.warnf(e.keyNode, kp, "unknown key %q in x-ocicompose is ignored", e.key)
 		}
 		if err != nil {
 			return x, err

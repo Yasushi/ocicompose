@@ -155,7 +155,12 @@ ocicompose はサービスが終了することを異常として扱うため、
 上に挙げた以外の項目（`ports`、`networks`、`build`、`restart`、`tmpfs`、`profiles` など）は、警告を出して無視する。
 `volumes` のうち、名前付きボリュームと `type: volume`、`type: tmpfs` などの bind 以外のもの、および `--bake-binds` を付けていないときの bind も、同じく警告して無視する。
 トップレベルの `volumes`、`networks`、`configs`、`secrets` も同じ扱いとする。
+`healthcheck` と、`depends_on` をマップで書いたときの各依存の中でも、ocicompose が読まないキー（`healthcheck.start_interval`、`depends_on` の `restart` など）は同じく警告して無視する。
+`depends_on` に `required: false` と書いた依存で、依存先のサービスがファイルにない場合は、compose の仕様どおりその依存を外し、警告する。
+`x-ocicompose` の中の未知のキーも警告して無視する。`x-ocicompose` は ocicompose 自身の設定なので、未知のキーは書き損じとみなすためである。
+一方、`x-ocicompose` 以外の `x-` で始まるキーは、どの階層に書いても警告しない。
 `--strict` を付けた場合は、警告の代わりにエラーにしてビルドを止める。
+エラーにする場合も、警告に当たる箇所をすべて表示してから、イメージを取得する前に終了コード 2 で終わる。
 
 警告には、項目の名前と、ocicompose で同じ目的を果たす方法があればその方法を含める。
 たとえば `ports` に対しては、「統合イメージは各イメージの EXPOSE を引き継ぐので、`docker run -P` または `-p` で公開する」と案内する。

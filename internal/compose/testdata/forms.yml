@@ -60,7 +60,7 @@ services:
     # healthcheck の test を [NONE] のリストで書く。
     healthcheck:
       test: [NONE]
-  # 未知のキーを、トップレベル、サービス、healthcheck、depends_on の各依存、x-ocicompose のどこでも読み飛ばす。
+  # 未対応のキー（トップレベル、サービス、healthcheck、depends_on の各依存）と x-ocicompose の未知のキーを、読み飛ばして警告する。
   unknown-keys:
     image: busybox
     ports: ["8080:80"]
