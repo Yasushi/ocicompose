@@ -138,7 +138,7 @@ ocicompose version
 また、`environment` に値なしで書いた変数の意味を、「起動時の環境変数」の節で述べるとおりに定める。
 
 - `volumes` のうち、ホストのファイルやディレクトリを bind するもの（`--bake-binds` を付けたときだけ）。詳細は「bind の焼き込み」で述べる。
-- `env_file`：文字列とリストの両方の形式を受け付ける。ファイルは `KEY=VALUE` の行の並びとして読み、`#` で始まる行と空行は無視する。値は `environment` で上書きできる。
+- `env_file`：文字列、文字列のリスト、`path`、`required`、`format` を持つマップのリストを受け付ける。`required: false` のファイルが存在しなければ読み飛ばす。`format` は省略（`.env` の書式）と `raw` だけを受け付ける。ファイルの書式は、compose-spec の仕様書の「Env_file format」と docker compose の挙動に合わせる（引用符、エスケープ、行末のコメント、行頭の `export ` などを含む）。`raw` は `docker run --env-file` と同じく、`=` の後ろを行末までそのまま値にする。同じ名前の変数は、あとに読んだものが優先し、値は `environment` で上書きできる。`environment` に値なしで書いた変数も、`env_file` の値を上書きする。
 - `healthcheck.retries`：`start_period` を過ぎてから連続で失敗した回数がこの値に達したら、そのサービスを unhealthy とみなし、init は準備完了を待たずに終了コード 1 で終わる。
 
 `retries` を省略した場合の扱いは、Docker と異なる。
@@ -174,7 +174,8 @@ docker compose で変数を使っている compose.yml を流用できるよう�
 docker compose は変数を実行のたびに展開するので値はどこにも残らないが、ocicompose は展開した結果をイメージに書き込む。
 この違いがあるので、docker compose と同じく常に展開する方式にはしない。
 
-変数展開が無効のときに、compose ファイルの値に変数の記法（`$VAR`、`${...}`）が含まれていれば、該当する箇所を挙げて警告し、`--interpolate` を案内する。
+変数展開が無効のときに、compose ファイルの値に変数の記法（`$VAR`、`${...}`、`$$`）が含まれていれば、該当する箇所を挙げて警告し、`--interpolate` を案内する。
+`$$` も警告の対象にするのは、docker compose が `$$` を `$` にするので、展開しないと値が docker compose と一致しないからである。
 値は展開せず、文字列のまま使う。
 `--strict` を付けた場合は、この警告もエラーにする。
 変数を書いた compose.yml を `--interpolate` なしでビルドすると、`${...}` という文字列がそのままサービスに渡り、原因の分かりにくい失敗になるからである。
@@ -197,7 +198,17 @@ docker compose は変数を実行のたびに展開するので値はどこに�
 
 展開の対象は、compose ファイルの値（YAML のスカラー）だけであり、キーは展開しない。
 `x-ocicompose` の値も展開する。
-`env_file` で読み込むファイルの中身を展開するかどうかは、docker compose の挙動を実装時に確かめて合わせる。
+`env_file` で読み込むファイルの中身も、docker compose と同じく展開する。
+展開するのは引用符なしの値と二重引用符（`"`）の値であり、一重引用符（`'`）の値と `format: raw` のファイルの値は展開しない。
+`env_file` の値の展開に使う値は、次の順で探す。
+
+1. 上に挙げた変数（シェルの環境変数、次に `--env-file` のファイルまたは `.env`）
+2. 同じサービスの `environment` で値を持つ変数
+3. 同じサービスの `env_file` で先に読んだ変数（同じファイルの前の行と、リストの前のファイル）
+
+この順序は docker compose（compose-go）の実装に合わせたものである。
+シェルに同じ名前の変数があれば、同じファイルの前の行の値ではなくシェルの値を使う。
+変数展開が無効のときは、`env_file` の値も展開せずにそのまま使い、compose ファイルの値と同じく、変数の記法を含む箇所を警告する。
 
 展開の処理には、compose-spec の参照実装である compose-go の `template` パッケージを使う。
 自前で実装しない理由は、既定値や入れ子の記法の細部まで docker compose と同じ結果にするためである。
@@ -369,7 +380,11 @@ ocicompose ではビルドと実行が分かれるので、これを「統合イ
 - マップ形式で値が null の要素（`MYSQL_ROOT_PASSWORD:`）
 - `env_file` のファイル中で `=` を含まない行
 
-マップ形式で空文字列を書いた要素（`MYSQL_ROOT_PASSWORD: ""`）は、空文字列の値として焼き込む。
+docker compose は、`env_file` の `=` を含まない行も、`environment` の値なしの変数と同じくシェルから値を取る行として扱う。
+そのため、ocicompose はこの行も同じ読み替えの対象にする。
+
+マップ形式で空文字列を書いた要素（`MYSQL_ROOT_PASSWORD: ""`）と、`env_file` の `KEY=` の行は、空文字列の値として焼き込む。
+`environment` に値なしで書いた変数と同じ名前の変数が `env_file` にあれば、`environment` を優先して値なしの変数とし、`env_file` の値は焼き込まない。
 
 起動時の動作は次のとおりである。
 
@@ -679,10 +694,3 @@ macOS 上で確かめる対象は `build` の動作（イメージの取得、�
 - `services.json` に `schemaVersion` を、統合イメージに `io.ocicompose.version` ラベルを加える。
 - 平坦化で作る一時ファイルを、ビルドの終了時に消す。
 - `version` サブコマンドを加える。
-
-## 実装時に確かめる事項
-
-次の項目は、方針は決まっているが、前提となる事実を実装時に確かめる。
-
-- docker compose が `env_file` のファイルの中身を変数展開するか（「変数展開」の節）。
-- docker compose が `env_file` 中の `=` を含まない行をどう扱うか。シェルから値を取る扱いでなければ、ocicompose もそれに合わせ、値なしの変数として扱うのは `environment` の書き方だけにする（「起動時の環境変数」の節）。
