@@ -28,7 +28,7 @@ GO_SOURCES := go.mod $(shell find . -name '*.go' -not -path './poc/*')
 
 INIT_BINARIES := $(addprefix $(EMBED_DIR)/ocicompose-init-linux-,$(INIT_ARCHS))
 
-.PHONY: all build init test lint fmt vet check clean
+.PHONY: all build init test e2e lint fmt vet check clean
 
 # all: lint、テスト、ビルドをすべて行う
 all: check build
@@ -48,6 +48,11 @@ $(EMBED_DIR)/ocicompose-init-linux-%: $(GO_SOURCES)
 # test: 単体テストを実行する
 test:
 	go test -race ./...
+
+# e2e: 手元の Docker で E2E テストを実行する
+# Docker とネットワークを必要とし、時間がかかるので、check には含めない。
+e2e: build
+	OCICOMPOSE_BIN=$(CURDIR)/$(BIN_DIR)/ocicompose go test -tags e2e -count=1 -timeout 30m ./e2e/...
 
 # lint: golangci-lint で静的解析を行う
 lint:

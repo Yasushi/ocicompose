@@ -2,7 +2,7 @@
 
 - Priority: High
 - Created: 2026-11-16
-- Completed: {YYYY-MM-DD}
+- Completed: 2026-11-22
 - Model: Opus 5.5
 - Branch: feature/test-e2e
 - Polished: 2026-11-20
@@ -53,7 +53,7 @@ init と `run` の動作は、Linux のコンテナの中でしか確かめら�
 - `examples/runner-debian/Dockerfile` を、docs/design.md の「サンプル」のとおりに作る。
 - `examples/runner-debian/README.md` に、イメージのビルドの方法と、Java や Node.js のテストに使う場合の拡張の方法（JDK を入れる、ビルドツールのキャッシュを置くなど）を書く（docs/design.md の「サンプル」）。
 - `examples/mysql-redis/compose.yml` に、次のサービスを置く。
-  - `db`：`mysql:8.0`。`MYSQL_ROOT_PASSWORD: root`、`MYSQL_DATABASE: app`、`MYSQL_USER: app`、`MYSQL_PASSWORD: app` を `environment` に書く。ヘルスチェックは `mysqladmin ping -h 127.0.0.1 --silent` を `CMD` の形で、`interval: 1s`、`timeout: 3s` で書く。
+  - `db`：`mysql:8.4`。`MYSQL_ROOT_PASSWORD: root`、`MYSQL_DATABASE: app`、`MYSQL_USER: app`、`MYSQL_PASSWORD: app` を `environment` に書く。ヘルスチェックは `mysqladmin ping -h 127.0.0.1 --silent` を `CMD` の形で、`interval: 1s`、`timeout: 3s` で書く。
   - `cache`：`redis:7`。ヘルスチェックは `redis-cli ping` を `CMD` の形で、`interval: 1s` で書く。
   - `retries` は書かない。0014 まで読み飛ばされるためである。
 - `examples/mysql-redis/it.sh` に、runner の rootfs から次を行う結合テストのスクリプトを置く。接続先はサービス名と既定のポートである。
@@ -107,7 +107,7 @@ init と `run` の動作は、Linux のコンテナの中でしか確かめら�
 | ほかのサービスのファイルへの書き込みの可否 | `mysqld` が所有し、その他のユーザーに書き込みの権限がないファイル（候補は `/svc/db/var/lib/mysql/auto.cnf`）に追記する | 失敗する |
 | ほかのサービスへのシグナルの可否 | `/proc/*/comm` が `mysqld` のプロセスに `kill -0` | 失敗する |
 
-- 書き込みの対象は、ディレクトリへのファイルの作成ではなく、既存のファイルへの追記にする。公式の `mysql:8.4` のイメージでは、`/var/lib/mysql` が `mysql:mysql` の所有で、パーミッションが 1777（`drwxrwxrwt`）であることを確かめた（初期化の前のイメージを `docker run --entrypoint /bin/bash` で起動し、`ls -la /var/lib/mysql` で確認）。`mysql:8.0` も同じと推定するが、未確認である。このパーミッションでは、ディレクトリへのファイルの作成は、権限を落としても成功する。対象のファイルの所有者とパーミッションは実装時に確かめ、`## 解決方法` に書く。
+- 書き込みの対象は、ディレクトリへのファイルの作成ではなく、既存のファイルへの追記にする。公式の `mysql:8.4` のイメージでは、`/var/lib/mysql` が `mysql:mysql` の所有で、パーミッションが 1777（`drwxrwxrwt`）であることを確かめた（初期化の前のイメージを `docker run --entrypoint /bin/bash` で起動し、`ls -la /var/lib/mysql` で確認）。このパーミッションでは、ディレクトリへのファイルの作成は、権限を落としても成功する。対象のファイルの所有者とパーミッションは実装時に確かめ、`## 解決方法` に書く。
 - `mysqld` の pid は `/proc/*/comm` から探す。`debian:13-slim` には `pgrep`（procps）が入っていないためである。
 - `x-ocicompose.user` を指定しない場合（uid 1000）と、`x-ocicompose.user: "0"` を指定した場合（uid 0）の両方で確かめる。uid 0 でも、ケーパビリティがないので mount、書き込み、シグナルが失敗することを確かめるためである。uid 0 の場合の uid の期待値は 0 である。
 - `x-ocicompose.user` は compose ファイルの値なので、uid 0 の場合は `examples/mysql-redis/compose.yml` を書き換えた compose ファイルを、テストの一時ディレクトリに作って使う。
@@ -143,3 +143,57 @@ init と `run` の動作は、Linux のコンテナの中でしか確かめら�
 - CHANGELOG.md の `## develop` の ADD に、`examples/` の例と E2E テストを追加した旨のエントリがある。
 
 ## 解決方法
+
+### 追加したもの
+
+- `examples/runner-debian/`：docs/design.md の「サンプル」のとおりの `Dockerfile` と、ビルドの方法と Java や Node.js のテスト向けの拡張の方法を書いた `README.md`。
+- `examples/mysql-redis/`：`compose.yml`（`db` と `cache`、`x-ocicompose.base` は `docker-daemon:ocicompose-e2e/runner-debian:latest`）、`it.sh`、`README.md`。
+- `e2e/e2e_test.go`（ビルドタグ `e2e`）と `e2e/doc.go`。`e2e/testdata/check.sh` と `e2e/testdata/fallback/compose.yml`。
+- Makefile の `e2e` ターゲット。`.golangci.yml` の `run.build-tags` の `e2e`。
+- CODEBASE.md の「E2E テストの実行（make e2e）」の節と、「コードの配置」の表の `examples/` と `e2e/`。CHANGELOG.md の ADD のエントリ。docs/design.md の「リポジトリの構成」の `e2e/`。
+
+### MariaDB のクライアントの確認結果
+
+Debian 13 の `default-mysql-client` は MariaDB 11.8.9 のクライアントである。
+`mysql:8.4`（8.4.13）の `app` と `root` の認証方式が `caching_sha2_password` であることを `mysql.user` で確かめたうえで、次の結果を得た。
+実装の途中までは `mysql:8.0`（8.0.46）を対象にしていて、そこでも同じ結果だった。
+
+- オプションなし：`ERROR 2026 (HY000): TLS/SSL error: self-signed certificate in certificate chain` で失敗する。MariaDB 11.8 のクライアントが既定でサーバーの証明書を検証し、公式の mysql イメージが初期化のときに作る自己署名の証明書を拒否するためである。
+- `--skip-ssl-verify-server-cert`：TLSv1.3 で接続できる。
+- `--skip-ssl`：TLS なしで接続できる。
+- `FLUSH PRIVILEGES` で認証のキャッシュを消したあとも、上の 2 つで接続できる（キャッシュを使わない完全な認証でも接続できる）。
+
+このため、Oracle が配布する MySQL のクライアントへの差し替えは行わず、`it.sh` では `--skip-ssl-verify-server-cert` を付けて TLS のまま接続する。
+結果を `examples/runner-debian/README.md` と docs/design.md の「サンプル」に書き、docs/design.md の「実装時に確かめる事項」からこの項目を消した。
+
+### 書き込みの対象のファイル
+
+`mysql:8.4` の統合イメージで、`/svc/db/var/lib/mysql` は所有者 999:999、パーミッション 1777（`drwxrwxrwt`）だった。
+`/svc/db/var/lib/mysql/auto.cnf` は所有者 999:999（`mysql`）、パーミッション 0640 であり、その他のユーザーに書き込みの権限がない。
+設計方針の候補どおり、このファイルへの追記を書き込みの確認に使った。
+
+### 実装上の判断
+
+- `db` のイメージは、当初の設計方針では `mysql:8.0` だった。実装の途中でユーザーから `mysql:8.4` にするよう指示があったので変え、設計方針の記述も `mysql:8.4` に合わせた。
+- 代替モードの `/dev` の確認では、`docker exec <コンテナ> /.ocicompose/ocicompose wait --timeout 1m` で準備完了を待ってから、`exec box ls /dev` を実行する。
+- 代替モードの確認では、`--cap-add SYS_ADMIN` と `--security-opt apparmor=unconfined` のどちらも付けない。
+- 統合イメージとコンテナの名前には、プロセス ID を付ける。`make e2e` を同時に実行しても名前が衝突しないようにするためである。
+
+### 検証
+
+- `make e2e`：すべての項目が通った。
+  - 環境：macOS 27.2.1（Apple Silicon、arm64）、Docker Desktop（Docker Engine 29.9.3、aarch64）。
+  - 所要時間：`go test` が 83.0 秒、`make e2e` 全体が 84.5 秒（`mysql:8.4` で実行）。公式のイメージは取得済みの状態で実行した。初回の取得にかかる時間は計測していない。
+- テストの側の期待値を壊したときの失敗：ラベルのサービス名、`IT OK`、終了コード 3、uid 1000、CapEff、CapBnd、NoNewPrivs、mount、書き込み、シグナル、代替モードのログの案内、`/dev` のデバイスの 12 箇所の期待値を変え、該当するすべての項目が失敗することを確かめた。この確認は `mysql:8.0` を対象にしていたときに行った。テストのコードは `mysql:8.4` に変えたあとも同じである。変更は戻した。`it.sh` に `--skip-ssl-verify-server-cert` を付ける前の実行では、「起動と結合テスト」が失敗した。
+- `make check`：通った（`golangci-lint` は `e2e/` を含めて 0 issues）。
+- E2E テストのあとに、`ocicompose-e2e` で始まる統合イメージとコンテナが残っていないことを確かめた。
+
+### 確かめていない事項
+
+- amd64 のホストでの実行。0001 で CI に組み込むときに確かめる。
+- AppArmor が有効な Linux のホストでの実行。
+
+### PR とマージコミット
+
+- PR：https://github.com/Yasushi/ocicompose/pull/11
+- マージコミット：未マージ。squash merge 後のコミットは `0009 公式の mysql と redis を使う E2E テストを手元で実行できるようにする (#11)` になる。

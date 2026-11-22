@@ -4,6 +4,9 @@ version: "2"
 run:
   # テストコードも解析の対象にする。
   tests: true
+  # E2E テスト（e2e/）も解析の対象にする。
+  build-tags:
+    - e2e
 
 linters:
   # standard（errcheck、govet、ineffassign、staticcheck、unused）に加えて有効にする linter。

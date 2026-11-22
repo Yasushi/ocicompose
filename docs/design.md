@@ -486,9 +486,10 @@ WORKDIR /work
 このサンプルは、`examples/` の結合テストの例（公式の mysql と redis に接続するスクリプト）を動かすための最小構成である。
 Java や Node.js のテストに使う場合の拡張方法（JDK を入れる、ビルドツールのキャッシュを置くなど）は、サンプルの README で説明する。
 
-Debian の `default-mysql-client` は MariaDB のクライアントである。
-MySQL 8.0 の既定の認証方式（`caching_sha2_password`）で接続できるかは、実装時に確かめる。
-接続できない場合は、Oracle が配布する MySQL のクライアントを入れる手順に差し替える。
+Debian の `default-mysql-client` は MariaDB のクライアント（Debian 13 では 11.8）である。
+MySQL 8.4 の既定の認証方式（`caching_sha2_password`）で接続できることを確かめた。
+ただし、MariaDB 11.8 のクライアントは既定でサーバーの証明書を検証し、公式の mysql イメージが作る自己署名の証明書を拒否する。
+そのため、結合テストの例では `--skip-ssl-verify-server-cert` を付けて接続する。
 
 ## 権限と安全性
 
@@ -593,6 +594,7 @@ packslip への対応は、GitHub Releases での配布ができてから追加�
 ├── examples/
 │   ├── runner-debian/       runner イメージのサンプル
 │   └── mysql-redis/         公式の mysql と redis を使う結合テストの例
+├── e2e/                   E2E テスト（ビルドタグ e2e）
 ├── docs/
 │   ├── design.md            この文書
 │   ├── background.md        起動方式の比較
@@ -666,6 +668,5 @@ macOS 上で確かめる対象は `build` の動作（イメージの取得、�
 
 次の項目は、方針は決まっているが、前提となる事実を実装時に確かめる。
 
-- Debian の `default-mysql-client`（MariaDB のクライアント）が、MySQL 8.0 の `caching_sha2_password` で接続できるか（「サンプル」の節）。
 - docker compose が `env_file` のファイルの中身を変数展開するか（「変数展開」の節）。
 - docker compose が `env_file` 中の `=` を含まない行をどう扱うか。シェルから値を取る扱いでなければ、ocicompose もそれに合わせ、値なしの変数として扱うのは `environment` の書き方だけにする（「起動時の環境変数」の節）。
