@@ -134,13 +134,13 @@ compose-go（`github.com/compose-spec/compose-go/v2`）の 2026-11-16 時点の 
 
 1. docker compose は `env_file` の中身を変数展開する。対象は引用符なしの値と二重引用符の値で、一重引用符の値と `format: raw` のファイルは展開しない。展開に使う値は、プロジェクトの環境（シェルの環境変数、次に `.env` または `--env-file` のファイル）、サービスの `environment` の値、同じ env ファイルとそれより前の env ファイルで先に定義した変数の順に探す。
 2. `=` を含まない行は、1 と同じ出どころ（プロジェクトの環境、次にサービスの `environment`）から値を取る。見つかればその値（空文字列を含む）で渡し、見つからなければ変数を渡さない。無視もエラーもしない。
-3. ファイルの書式は compose-spec の `### Env_file format` の節のとおりに解釈する。compose.yml では、文字列、文字列のリスト、`path`、`required`、`format` を持つマップのリストを受け付ける。
+3. ファイルの書式は compose-spec の `### Env_file format` の節のとおりに解釈する。仕様書にない挙動として、`:` を区切りとして受け付けることと、閉じ引用符の後ろを同じ行の次の定義として読むことがある。compose.yml では、文字列、文字列のリスト、`path`、`required`、`format` を持つマップのリストを受け付ける。
 
 問い 2 の結果は「シェルから値を取る扱い」に当たるので、`env_file` の `=` を含まない行を値なしの変数として扱うという docs/design.md の「起動時の環境変数」の方針は、そのまま成り立つ。
 
 ### 問い 1：変数展開の挙動
 
-挙動は次のとおりである。下の出力 A と出力 B で確かめた。
+挙動は次のとおりである。下の出力 A から出力 D で確かめた。
 
 - 引用符なしの値（`UNQ=${SHELLVAR}`、`UNQ2=$SHELLVAR`）と二重引用符の値（`DQ="${SHELLVAR}"`）は展開する。
 - 一重引用符の値（`SQ='${SHELLVAR}'`）は展開せず、`${SHELLVAR}` のまま渡す。
@@ -180,11 +180,12 @@ compose-spec の仕様書の `### Env_file format` の節は「Unquoted and doub
 
 compose-spec の仕様書は「`=VAL` may be omitted, in such cases the variable is unset.」と書いている。
 見つからない場合に変数を渡さないという点は観察と一致する。
-シェルなどから値を取ることは、仕様書のこの文には書かれておらず、仕様書の `## environment` の節が値なしの変数について「Compose relies on you to resolve the value」と書いている扱いと同じである。
+シェルなどから値を取ることは、仕様書のこの文には書かれていない。
+この扱いは、仕様書の `## environment` の節が値なしの変数について「Compose relies on you to resolve the value」と書いている扱いと同じである。
 
 ### 問い 3：書式と書き方の挙動
 
-ファイルの書式について、出力 A と出力 B で次を確かめた。
+ファイルの書式について、出力 A、出力 B、出力 E で次を確かめた。
 
 - `#` で始まる行と空行は無視する。
 - 行頭の `export ` は取り除く（`export EXPORTED=yes` は `EXPORTED=yes`）。
@@ -481,7 +482,7 @@ networks:
 `extractVarValue` は閉じ引用符の直後からの残りを返し、`parser.parse` はその残りを `getStatementStart` に渡す。
 `getStatementStart` は空白を読み飛ばし、`#` で始まればその行を読み飛ばし、それ以外なら次の定義の始まりとする。
 
-### 0013、0015、0016 と docs/design.md への反映
+### 0013、0015、0016 と docs/design.md に反映した内容
 
 次の反映は設計方針の変更を含むので、2026-11-22 にユーザーの承認を得て、0013、0015、0016 を polish し、docs/design.md を直した。各 issue の設計方針は次のとおりである。
 0013 の polish では、反映の内容に加えて、出力 E で確かめた閉じ引用符の後ろの扱いと、現行の `serviceEnv` が値なしの変数を読み飛ばすことを踏まえた合成の順序も設計方針に書いた。
