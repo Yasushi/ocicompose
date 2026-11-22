@@ -6,12 +6,12 @@
 - Model: Opus 5.5
 - Branch: feature/add-graceful-stop
 - Polished: {YYYY-MM-DD}
-- Refreshed: 2026-11-20
+- Refreshed: 2026-11-22
 
 ## 前提となる issue
 
 - `0007`（完了 2026-11-20）: 停止処理を持つ init を変えるため。
-- `0009`（open）: 停止処理を E2E テストで確かめるため。
+- `0009`（完了 2026-11-22）: 停止処理を E2E テストで確かめるため。
 
 ## 目的
 
