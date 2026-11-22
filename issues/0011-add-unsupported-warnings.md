@@ -2,7 +2,7 @@
 
 - Priority: Medium
 - Created: 2026-11-16
-- Completed: {YYYY-MM-DD}
+- Completed: 2026-11-22
 - Model: Opus 5.5
 - Branch: feature/add-unsupported-warnings
 - Polished: 2026-11-22
@@ -148,3 +148,44 @@ docker compose 向けの compose.yml を流用したときに、効いていな�
 - CHANGELOG.md の `## develop` の `ADD` に、未対応の compose 項目の警告と `build` の `--strict` を記載している。
 
 ## 解決方法
+
+### 変更したもの
+
+- `internal/compose/node.go`
+  - 警告の型 `Warning`（`File`、`Line`、`Column`、`Path`、`Reason`）を加えた。`String()` は `Error.Error()` と同じ形の 1 行を返し、組み立ては共通の `formatLocated` で行う。
+  - `decoder` に `warnings` を持たせ、警告を加える `(*decoder).warnf` を加えた。
+- `internal/compose/compose.go`
+  - `Project.Warnings` を加えた。`Parse` は解析に成功した場合だけ警告を入れて返す。
+  - `(*decoder).unsupportedKey` を加え、`project`、`service`、`healthcheck`、`dependencyEntry` の `switch` の `default` から呼ぶ。`x-` で始まるキーは警告しない。
+  - `xOcicompose` の `default` では、`x-` で始まるキーも含めて未知のキーを警告する。
+  - `condition: service_completed_successfully` は `condition` の値の位置で、依存先がない `required: false` の依存は依存先のサービス名のキーの位置で警告する。
+  - 案内は `topLevelHints`（`version`）と `serviceHints`（`ports`、`networks`、`build`）に置いた。`condition: service_completed_successfully` の警告には、対応しない理由を書く。
+  - 「警告は 0011 で加える」とあったコメントと、「読み飛ばす」とあった関数のコメントを、実装後の挙動に合わせて書き換えた。
+- `cmd/ocicompose/build.go`、`cmd/ocicompose/main.go`
+  - `build` に `--strict` を加え、使い方に記載した。
+  - `reportWarnings` を加え、`build` が `compose.Load` の直後（イメージ内用バイナリを読む前）に呼ぶ。`--strict` なしでは `build: warning: <警告>` を書いて続け、`--strict` ありでは `build: <警告>` をすべて書いてから `the compose file has N warning(s), which are errors with --strict` を返し、終了コード 2 で終わる。
+- 単体テスト
+  - `internal/compose`：`TestParseWarnings`（8 ケース）、`TestParseWarningsDeterministic`、`TestParseErrorWithoutWarnings` を加えた。`TestLoadFull` と `TestLoadMerge` で警告が 0 件であることを、`TestLoadForms` で 7 件の警告を確かめるようにした。
+  - `cmd/ocicompose`：`TestBuildWarnings`（`--strict` なし、`--strict` あり、`--strict` ありで警告なしの 3 ケース）を加えた。
+  - `internal/compose/testdata/full.yml` は、対応する項目だけを書いたファイルとして警告が 0 件になるように、`depends_on` の `restart: true` を `required: true` に替えた。
+- docs/design.md の「対応しない項目」に、`healthcheck` と `depends_on` の各依存の未対応のキー、依存先がない `required: false` の依存、`x-ocicompose` の中の未知のキー、`x-` で始まるキーを警告しないこと、`--strict` ですべての警告を表示してから終了コード 2 で終わることを書き加えた。
+- CHANGELOG.md の `## develop` の `ADD` に、警告と `--strict` を記載した。
+
+### 検証
+
+- `make check`：通った。
+- `make e2e`：通った。所要時間は 111.7 秒だった。E2E テストは `--strict` を付けずにビルドするので、警告が出ないことまでは確かめていない。
+- 環境：macOS 27.2.1（Apple Silicon、Darwin arm64）、Docker Desktop（Docker Engine 29.9.3、arm64）。
+- 壊れたときに失敗するかの確認（変更は戻した）
+  - `service` の `default` で警告しないように変えると、`TestLoadForms`、`TestParseWarnings`、`TestParseWarningsDeterministic` が失敗した。
+  - `reportWarnings` が `--strict` でもエラーを返さないように変えると、`TestBuildWarnings` の「--strict あり」が失敗した。
+  - `unsupportedKey` が `x-` で始まるキーも警告するように変えると、`TestLoadMerge` と、`TestParseWarnings` の「x- で始まるキー」と「マージキーで取り込んだ未対応のキー」が失敗した。
+
+### 確かめていない事項
+
+- amd64 のホストと、Docker Engine を直接使う Linux のホストでの実行。0001 で CI に組み込むときに確かめる。
+
+### PR とマージコミット
+
+- PR：{PR の URL}
+- マージコミット：{マージコミット}
