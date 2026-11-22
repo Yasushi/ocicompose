@@ -13,7 +13,7 @@
 - `0004`（完了 2026-11-18）: 焼き込みのレイヤーを平坦化したレイヤーの上に置くため。
 - `0005`（完了 2026-11-18）: build にオプションを加えるため。
 - `0009`（完了 2026-11-22）: 焼き込んだ初期化スクリプトの実行を E2E テストで確かめるため。
-- `0011`（open）: `--bake-binds` なしの bind を警告するため。
+- `0011`（完了 2026-11-22）: `--bake-binds` なしの bind を警告するため。
 
 ## 目的
 
@@ -27,6 +27,8 @@ docs/design.md の「bind の焼き込み」に従い、`--bake-binds` を付け
 ## 現状
 
 - 試作は `volumes` を扱わない。
+- `internal/compose/compose.go` の `decoder.service` は `volumes` を読まず、0011 により `default` の `unsupportedKey` が、書き方によらず `volumes` を 1 つの未対応のキーとして警告する。警告は `Project.Warnings` に入り、`build` が表示する。`--strict` では終了コード 2 で終わる。
+- `internal/compose/compose_test.go` の `TestParseWarnings` の「サービスの未対応のキー」は、サービスの `volumes` を未対応のキーの例として使っている。bind 以外の `volumes` と `--bake-binds` なしの bind を区別して警告するときに、この例と期待する警告を替える。トップレベルの `volumes` は引き続き未対応のキーである。
 
 ## 設計方針
 

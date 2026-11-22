@@ -6,7 +6,7 @@
 - Model: Opus 5.5
 - Branch: feature/add-healthcheck-retries
 - Polished: {YYYY-MM-DD}
-- Refreshed: 2026-11-20
+- Refreshed: 2026-11-22
 
 ## 前提となる issue
 
@@ -24,6 +24,8 @@ unhealthy なサービスを準備完了の待ち時間（既定 180 秒）よ�
 ## 現状
 
 - `spec.Health` は `Test`、`Interval`、`Timeout`、`StartPeriod` を持ち、`retries` を持たない。
+- `internal/compose/compose.go` の `decoder.healthcheck` は `retries` を読まず、0011 により `default` の `unsupportedKey` が `retries` を未対応のキーとして警告する。
+- `internal/compose/testdata/forms.yml` の `unknown-keys` は `healthcheck.retries` を未対応のキーの例として使い、`TestLoadForms` がその警告を期待している。`retries` に対応したら、この例と期待する警告を替える。
 - 0007 の init（`internal/supervisor/supervisor_linux.go`）は、ヘルスチェックの失敗を数えず、healthy になるまで `Interval` ごとに試し続ける。`StartPeriod` は実行の時刻に影響しない。
 
 ## 設計方針

@@ -29,7 +29,8 @@ docker compose 向けの compose.yml でよく使われる項目である。
 
 ## 現状
 
-- `internal/compose/compose.go` の `decoder.service` は `env_file` のキーを読まない。`switch e.key` に `env_file` の分岐はない。
+- `internal/compose/compose.go` の `decoder.service` は `env_file` のキーを読まない。`switch e.key` に `env_file` の分岐はなく、0011 により `default` の `unsupportedKey` が `env_file` を未対応のキーとして警告する。`env_file` の分岐を加えると、この警告は出なくなる。
+- `internal/compose/compose_test.go` の `TestParseWarnings` の「サービスの未対応のキー」は、`env_file` を未対応のキーの例として使っている。`env_file` に対応したら、この例から外す。
 - `Load(path)` はファイルを読んで `Parse(data, filename)` に渡す。`Parse` は compose ファイルの中身だけを解析し、ほかのファイルを読まない。
 - `EnvVar` は `Name` と `Value *string` を持ち、`Value` が nil のときに値なしの変数を表す。
 - `cmd/ocicompose/service.go` の `serviceEnv(cfg.Env, svc.Environment)` が、イメージの `ENV` と `environment` を合成して `services.json` の `Env` にする。

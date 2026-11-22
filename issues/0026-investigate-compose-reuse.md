@@ -6,10 +6,11 @@
 - Model: Opus 5.5
 - Branch: feature/investigate-compose-reuse
 - Polished: {YYYY-MM-DD}
+- Refreshed: 2026-11-22
 
 ## 関連 issue
 
-- `0011`（open）: 未対応の compose 項目を警告し、`--strict` でエラーにする。この issue で検討する「未対応のキーを警告せずに無視する」動作は、0011 の警告の出し方に関わる。
+- `0011`（完了 2026-11-22）: 未対応の compose 項目を警告し、`--strict` でエラーにする。この issue で検討する「未対応のキーを警告せずに無視する」動作は、0011 の警告の出し方に関わる。
 - `0016`（open）: `x-ocicompose` の値も変数展開の対象にしている。`x-ocicompose` を compose ファイルの外から渡す場合に、その値を展開するかが関わる。
 - `0019`（open）: テストコマンドのユーザーを `docker run` 時の `OCICOMPOSE_USER` で上書きする。`x-ocicompose.user` を外から渡す仕組みと役割が重なる。
 
