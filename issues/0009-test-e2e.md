@@ -2,7 +2,7 @@
 
 - Priority: High
 - Created: 2026-11-16
-- Completed: {YYYY-MM-DD}
+- Completed: 2026-11-22
 - Model: Opus 5.5
 - Branch: feature/test-e2e
 - Polished: 2026-11-20
@@ -143,3 +143,54 @@ init と `run` の動作は、Linux のコンテナの中でしか確かめら�
 - CHANGELOG.md の `## develop` の ADD に、`examples/` の例と E2E テストを追加した旨のエントリがある。
 
 ## 解決方法
+
+### 追加したもの
+
+- `examples/runner-debian/`：docs/design.md の「サンプル」のとおりの `Dockerfile` と、ビルドの方法と Java や Node.js のテスト向けの拡張の方法を書いた `README.md`。
+- `examples/mysql-redis/`：`compose.yml`（`db` と `cache`、`x-ocicompose.base` は `docker-daemon:ocicompose-e2e/runner-debian:latest`）、`it.sh`、`README.md`。
+- `e2e/e2e_test.go`（ビルドタグ `e2e`）と `e2e/doc.go`。`e2e/testdata/check.sh` と `e2e/testdata/fallback/compose.yml`。
+- Makefile の `e2e` ターゲット。`.golangci.yml` の `run.build-tags` の `e2e`。
+- CODEBASE.md の「E2E テストの実行（make e2e）」の節と、「コードの配置」の表の `examples/` と `e2e/`。CHANGELOG.md の ADD のエントリ。docs/design.md の「リポジトリの構成」の `e2e/`。
+
+### MariaDB のクライアントの確認結果
+
+Debian 13 の `default-mysql-client` は MariaDB 11.8.9 のクライアントである。
+`mysql:8.0`（8.0.46）の `app` と `root` の認証方式が `caching_sha2_password` であることを `mysql.user` で確かめたうえで、次の結果を得た。
+
+- オプションなし：`ERROR 2026 (HY000): TLS/SSL error: self-signed certificate in certificate chain` で失敗する。MariaDB 11.8 のクライアントが既定でサーバーの証明書を検証し、公式の mysql イメージが初期化のときに作る自己署名の証明書を拒否するためである。
+- `--skip-ssl-verify-server-cert`：TLSv1.3 で接続できる。
+- `--skip-ssl`：TLS なしで接続できる。
+- `FLUSH PRIVILEGES` で認証のキャッシュを消したあとも、上の 2 つで接続できる（キャッシュを使わない完全な認証でも接続できる）。
+
+このため、Oracle が配布する MySQL のクライアントへの差し替えは行わず、`it.sh` では `--skip-ssl-verify-server-cert` を付けて TLS のまま接続する。
+結果を `examples/runner-debian/README.md` と docs/design.md の「サンプル」に書き、docs/design.md の「実装時に確かめる事項」からこの項目を消した。
+
+### 書き込みの対象のファイル
+
+`mysql:8.0` の統合イメージで、`/svc/db/var/lib/mysql` は所有者 999:999、パーミッション 1777（`drwxrwxrwt`）であり、`mysql:8.4` と同じだった。
+`/svc/db/var/lib/mysql/auto.cnf` は所有者 999:999（`mysql`）、パーミッション 0640 であり、その他のユーザーに書き込みの権限がない。
+設計方針の候補どおり、このファイルへの追記を書き込みの確認に使った。
+
+### 実装上の判断
+
+- 代替モードの `/dev` の確認では、`docker exec <コンテナ> /.ocicompose/ocicompose wait --timeout 1m` で準備完了を待ってから、`exec box ls /dev` を実行する。
+- 代替モードの確認では、`--cap-add SYS_ADMIN` と `--security-opt apparmor=unconfined` のどちらも付けない。
+- 統合イメージとコンテナの名前には、プロセス ID を付ける。`make e2e` を同時に実行しても名前が衝突しないようにするためである。
+
+### 検証
+
+- `make e2e`：すべての項目が通った。
+  - 環境：macOS 27.2.1（Apple Silicon、arm64）、Docker Desktop（Docker Engine 29.9.3、aarch64）。
+  - 所要時間：`go test` が 79.6 秒、`make e2e` 全体が 80 秒。公式のイメージは取得済みの状態で実行した。初回の取得にかかる時間は計測していない。
+- テストの側の期待値を壊したときの失敗：ラベルのサービス名、`IT OK`、終了コード 3、uid 1000、CapEff、CapBnd、NoNewPrivs、mount、書き込み、シグナル、代替モードのログの案内、`/dev` のデバイスの 12 箇所の期待値を変え、該当するすべての項目が失敗することを確かめた。変更は戻した。`it.sh` に `--skip-ssl-verify-server-cert` を付ける前の実行では、「起動と結合テスト」が失敗した。
+- `make check`：通った（`golangci-lint` は `e2e/` を含めて 0 issues）。
+- E2E テストのあとに、`ocicompose-e2e` で始まる統合イメージとコンテナが残っていないことを確かめた。
+
+### 確かめていない事項
+
+- amd64 のホストでの実行。0001 で CI に組み込むときに確かめる。
+- AppArmor が有効な Linux のホストでの実行。
+
+### PR とマージコミット
+
+未作成。
