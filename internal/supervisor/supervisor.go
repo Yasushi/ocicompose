@@ -5,7 +5,8 @@
 // 全サービスがヘルスチェックに成功したら準備完了のファイルを作り、テストコマンドを run --no-wait 経由で実行する。
 // テストコマンドが終わるか、シグナルを受け取るか、サービスが終わったら、サービスを止めて終了コードを返す。
 //
-// 引数の解析、OCICOMPOSE_READY_TIMEOUT の解析、依存の検査、起動できるサービスの選択、/etc/hosts に書く内容の生成、
+// 引数の解析、OCICOMPOSE_READY_TIMEOUT と OCICOMPOSE_STOP_TIMEOUT の解析、依存の検査、起動できるサービスと止められるサービスの選択、
+// /etc/hosts に書く内容の生成、
 // 終了ステータスから終了コードへの変換、サービスの出力への接頭辞の付与、rootfs の中のディレクトリとファイルの用意は OS に依存しない。
 // これらはビルドタグのないファイルに置き、macOS でもテストできるようにしている。
 // プロセスの起動、chroot、mount、mknod、ゾンビプロセスの回収、シグナルの受信は supervisor_linux.go に置く。
@@ -38,7 +39,7 @@ const (
 	// ExitFailure は、services.json の読み込み、依存の検査、起動の準備、サービスの起動、run の起動の失敗と、
 	// サービスのプロセスが終わったこと、準備完了の待ち時間を過ぎたこと、Linux 以外で実行したことを示す。
 	ExitFailure = 1
-	// ExitUsage は、OCICOMPOSE_READY_TIMEOUT が解析できないか 0 以下であることを示す。
+	// ExitUsage は、OCICOMPOSE_READY_TIMEOUT か OCICOMPOSE_STOP_TIMEOUT が解析できないか 0 以下であることを示す。
 	ExitUsage = 2
 )
 
@@ -47,6 +48,14 @@ const ReadyTimeoutEnv = "OCICOMPOSE_READY_TIMEOUT"
 
 // DefaultReadyTimeout は、ReadyTimeoutEnv が未設定か空文字列のときの、準備完了を待つ時間である。
 const DefaultReadyTimeout = 180 * time.Second
+
+// StopTimeoutEnv は、停止の処理を始めてから SIGKILL に切り替えるまでの待ち時間を指定する環境変数の名前である。
+const StopTimeoutEnv = "OCICOMPOSE_STOP_TIMEOUT"
+
+// DefaultStopTimeout は、StopTimeoutEnv が未設定か空文字列のときの待ち時間である。
+// docker stop の既定の猶予（10 秒）より短くする。
+// 長いと、init が SIGKILL を送る前に Docker がコンテナごと強制終了し、停止の処理が最後まで動かないためである。
+const DefaultStopTimeout = 8 * time.Second
 
 // prefixWidth は、サービスの出力の接頭辞で、サービス名を左詰めにする幅である。
 const prefixWidth = 8
@@ -77,7 +86,13 @@ func (l *logger) Printf(format string, a ...any) {
 func Run(args []string, stdout, stderr io.Writer) int {
 	log := &logger{w: stderr}
 	cmd := parseArgs(args)
-	timeout, err := parseReadyTimeout(os.Getenv(ReadyTimeoutEnv))
+	// 環境変数の誤りは、サービスを起動する前に知らせる。
+	readyTimeout, err := parseReadyTimeout(os.Getenv(ReadyTimeoutEnv))
+	if err != nil {
+		log.Printf("%v", err)
+		return ExitUsage
+	}
+	stopTimeout, err := parseStopTimeout(os.Getenv(StopTimeoutEnv))
 	if err != nil {
 		log.Printf("%v", err)
 		return ExitUsage
@@ -86,7 +101,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		log.Printf("init is only supported on linux")
 		return ExitFailure
 	}
-	return run(cmd, timeout, stdout, log)
+	return run(cmd, readyTimeout, stopTimeout, stdout, log)
 }
 
 // parseArgs は、init の引数からテストコマンドを取り出す。
@@ -103,17 +118,29 @@ func parseArgs(args []string) []string {
 }
 
 // parseReadyTimeout は、ReadyTimeoutEnv の値から準備完了を待つ時間を決める。
-// 空文字列なら DefaultReadyTimeout を返す。time.ParseDuration で解析できない値と、0 以下の値はエラーにする。
+// 規則は parseTimeout のとおりで、空文字列なら DefaultReadyTimeout を返す。
 func parseReadyTimeout(v string) (time.Duration, error) {
+	return parseTimeout(ReadyTimeoutEnv, v, DefaultReadyTimeout)
+}
+
+// parseStopTimeout は、StopTimeoutEnv の値から、停止の処理を始めてから SIGKILL に切り替えるまでの待ち時間を決める。
+// 規則は parseTimeout のとおりで、空文字列なら DefaultStopTimeout を返す。
+func parseStopTimeout(v string) (time.Duration, error) {
+	return parseTimeout(StopTimeoutEnv, v, DefaultStopTimeout)
+}
+
+// parseTimeout は、環境変数 name の値 v を time.ParseDuration の書式で解析する。
+// 空文字列なら def を返す。解析できない値と、0 以下の値は、errUsage を包んだエラーにする。
+func parseTimeout(name, v string, def time.Duration) (time.Duration, error) {
 	if v == "" {
-		return DefaultReadyTimeout, nil
+		return def, nil
 	}
 	d, err := time.ParseDuration(v)
 	if err != nil {
-		return 0, fmt.Errorf("%w: %s: %w", errUsage, ReadyTimeoutEnv, err)
+		return 0, fmt.Errorf("%w: %s: %w", errUsage, name, err)
 	}
 	if d <= 0 {
-		return 0, fmt.Errorf("%w: %s must be positive: %s", errUsage, ReadyTimeoutEnv, v)
+		return 0, fmt.Errorf("%w: %s must be positive: %s", errUsage, name, v)
 	}
 	return d, nil
 }
@@ -203,6 +230,31 @@ func startable(services []spec.Service, started, healthy map[string]bool) []stri
 			}
 		}
 		if ok {
+			names = append(names, s.Name)
+		}
+	}
+	return names
+}
+
+// stoppable は、running に含まれるサービスのうち、running に含まれるほかのどのサービスの DependsOn にも現れないものの名前を、
+// services の順に返す。停止の処理で、依存する側を先に止め、依存される側を後に止めるために使う。
+//
+// DependsOn の条件（service_started と service_healthy）は、止める順序に影響しない。
+// 依存の循環は checkDeps が起動の前に拒否するので、ここでは扱わない。
+func stoppable(services []spec.Service, running map[string]bool) []string {
+	// 動いているサービスから依存されているサービスの集合である。
+	needed := make(map[string]bool, len(services))
+	for _, s := range services {
+		if !running[s.Name] {
+			continue
+		}
+		for dep := range s.DependsOn {
+			needed[dep] = true
+		}
+	}
+	var names []string
+	for _, s := range services {
+		if running[s.Name] && !needed[s.Name] {
 			names = append(names, s.Name)
 		}
 	}

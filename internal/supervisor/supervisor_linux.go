@@ -28,10 +28,6 @@ const (
 	containerResolvPath = "/etc/resolv.conf"
 )
 
-// stopTimeout は、サービスに SIGTERM を送ってから SIGKILL に切り替えるまでの待ち時間である。
-// 0010 で docs/design.md の「停止」のとおりに変える。
-const stopTimeout = 20 * time.Second
-
 // maxLineLength は、サービスの出力の 1 行として書く最大のバイト数である。
 // これを超える行は、この長さごとに分けて別の行として書く。
 const maxLineLength = 64 * 1024
@@ -152,23 +148,31 @@ type event struct {
 // supervisor は init の実行時の状態である。
 // procs と out 以外のフィールドは、イベントループのゴルーチンだけが読み書きする。
 type supervisor struct {
-	log      *logger
-	out      io.Writer  // サービスの出力の書き込み先
-	outMu    sync.Mutex // out への 1 行の書き込みを排他する
-	cmd      []string   // テストコマンド。なければ nil
-	services []spec.Service
-	states   []*serviceState
-	procs    procTable
-	devNull  *os.File
-	sigs     chan os.Signal
-	events   chan event
-	done     chan struct{} // 停止の処理に入ったら閉じる。タイマーがイベントを送るのをやめる
-	readers  sync.WaitGroup
-	ready    bool
+	log   *logger
+	out   io.Writer  // サービスの出力の書き込み先
+	outMu sync.Mutex // out への 1 行の書き込みを排他する
+	cmd   []string   // テストコマンド。なければ nil
+	// cmdPID はテストコマンドの pid である。テストコマンドのプロセスグループの ID でもある。
+	// run は syscall.Exec でテストコマンドに置き換わるので、run --no-wait の pid がテストコマンドの pid になる。
+	cmdPID int
+	// cmdRunning は、テストコマンドを起動し、まだ回収していないことを示す。
+	cmdRunning bool
+	// stopTimeout は、停止の処理を始めてから SIGKILL に切り替えるまでの待ち時間である（OCICOMPOSE_STOP_TIMEOUT）。
+	stopTimeout time.Duration
+	services    []spec.Service
+	states      []*serviceState
+	procs       procTable
+	devNull     *os.File
+	sigs        chan os.Signal
+	events      chan event
+	done        chan struct{} // 停止の処理に入ったら閉じる。タイマーがイベントを送るのをやめる
+	readers     sync.WaitGroup
+	ready       bool
 }
 
 // run は init の本体である。
-func run(cmd []string, timeout time.Duration, stdout io.Writer, log *logger) int {
+// readyTimeout は準備完了を待つ時間、stopTimeout は停止の処理を始めてから SIGKILL に切り替えるまでの待ち時間である。
+func run(cmd []string, readyTimeout, stopTimeout time.Duration, stdout io.Writer, log *logger) int {
 	s, err := spec.Load(spec.SpecPath)
 	if err != nil {
 		log.Printf("%v", err)
@@ -196,20 +200,21 @@ func run(cmd []string, timeout time.Duration, stdout io.Writer, log *logger) int
 	defer func() { _ = devNull.Close() }()
 
 	sv := &supervisor{
-		log:      log,
-		out:      stdout,
-		cmd:      cmd,
-		services: s.Services,
-		procs:    procTable{procs: make(map[int]*proc)},
-		devNull:  devNull,
-		sigs:     sigs,
-		events:   make(chan event),
-		done:     make(chan struct{}),
+		log:         log,
+		out:         stdout,
+		cmd:         cmd,
+		stopTimeout: stopTimeout,
+		services:    s.Services,
+		procs:       procTable{procs: make(map[int]*proc)},
+		devNull:     devNull,
+		sigs:        sigs,
+		events:      make(chan event),
+		done:        make(chan struct{}),
 	}
 	for i := range s.Services {
 		sv.states = append(sv.states, &serviceState{svc: &s.Services[i]})
 	}
-	return sv.loop(timeout)
+	return sv.loop(readyTimeout)
 }
 
 // prepare は、サービスを起動する前の準備（docs/design.md の「サービスの起動」の 2 と 3）を行う。
@@ -478,6 +483,7 @@ func (sv *supervisor) handleExit(r reaped) (int, bool) {
 		sv.healthDone(r.p.st, r.status)
 		return 0, false
 	default:
+		sv.cmdRunning = false
 		code := statusExitCode(r.status)
 		sv.log.Printf("command exited with %d", code)
 		return code, true
@@ -648,16 +654,29 @@ func (sv *supervisor) startCommand() error {
 		Files: []uintptr{0, 1, 2},
 		Sys:   sys,
 	}
-	_, err := sv.procs.spawn(&proc{kind: kindCommand}, func() (int, error) {
+	pid, err := sv.procs.spawn(&proc{kind: kindCommand}, func() (int, error) {
 		return syscall.ForkExec(spec.BinPath, argv, attr) //nolint:gosec // G204: 利用者が指定したテストコマンドを run 経由で起動するのがこの関数の役割である。
 	})
-	return err
+	if err != nil {
+		return err
+	}
+	sv.cmdPID = pid
+	sv.cmdRunning = true
+	return nil
 }
 
-// shutdown は停止の処理を行い、code を返す。
+// shutdown は停止の処理を行い、code を返す。手順は docs/design.md の「停止」に従う。
 //
-// 実行中のヘルスチェックのプロセスグループに SIGKILL を送り、動いているサービスのプロセスグループに SIGTERM を送る。
-// stopTimeout 以内にすべてのサービスが終わらなければ、残りに SIGKILL を送る。テストコマンドにはシグナルを送らない。
+//  1. 実行中のヘルスチェックのプロセスグループに SIGKILL を送る。
+//  2. テストコマンドが動いていれば、そのプロセスグループに SIGTERM を送り、終わるまで待つ。
+//  3. 動いているサービスのうち、動いているほかのサービスから依存されていないもの（stoppable）のプロセスグループに SIGTERM を送る。
+//     サービスが終わるたびに選び直し、依存する側から順に止める。
+//  4. stopTimeout 以内に 2 と 3 が終わらなければ、動いているテストコマンドとサービスのすべてのプロセスグループに SIGKILL を送る。
+//     SIGTERM をまだ送っていないサービスにも送る。
+//
+// 待ち時間は手順全体で stopTimeout の 1 つだけである。手順ごとに待ち時間を設けると、その合計が docker stop の猶予を超えるためである。
+// テストコマンドが SIGTERM を無視すると、2 で期限まで待つので、サービスは SIGTERM を受け取らずに 4 の SIGKILL で止まる。
+// 停止の処理の中で終わったテストコマンドの終了コードは使わず、code をそのまま返す。
 // init が終わると、カーネルが名前空間に残るプロセスをすべて終了させる。
 func (sv *supervisor) shutdown(code int) int {
 	close(sv.done)
@@ -670,40 +689,43 @@ func (sv *supervisor) shutdown(code int) int {
 			_ = syscall.Kill(-h.pid, syscall.SIGKILL)
 		}
 	}
-	running := func() []*serviceState {
-		var out []*serviceState
-		for _, st := range sv.states {
-			if st.started && !st.exited {
-				out = append(out, st)
+
+	// 期限は、停止の処理に入った時点から数える。
+	deadline := time.NewTimer(sv.stopTimeout)
+	defer deadline.Stop()
+
+	if sv.cmdRunning {
+		_ = syscall.Kill(-sv.cmdPID, syscall.SIGTERM)
+		sv.log.Printf("command: SIGTERM")
+	}
+	terminated := make(map[*serviceState]bool, len(sv.states))
+stop:
+	for {
+		running := sv.runningServices()
+		// テストコマンドが終わるまでは、サービスに SIGTERM を送らない。
+		if !sv.cmdRunning {
+			for _, name := range stoppable(sv.services, running) {
+				st := sv.state(name)
+				if terminated[st] {
+					continue
+				}
+				terminated[st] = true
+				_ = syscall.Kill(-st.pid, syscall.SIGTERM)
+				sv.log.Printf("%s: SIGTERM", name)
 			}
 		}
-		return out
-	}
-	for _, st := range running() {
-		_ = syscall.Kill(-st.pid, syscall.SIGTERM)
-		sv.log.Printf("%s: SIGTERM", st.svc.Name)
-	}
-	timer := time.NewTimer(stopTimeout)
-	defer timer.Stop()
-wait:
-	for len(running()) > 0 {
+		if !sv.cmdRunning && len(running) == 0 {
+			break
+		}
 		select {
 		case sig := <-sv.sigs:
-			// 停止の処理に入った後に受け取った SIGTERM と SIGINT は無視する。すでにサービスに SIGTERM を送っているためである。
-			if sig != syscall.SIGCHLD {
-				continue
+			// 停止の処理に入った後に受け取った SIGTERM と SIGINT は無視する。すでに停止の処理を進めているためである。
+			if sig == syscall.SIGCHLD {
+				sv.reapStopped()
 			}
-			for _, r := range sv.procs.reap() {
-				if r.p.kind == kindService {
-					r.p.st.exited = true
-				}
-			}
-		case <-timer.C:
-			for _, st := range running() {
-				_ = syscall.Kill(-st.pid, syscall.SIGKILL)
-				sv.log.Printf("%s: SIGKILL", st.svc.Name)
-			}
-			break wait
+		case <-deadline.C:
+			sv.killRemaining()
+			break stop
 		}
 	}
 
@@ -717,4 +739,47 @@ wait:
 	case <-time.After(flushTimeout):
 	}
 	return code
+}
+
+// runningServices は、起動していて、まだ終わっていないサービスの名前の集合を返す。
+func (sv *supervisor) runningServices() map[string]bool {
+	running := make(map[string]bool, len(sv.states))
+	for _, st := range sv.states {
+		if st.started && !st.exited {
+			running[st.svc.Name] = true
+		}
+	}
+	return running
+}
+
+// reapStopped は、停止の処理の中で終わったプロセスを回収し、テストコマンドとサービスの終了をログに出す。
+// ヘルスチェックは停止の処理の最初に SIGKILL を送っているので、回収するだけにする。
+func (sv *supervisor) reapStopped() {
+	for _, r := range sv.procs.reap() {
+		switch r.p.kind {
+		case kindService:
+			r.p.st.exited = true
+			sv.log.Printf("%s: stopped (%d)", r.p.st.svc.Name, statusExitCode(r.status))
+		case kindCommand:
+			sv.cmdRunning = false
+			sv.log.Printf("command: stopped (%d)", statusExitCode(r.status))
+		case kindHealth:
+		}
+	}
+}
+
+// killRemaining は、停止の処理の期限を過ぎたときに、動いているテストコマンドとサービスのプロセスグループに SIGKILL を送る。
+// SIGTERM をまだ送っていないサービスにも送る。
+func (sv *supervisor) killRemaining() {
+	sv.log.Printf("stop timeout %s exceeded", sv.stopTimeout)
+	if sv.cmdRunning {
+		_ = syscall.Kill(-sv.cmdPID, syscall.SIGKILL)
+		sv.log.Printf("command: SIGKILL")
+	}
+	for _, st := range sv.states {
+		if st.started && !st.exited {
+			_ = syscall.Kill(-st.pid, syscall.SIGKILL)
+			sv.log.Printf("%s: SIGKILL", st.svc.Name)
+		}
+	}
 }

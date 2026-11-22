@@ -59,12 +59,14 @@ E2E テストは、公式の mysql と redis を使う統合イメージを手�
 `make e2e` の前提は次のとおりである。
 
 - 手元で Docker（Docker Desktop か colima）が動いている。docker CLI が見つからない場合と `docker info` が失敗する場合は、テストを飛ばさずに失敗にする。
-- Docker Hub に接続できる。初回は `debian:13-slim`、`mysql:8.4`、`redis:7`、`busybox` を取得する。イメージを取得済みの 2 回目以降の所要時間は、Apple Silicon の macOS と Docker Desktop で 85 秒ほどである。
+- Docker Hub に接続できる。初回は `debian:13-slim`、`mysql:8.4`、`redis:7`、`busybox` を取得する。イメージを取得済みの 2 回目以降の所要時間は、Apple Silicon の macOS と Docker Desktop で 110 秒ほどである。
 - 対象のアーキテクチャは、ホストのアーキテクチャだけである。
 
 テストは、`examples/runner-debian` から runner イメージ `ocicompose-e2e/runner-debian:latest` を作り、`bin/ocicompose build --load` で統合イメージを作って起動する。
 作るイメージとコンテナの名前は `ocicompose-e2e` で始める。
 統合イメージとコンテナはテストの終了時に消し、runner イメージと公式のイメージは次の実行で再利用するために残す。
+停止の処理を確かめるテストは、`docker stop -t 10` で猶予を明示する。
+Docker Desktop はデーモンの `default-stop-timeout` を 3 秒に設定することがあり、`-t` を省くと init の既定の待ち時間（8 秒）に届く前に Docker がコンテナを強制終了するためである。
 
 E2E テストを `make check` に含めないのは、Docker とネットワークを必要とし、時間がかかるためである。
 ビルドタグで分けているので、`go test ./...` は `e2e/` のテストをビルドしない。
@@ -129,7 +131,7 @@ docs/design.md の「リポジトリの構成」にあるほかのパッケー�
 | `internal/supervisor/` | イメージ内用バイナリの `init` サブコマンドの本体。引数と環境変数の解析、依存の検査、起動できるサービスの選択、`/etc/hosts` に書く内容の生成、終了コードの決定、サービスの出力への接頭辞の付与、rootfs の中のディレクトリとファイルの用意はビルドタグのないファイルに置き、プロセスの起動、chroot、mount、mknod、ゾンビプロセスの回収、シグナルの受信は `supervisor_linux.go` に置く |
 | `examples/runner-debian/` | runner イメージのサンプルの Dockerfile と README |
 | `examples/mysql-redis/` | 公式の mysql と redis を使う結合テストの例。E2E テストの入力を兼ねる |
-| `e2e/` | E2E テスト。ビルドタグ `e2e` を付けたファイルにだけテストを置く。`e2e/testdata/` に、権限を落とした結果を出力する `check.sh` と、代替モードの確認に使う compose ファイルを置く |
+| `e2e/` | E2E テスト。ビルドタグ `e2e` を付けたファイルにだけテストを置く。`e2e/testdata/` に、権限を落とした結果を出力する `check.sh` と、代替モード（`fallback/`）と停止の処理（`stop/`、`stop-kill/`）の確認に使う compose ファイルを置く |
 | `docs/` | 設計書などの文書 |
 | `issues/` | issue の Markdown ファイル。運用は issues-workflow スキルに従う |
 

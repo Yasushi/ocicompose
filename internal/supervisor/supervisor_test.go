@@ -100,6 +100,67 @@ func TestRunReadyTimeoutError(t *testing.T) {
 	}
 }
 
+// TestParseStopTimeout は、OCICOMPOSE_STOP_TIMEOUT の値から、SIGKILL に切り替えるまでの待ち時間を決める規則を確かめる。
+// 規則は OCICOMPOSE_READY_TIMEOUT と同じで、既定値だけが違う。
+func TestParseStopTimeout(t *testing.T) {
+	cases := []struct {
+		name    string
+		value   string
+		want    time.Duration
+		wantErr bool
+	}{
+		// 未設定は os.Getenv が空文字列を返すので、空文字列と同じく既定の 8 秒になる。docker stop の猶予 10 秒より短い。
+		{name: "空文字列", value: "", want: 8 * time.Second},
+		// time.ParseDuration の形式で指定できる。1 秒未満も指定できる。
+		{name: "8s", value: "8s", want: 8 * time.Second},
+		{name: "500ms", value: "500ms", want: 500 * time.Millisecond},
+		// 解析できない値は誤りである。単位のない数も time.ParseDuration は受け付けない。
+		{name: "解析できない値", value: "abc", wantErr: true},
+		{name: "単位のない数", value: "8", wantErr: true},
+		// 0 と負の値は、SIGTERM の直後に SIGKILL を送ることになるので誤りである。
+		{name: "0s", value: "0s", wantErr: true},
+		{name: "負の値", value: "-1s", wantErr: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := parseStopTimeout(tc.value)
+			if tc.wantErr {
+				if !errors.Is(err, errUsage) {
+					t.Fatalf("errUsage を包んだエラーを期待したが、%v が返った", err)
+				}
+				if !strings.Contains(err.Error(), StopTimeoutEnv) {
+					t.Errorf("エラーに環境変数の名前が含まれていない: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("予期しないエラー: %v", err)
+			}
+			if got != tc.want {
+				t.Errorf("待ち時間が %s、期待値は %s", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestRunStopTimeoutError は、OCICOMPOSE_STOP_TIMEOUT の誤りで、OS に関係なく終了コード 2 になることを確かめる。
+// 誤りはサービスを起動する前に検出するので、統合イメージの外でも確かめられる。
+func TestRunStopTimeoutError(t *testing.T) {
+	t.Setenv(ReadyTimeoutEnv, "")
+	t.Setenv(StopTimeoutEnv, "soon")
+	var stdout, stderr bytes.Buffer
+	code := Run([]string{"--"}, &stdout, &stderr)
+	if code != ExitUsage {
+		t.Errorf("終了コードが %d、期待値は %d", code, ExitUsage)
+	}
+	if !strings.HasPrefix(stderr.String(), logPrefix) || !strings.Contains(stderr.String(), StopTimeoutEnv) {
+		t.Errorf("ログに接頭辞と環境変数の名前が含まれていない: %q", stderr.String())
+	}
+	if stdout.Len() != 0 {
+		t.Errorf("標準出力が空であることを期待したが、%q が出力された", stdout.String())
+	}
+}
+
 // svc は、名前と依存だけを持つサービスを作る。テストの表を短く書くための補助である。
 func svc(name string, deps map[string]spec.Condition) spec.Service {
 	return spec.Service{Name: name, DependsOn: deps}
@@ -223,6 +284,108 @@ func TestStartable(t *testing.T) {
 	for _, tc := range steps {
 		t.Run(tc.name, func(t *testing.T) {
 			got := startable(services, tc.started, tc.healthy)
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("選んだサービスが %q、期待値は %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestStoppable は、動いているサービスの集合から、依存されていないサービスを services の順に選ぶことを確かめる。
+// 停止の処理は、選んだサービスに SIGTERM を送り、サービスが終わるたびに選び直す。
+func TestStoppable(t *testing.T) {
+	cases := []struct {
+		name     string
+		services []spec.Service
+		running  map[string]bool
+		want     []string
+	}{
+		// 依存がなければ、動いているサービスをすべて services の順に選ぶ。
+		{
+			name:     "依存なし",
+			services: []spec.Service{svc("db", nil), svc("cache", nil)},
+			running:  set("db", "cache"),
+			want:     []string{"db", "cache"},
+		},
+		// a が b に、b が c に依存するなら、依存の末端の a だけを選ぶ。
+		{
+			name: "一直線の依存",
+			services: []spec.Service{
+				svc("c", nil),
+				svc("b", map[string]spec.Condition{"c": spec.ConditionStarted}),
+				svc("a", map[string]spec.Condition{"b": spec.ConditionHealthy}),
+			},
+			running: set("a", "b", "c"),
+			want:    []string{"a"},
+		},
+		// a が止まると、a に依存されていた b を選ぶ。c は b に依存されているので、まだ選ばない。
+		{
+			name: "依存する側が止まった",
+			services: []spec.Service{
+				svc("c", nil),
+				svc("b", map[string]spec.Condition{"c": spec.ConditionStarted}),
+				svc("a", map[string]spec.Condition{"b": spec.ConditionHealthy}),
+			},
+			running: set("b", "c"),
+			want:    []string{"b"},
+		},
+		// 菱形の依存では、top が止まるまで left と right を、left と right が両方止まるまで bottom を選ばない。
+		{
+			name: "菱形の依存",
+			services: []spec.Service{
+				svc("bottom", nil),
+				svc("left", map[string]spec.Condition{"bottom": spec.ConditionStarted}),
+				svc("right", map[string]spec.Condition{"bottom": spec.ConditionHealthy}),
+				svc("top", map[string]spec.Condition{"left": spec.ConditionStarted, "right": spec.ConditionStarted}),
+			},
+			running: set("bottom", "left", "right", "top"),
+			want:    []string{"top"},
+		},
+		// top が止まると、left と right を services の順に選ぶ。bottom は両方に依存されているので、まだ選ばない。
+		{
+			name: "菱形の依存で頂点が止まった",
+			services: []spec.Service{
+				svc("bottom", nil),
+				svc("left", map[string]spec.Condition{"bottom": spec.ConditionStarted}),
+				svc("right", map[string]spec.Condition{"bottom": spec.ConditionHealthy}),
+				svc("top", map[string]spec.Condition{"left": spec.ConditionStarted, "right": spec.ConditionStarted}),
+			},
+			running: set("bottom", "left", "right"),
+			want:    []string{"left", "right"},
+		},
+		// right だけが残っていても、left が止まっていれば bottom は right にだけ依存されているので、まだ選ばない。
+		{
+			name: "菱形の依存で片方が残っている",
+			services: []spec.Service{
+				svc("bottom", nil),
+				svc("left", map[string]spec.Condition{"bottom": spec.ConditionStarted}),
+				svc("right", map[string]spec.Condition{"bottom": spec.ConditionHealthy}),
+				svc("top", map[string]spec.Condition{"left": spec.ConditionStarted, "right": spec.ConditionStarted}),
+			},
+			running: set("bottom", "right"),
+			want:    []string{"right"},
+		},
+		// 依存する側が起動していなければ（running に含まれなければ）、依存される側を止めるのを待たない。
+		{
+			name: "依存する側が起動していない",
+			services: []spec.Service{
+				svc("db", nil),
+				svc("web", map[string]spec.Condition{"db": spec.ConditionHealthy}),
+			},
+			running: set("db"),
+			want:    []string{"db"},
+		},
+		// 動いているサービスがなければ、何も選ばない。
+		{
+			name:     "running が空",
+			services: []spec.Service{svc("db", nil), svc("web", map[string]spec.Condition{"db": spec.ConditionStarted})},
+			running:  set(),
+			want:     nil,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := stoppable(tc.services, tc.running)
 			if !slices.Equal(got, tc.want) {
 				t.Errorf("選んだサービスが %q、期待値は %q", got, tc.want)
 			}

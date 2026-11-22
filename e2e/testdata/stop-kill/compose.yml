@@ -1,0 +1,9 @@
+# SIGKILL に切り替えるまでの待ち時間の確認に使う compose ファイル。
+# stubborn は SIGTERM を無視する。プロセスグループへの SIGTERM で sleep は終わるが、シェルはループを続ける。
+x-ocicompose:
+  base: docker-daemon:ocicompose-e2e/runner-debian:latest
+
+services:
+  stubborn:
+    image: busybox
+    command: ["sh", "-c", "trap '' TERM; while :; do sleep 1; done"]

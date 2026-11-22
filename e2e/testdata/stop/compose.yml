@@ -1,0 +1,15 @@
+# 停止の順序の確認に使う compose ファイル。
+# app は base に依存するので、停止の処理は app を止めてから base に SIGTERM を送る。
+x-ocicompose:
+  base: docker-daemon:ocicompose-e2e/runner-debian:latest
+
+services:
+  base:
+    image: busybox
+    command: ["sleep", "3600"]
+  app:
+    image: busybox
+    command: ["sleep", "3600"]
+    depends_on:
+      base:
+        condition: service_started

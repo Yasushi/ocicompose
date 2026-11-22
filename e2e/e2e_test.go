@@ -229,6 +229,22 @@ func TestMySQLRedis(t *testing.T) {
 		}
 	})
 
+	// 公式の mysql と redis も、docker stop で SIGTERM によって止まり、init が SIGKILL を送らない。
+	t.Run("公式イメージの停止", func(t *testing.T) {
+		r := startAndStop(t, image, privilegedRunArgs, trapCommand...)
+		if r.code != sigtermExitCode {
+			t.Errorf("コンテナの終了コードが %d でない\n%s", sigtermExitCode, r)
+		}
+		if strings.Contains(r.logs.stderr, "SIGKILL") {
+			t.Errorf("init が SIGKILL を送った\n%s", r)
+		}
+		for _, name := range []string{"db", "cache"} {
+			if lineIndex(r.logs.stderr, name+": stopped") < 0 {
+				t.Errorf("init のログに %s: stopped がない\n%s", name, r)
+			}
+		}
+	})
+
 	// x-ocicompose.user を指定しなければ、runner イメージの USER（runner、uid 1000）で実行する。
 	t.Run("権限を落とした結果（uid 1000）", func(t *testing.T) {
 		checkPrivileges(t, image, "1000")
