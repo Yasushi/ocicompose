@@ -12,6 +12,6 @@ import (
 const supported = false
 
 // run は、Linux 以外では呼ばれない。呼ばれた場合は ExitFailure を返す。
-func run([]string, time.Duration, io.Writer, *logger) int {
+func run([]string, time.Duration, time.Duration, io.Writer, *logger) int {
 	return ExitFailure
 }

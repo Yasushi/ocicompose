@@ -2,7 +2,7 @@
 
 - Priority: Medium
 - Created: 2026-11-16
-- Completed: {YYYY-MM-DD}
+- Completed: 2026-11-22
 - Model: Opus 5.5
 - Branch: feature/add-graceful-stop
 - Polished: 2026-11-22
@@ -143,3 +143,57 @@ init の待ち時間（現状 20 秒）がこれより長いと、init が SIGKI
   - `OCICOMPOSE_STOP_TIMEOUT`
 
 ## 解決方法
+
+### 変更したもの
+
+- `internal/supervisor/supervisor.go`
+  - `StopTimeoutEnv`、`DefaultStopTimeout`（8 秒）、`parseStopTimeout` を加えた。`parseReadyTimeout` と規則を共有するため、解析の本体を `parseTimeout(name, v, def)` にまとめた。
+  - `stoppable` を加えた。
+  - `Run` で `OCICOMPOSE_STOP_TIMEOUT` を解析し、誤りなら終了コード 2 で終わる。`ExitUsage` のコメントに `OCICOMPOSE_STOP_TIMEOUT` を加えた。
+- `internal/supervisor/supervisor_linux.go`
+  - `stopTimeout` の定数を消し、`supervisor` に `stopTimeout`、`cmdPID`、`cmdRunning` を持たせた。`startCommand` はテストコマンドの pid を記録する。
+  - `shutdown` を設計方針の手順に書き換えた。期限を過ぎたときの SIGKILL は `killRemaining` に、停止の処理の中での回収とログは `reapStopped` に分けた。
+  - ログに `command: SIGTERM`、`command: stopped (<終了コード>)`、`<サービス名>: stopped (<終了コード>)`、`stop timeout <待ち時間> exceeded`、`command: SIGKILL` を加えた。
+- `internal/supervisor/supervisor_other.go`：`run` の引数に `stopTimeout` を加えた。
+- 単体テスト：`TestStoppable`（7 ケース）、`TestParseStopTimeout`、`TestRunStopTimeoutError` を加えた。
+- E2E テスト：`e2e/stop_test.go` の `TestStop`（3 項目）と、`e2e/e2e_test.go` の `TestMySQLRedis` の「公式イメージの停止」を加えた。compose ファイルは `e2e/testdata/stop/` と `e2e/testdata/stop-kill/` に置いた。
+- docs/design.md の「停止」と「終了コード」、CODEBASE.md の E2E テストの節と「コードの配置」、CHANGELOG.md の ADD を更新した。
+
+### Docker Desktop の `docker stop` の猶予
+
+テスト方針は `docker stop` を既定の猶予（10 秒）で実行するとしていたが、この環境では `-t` を付けない `docker stop` が約 3 秒でコンテナを強制終了した。
+init を通さない busybox のコンテナ（`sh -c "trap '' TERM; while :; do sleep 1; done"`）でも、3.1 秒、終了コード 137 だった。
+ユーザーの調査で、Docker Desktop がデーモンの `default-stop-timeout` を 3 秒に設定していることが分かった。
+
+ユーザーの判断で、既定の待ち時間 8 秒は変えず、E2E テストの `docker stop` に `-t 10` を明示した（`e2e/stop_test.go` の `dockerStopGrace`）。
+`-t 10` を付けると、SIGTERM を無視するサービスは init の SIGKILL で止まり、`docker stop` は 8.1 秒、終了コード 0 で終わった。
+この挙動は docs/design.md の「停止」と CODEBASE.md に書いた。
+README.md への記載は 0021 で行う。
+
+### 検証
+
+- `make check`：通った。`golangci-lint` は、`GOOS=linux` でも 0 issues だった。
+- `make e2e`：すべての項目が通った。
+  - 環境：macOS 27.2.1（Apple Silicon、arm64）、Docker Desktop（Docker Engine 29.9.3、aarch64）。
+  - 所要時間：`go test` が 106.9 秒、`make e2e` 全体が 107.5 秒。
+  - 「既定の待ち時間」は 8.27 秒、「`OCICOMPOSE_STOP_TIMEOUT`」（`2s`）は 2.29 秒だった。
+- 壊れたときに失敗するかの確認（変更は戻した）
+  - 実装の側：`stoppable` が動いているサービスをすべて返すように変えると、「SIGTERM での停止と依存の逆順」が `"app: stopped" が "base: SIGTERM" より前にない` で失敗した。
+  - テストの側：次の期待値を変え、該当するすべての項目が失敗することを確かめた。
+    - 終了コード 143
+    - `GOT TERM`
+    - SIGKILL がないこと
+    - 依存の逆順の 2 か所
+    - `stubborn: SIGKILL` の 2 か所
+    - 既定の待ち時間の範囲
+    - `OCICOMPOSE_STOP_TIMEOUT` の所要時間
+    - 公式イメージの `stopped` のログ
+
+### 確かめていない事項
+
+- amd64 のホストと、Docker Engine を直接使う Linux のホストでの実行。0001 で CI に組み込むときに確かめる。
+
+### PR とマージコミット
+
+- PR：https://github.com/Yasushi/ocicompose/pull/12
+- マージコミット：未マージ。squash merge 後のコミットは `0010 停止処理をテストコマンドへの SIGTERM と依存の逆順と短い猶予に変える (#12)` になる。

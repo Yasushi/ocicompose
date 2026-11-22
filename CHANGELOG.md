@@ -21,5 +21,7 @@
   - イメージ内用バイナリに `init` サブコマンドを実装した。統合イメージの PID 1 として、各サービスの rootfs に `/etc/hosts`、`/etc/resolv.conf`、`/proc`、`/dev`、`/sys` を用意し、`depends_on` の条件が満たされたサービスから順に chroot して起動する。`mount` できなければ、`/dev` の基本的なデバイスを作る代替モードで続け、mount の失敗の errno に応じて、付けるべき `docker run` のオプションをログで案内する。全サービスがヘルスチェックに成功したら `/run/ocicompose/ready` を作り、テストコマンドを `run --no-wait` 経由で実行して、その終了コードで終わる。準備完了を待つ時間は `OCICOMPOSE_READY_TIMEOUT`（既定 180 秒）で変えられる。テストコマンドを指定して SIGTERM か SIGINT で停止したときは 128 + シグナル番号で、指定せずに停止したときは 0 で終わる
   - runner イメージのサンプル `examples/runner-debian` と、公式の mysql と redis を使う結合テストの例 `examples/mysql-redis` を追加した
   - 手元の Docker で統合イメージを起動して、結合テスト、テストコマンドの終了コード、権限を落とした結果（uid、CapEff、CapBnd、NoNewPrivs、mount、ほかのサービスのファイルへの書き込み、ほかのサービスへのシグナル）、代替モードを確かめる E2E テストを `e2e/` に追加した。`make e2e` で実行する
+  - init の停止の処理を変えた。テストコマンドが動いていれば先に SIGTERM を送って終わるのを待ち、サービスは `depends_on` で依存する側から順に SIGTERM を送って止める。SIGKILL に切り替えるまでの待ち時間を、手順全体で既定 8 秒にした
+  - SIGKILL に切り替えるまでの待ち時間を、環境変数 `OCICOMPOSE_STOP_TIMEOUT`（`time.ParseDuration` の書式、既定 `8s`）で変えられるようにした。値の誤りは終了コード 2 で終わる
 - FIX
   - `services.json` の読み込みで、大文字と小文字だけが違うキー、重複したキー、未知の依存の条件を拒否するようにした。負の時間と未知の依存の条件を書き出さないようにした。読み込みと書き出しで、UTF-8 として不正なバイト列を U+FFFD に置き換えずに拒否するようにした
