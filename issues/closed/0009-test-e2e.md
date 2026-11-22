@@ -196,4 +196,4 @@ Debian 13 の `default-mysql-client` は MariaDB 11.8.9 のクライアントで
 ### PR とマージコミット
 
 - PR：https://github.com/Yasushi/ocicompose/pull/11
-- マージコミット：未マージ。squash merge 後のコミットは `0009 公式の mysql と redis を使う E2E テストを手元で実行できるようにする (#11)` になる。
+- マージコミット：`04adefb`（`0009 公式の mysql と redis を使う E2E テストを手元で実行できるようにする (#11)`）
