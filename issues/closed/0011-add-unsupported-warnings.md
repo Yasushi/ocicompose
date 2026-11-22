@@ -187,5 +187,5 @@ docker compose 向けの compose.yml を流用したときに、効いていな�
 
 ### PR とマージコミット
 
-- PR：{PR の URL}
-- マージコミット：{マージコミット}
+- PR：https://github.com/Yasushi/ocicompose/pull/14
+- マージコミット：`14a2c8b`（`0011 未対応の compose 項目を警告して --strict でエラーにする (#14)`）
