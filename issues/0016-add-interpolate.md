@@ -6,13 +6,13 @@
 - Model: Opus 5.5
 - Branch: feature/add-interpolate
 - Polished: 2026-11-22
-- Refreshed: 2026-11-18
+- Refreshed: 2026-11-22
 
 ## 前提となる issue
 
 - `0003`（完了 2026-11-18）: compose ファイルの解析に加えるため。
 - `0005`（完了 2026-11-18）: build にオプションを加えるため。
-- `0012`（open）: `env_file` の中身を展開するかを確定させるため。0012 の調査で、docker compose は `env_file` の引用符なしの値と二重引用符の値を展開すると確かめた。
+- `0012`（完了 2026-11-22）: `env_file` の中身を展開するかを確定させるため。0012 の調査で、docker compose は `env_file` の引用符なしの値と二重引用符の値を展開すると確かめた。
 - `0013`（open）: `env_file` の値を、展開の対象かどうかを区別して解析結果に入れるため。
 
 ## 目的

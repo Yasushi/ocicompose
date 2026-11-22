@@ -6,12 +6,12 @@
 - Model: Opus 5.5
 - Branch: feature/add-env-file
 - Polished: 2026-11-22
-- Refreshed: 2026-11-18
+- Refreshed: 2026-11-22
 
 ## 前提となる issue
 
 - `0003`（完了 2026-11-18）: compose ファイルの解析に加えるため。
-- `0012`（open）: docker compose の `env_file` の挙動を確かめた結果に、この issue の設計方針が従うため。
+- `0012`（完了 2026-11-22）: docker compose の `env_file` の挙動を確かめた結果に、この issue の設計方針が従うため。
 
 ## 関連 issue
 

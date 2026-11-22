@@ -6,13 +6,13 @@
 - Model: Opus 5.5
 - Branch: feature/add-runtime-env
 - Polished: 2026-11-22
-- Refreshed: 2026-11-20
+- Refreshed: 2026-11-22
 
 ## 前提となる issue
 
 - `0003`（完了 2026-11-18）: compose ファイルの解析に加えるため。
 - `0007`（完了 2026-11-20）: init がサービスに環境変数を渡すため。
-- `0012`（open）: `env_file` 中の `=` を含まない行を値なしの変数として扱うかを確定させるため。0012 の調査で、docker compose はこの行を `environment` の値なしの変数と同じくシェルなどから値を取る行として扱うと確かめた。
+- `0012`（完了 2026-11-22）: `env_file` 中の `=` を含まない行を値なしの変数として扱うかを確定させるため。0012 の調査で、docker compose はこの行を `environment` の値なしの変数と同じくシェルなどから値を取る行として扱うと確かめた。
 - `0013`（open）: `env_file` の `=` を含まない行を、`Value` が nil の `compose.EnvVar` として解析結果に入れるため。
 
 ## 目的
