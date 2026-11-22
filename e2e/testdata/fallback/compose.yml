@@ -1,0 +1,9 @@
+# 代替モードの確認に使う compose ファイル。
+# --cap-add SYS_ADMIN を付けずに起動し、/proc と /sys なしで /dev の基本的なデバイスを作る経路を通す。
+x-ocicompose:
+  base: docker-daemon:ocicompose-e2e/runner-debian:latest
+
+services:
+  box:
+    image: busybox
+    command: ["sleep", "3600"]
