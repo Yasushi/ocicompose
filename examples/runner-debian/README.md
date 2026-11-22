@@ -25,10 +25,10 @@ x-ocicompose:
 | ユーザー | `runner`（uid 1000、gid 1000） | テストコマンドを一般ユーザーで実行する |
 | 作業ディレクトリ | `/work` | `docker run -v` でテストのファイルを bind mount する先である |
 
-## MariaDB のクライアントで MySQL 8.0 に接続する方法
+## MariaDB のクライアントで MySQL 8.4 に接続する方法
 
 `default-mysql-client` は MariaDB のクライアント（Debian 13 では 11.8）である。
-MySQL 8.0 の既定の認証方式 `caching_sha2_password` で、TLS を使う場合も使わない場合も接続できることを確かめた。
+MySQL 8.4 の既定の認証方式 `caching_sha2_password` で、TLS を使う場合も使わない場合も接続できることを確かめた。
 
 MariaDB 11.8 のクライアントは、既定でサーバーの証明書を検証する。
 公式の mysql イメージは初期化のときに自己署名の証明書を作るので、そのままでは次のエラーで接続できない。

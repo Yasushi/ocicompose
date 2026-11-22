@@ -59,7 +59,7 @@ E2E テストは、公式の mysql と redis を使う統合イメージを手�
 `make e2e` の前提は次のとおりである。
 
 - 手元で Docker（Docker Desktop か colima）が動いている。docker CLI が見つからない場合と `docker info` が失敗する場合は、テストを飛ばさずに失敗にする。
-- Docker Hub に接続できる。初回は `debian:13-slim`、`mysql:8.0`、`redis:7`、`busybox` を取得する。イメージを取得済みの 2 回目以降の所要時間は、Apple Silicon の macOS と Docker Desktop で 80 秒ほどである。
+- Docker Hub に接続できる。初回は `debian:13-slim`、`mysql:8.4`、`redis:7`、`busybox` を取得する。イメージを取得済みの 2 回目以降の所要時間は、Apple Silicon の macOS と Docker Desktop で 85 秒ほどである。
 - 対象のアーキテクチャは、ホストのアーキテクチャだけである。
 
 テストは、`examples/runner-debian` から runner イメージ `ocicompose-e2e/runner-debian:latest` を作り、`bin/ocicompose build --load` で統合イメージを作って起動する。

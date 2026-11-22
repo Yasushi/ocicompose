@@ -487,7 +487,7 @@ WORKDIR /work
 Java や Node.js のテストに使う場合の拡張方法（JDK を入れる、ビルドツールのキャッシュを置くなど）は、サンプルの README で説明する。
 
 Debian の `default-mysql-client` は MariaDB のクライアント（Debian 13 では 11.8）である。
-MySQL 8.0 の既定の認証方式（`caching_sha2_password`）で接続できることを確かめた。
+MySQL 8.4 の既定の認証方式（`caching_sha2_password`）で接続できることを確かめた。
 ただし、MariaDB 11.8 のクライアントは既定でサーバーの証明書を検証し、公式の mysql イメージが作る自己署名の証明書を拒否する。
 そのため、結合テストの例では `--skip-ssl-verify-server-cert` を付けて接続する。
 
