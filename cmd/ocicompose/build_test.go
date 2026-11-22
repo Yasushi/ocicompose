@@ -867,3 +867,83 @@ func TestBuildOutputRenameFailure(t *testing.T) {
 		t.Errorf("書き出し先のディレクトリの中身が失われた: %v", err)
 	}
 }
+
+// warningCompose は、未対応のキーを 2 つ書いた compose ファイルである。TestBuildWarnings で使う。
+const warningCompose = "services:\n  only:\n    image: docker-archive:svc.tar\n    ports: [\"80:80\"]\n    restart: always\n"
+
+// TestBuildWarnings は、compose ファイルの警告の出力と、--strict の終了コードを確かめる。
+func TestBuildWarnings(t *testing.T) {
+	// --strict なしでは、警告を build: warning: の形で標準エラー出力に書き、ビルドを続ける。
+	t.Run("--strict なし", func(t *testing.T) {
+		e := newBuildEnv(t)
+		writeTestImage(t, e.src, "svc.tar", linuxAmd64, v1.Config{Cmd: []string{"/bin/svc"}})
+		composePath := writeCompose(t, e.src, warningCompose)
+		out := filepath.Join(e.out, "image.tar")
+		code, stdout, stderr := e.runBuildCmd(t, "-f", composePath, "-t", "example/it:1", "-o", out, "--platform", "linux/amd64")
+		if code != exitOK {
+			t.Fatalf("終了コードが %d、期待値は %d。標準エラー出力: %s", code, exitOK, stderr)
+		}
+		checkOutput(t, "標準出力", stdout, "")
+		for _, want := range []string{
+			"build: warning: " + composePath + `:4:5: services.only.ports: "ports" is not supported by ocicompose and is ignored`,
+			"build: warning: " + composePath + `:5:5: services.only.restart: "restart" is not supported by ocicompose and is ignored`,
+		} {
+			if !strings.Contains(stderr, want) {
+				t.Errorf("標準エラー出力に %q が含まれていない: %q", want, stderr)
+			}
+		}
+		if _, err := os.Stat(out); err != nil {
+			t.Errorf("統合イメージが書き出されていない: %v", err)
+		}
+	})
+
+	// --strict ありでは、すべての警告を書いて終了コード 2 で終わる。イメージの取得の前に止まり、何も書き出さない。
+	t.Run("--strict あり", func(t *testing.T) {
+		e := newBuildEnv(t)
+		writeTestImage(t, e.src, "svc.tar", linuxAmd64, v1.Config{Cmd: []string{"/bin/svc"}})
+		composePath := writeCompose(t, e.src, warningCompose)
+		out := filepath.Join(e.out, "image.tar")
+		code, stdout, stderr := e.runBuildCmd(t, "-f", composePath, "-t", "example/it:1", "-o", out, "--platform", "linux/amd64", "--strict")
+		if code != exitUsage {
+			t.Fatalf("終了コードが %d、期待値は %d。標準エラー出力: %s", code, exitUsage, stderr)
+		}
+		checkOutput(t, "標準出力", stdout, "")
+		for _, want := range []string{
+			"build: " + composePath + `:4:5: services.only.ports: "ports" is not supported by ocicompose and is ignored`,
+			"build: " + composePath + `:5:5: services.only.restart: "restart" is not supported by ocicompose and is ignored`,
+			"build: the compose file has 2 warning(s), which are errors with --strict",
+		} {
+			if !strings.Contains(stderr, want) {
+				t.Errorf("標準エラー出力に %q が含まれていない: %q", want, stderr)
+			}
+		}
+		// --strict では、警告をエラーとして書くので、warning: の接頭辞を付けない。
+		for _, notWant := range []string{"build: warning:", "fetching"} {
+			if strings.Contains(stderr, notWant) {
+				t.Errorf("標準エラー出力に %q が含まれている: %q", notWant, stderr)
+			}
+		}
+		entries, err := os.ReadDir(e.out)
+		if err != nil {
+			t.Fatalf("書き出し先のディレクトリを読めなかった: %v", err)
+		}
+		if len(entries) != 0 {
+			t.Errorf("失敗したのに、書き出し先のディレクトリに %d 個の項目が残っている（先頭は %s）", len(entries), entries[0].Name())
+		}
+	})
+
+	// --strict ありでも、警告がなければビルドに成功する。
+	t.Run("--strict ありで警告なし", func(t *testing.T) {
+		e := newBuildEnv(t)
+		writeTestImage(t, e.src, "svc.tar", linuxAmd64, v1.Config{Cmd: []string{"/bin/svc"}})
+		composePath := writeCompose(t, e.src, "services:\n  only:\n    image: docker-archive:svc.tar\n")
+		out := filepath.Join(e.out, "image.tar")
+		code, _, stderr := e.runBuildCmd(t, "-f", composePath, "-t", "example/it:1", "-o", out, "--platform", "linux/amd64", "--strict")
+		if code != exitOK {
+			t.Fatalf("終了コードが %d、期待値は %d。標準エラー出力: %s", code, exitOK, stderr)
+		}
+		if strings.Contains(stderr, "warning") {
+			t.Errorf("警告のないファイルなのに、標準エラー出力に警告が含まれている: %q", stderr)
+		}
+	})
+}

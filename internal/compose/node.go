@@ -43,17 +43,41 @@ type Error struct {
 
 // Error は、型の説明にある形の 1 行の文字列を返す。
 func (e *Error) Error() string {
+	return formatLocated(e.File, e.Line, e.Column, e.Path, e.Reason)
+}
+
+// Warning は、compose ファイルのうち ocicompose が無視する箇所を表す。Project.Warnings に入る。
+//
+// 警告の対象は、ocicompose が対応しないキーと値、および required: false で依存先がファイルにない依存である。
+// String() は Error.Error() と同じ形（<ファイル名>:<行>:<列>: <キーの位置>: <理由>）の 1 行を返す。
+// 各フィールドの意味は Error の同じ名前のフィールドと同じである。
+type Warning struct {
+	File   string
+	Line   int
+	Column int
+	Path   string
+	Reason string
+}
+
+// String は、型の説明にある形の 1 行の文字列を返す。
+func (w Warning) String() string {
+	return formatLocated(w.File, w.Line, w.Column, w.Path, w.Reason)
+}
+
+// formatLocated は、Error と Warning の 1 行の文字列を作る。形は Error の説明のとおりである。
+// line が 0 なら行と列を省き、path が空ならキーの位置を省く。
+func formatLocated(file string, line, column int, path, reason string) string {
 	var b bytes.Buffer
-	b.WriteString(e.File)
-	if e.Line > 0 {
-		fmt.Fprintf(&b, ":%d:%d", e.Line, e.Column)
+	b.WriteString(file)
+	if line > 0 {
+		fmt.Fprintf(&b, ":%d:%d", line, column)
 	}
-	if e.Path != "" {
+	if path != "" {
 		b.WriteString(": ")
-		b.WriteString(e.Path)
+		b.WriteString(path)
 	}
 	b.WriteString(": ")
-	b.WriteString(e.Reason)
+	b.WriteString(reason)
 	return b.String()
 }
 
@@ -86,6 +110,8 @@ type decoder struct {
 	// YAML では、アンカーを付けたマップの中から、そのアンカーをマージキーで取り込める（a: &x {<<: *x}）。
 	// 処理中のマップを取り込もうとしたら、この循環としてエラーにする。
 	expanding map[*yaml.Node]bool
+	// warnings は、解析中に見つけた警告である。見つけた順に並ぶ。解析に成功したら Project.Warnings に入れる。
+	warnings []Warning
 }
 
 // newDecoder は、ファイル名 file の compose ファイルを解析する decoder を作る。
@@ -105,6 +131,16 @@ func (d *decoder) errorf(n *yaml.Node, path, format string, args ...any) *Error 
 		e.Line, e.Column = n.Line, n.Column
 	}
 	return e
+}
+
+// warnf は、ノード n の行と列、キーの位置 path、fmt.Sprintf(format, args...) の内容を持つ警告を d.warnings に加える。
+// n が nil なら、行と列を 0（位置なし）にする。
+func (d *decoder) warnf(n *yaml.Node, path, format string, args ...any) {
+	w := Warning{File: d.file, Path: path, Reason: fmt.Sprintf(format, args...)}
+	if n != nil {
+		w.Line, w.Column = n.Line, n.Column
+	}
+	d.warnings = append(d.warnings, w)
 }
 
 // loadDocument は、data がちょうど 1 つの YAML 文書であることを確かめ、その文書のトップレベルの値のノードを返す。

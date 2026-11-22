@@ -23,5 +23,7 @@
   - 手元の Docker で統合イメージを起動して、結合テスト、テストコマンドの終了コード、権限を落とした結果（uid、CapEff、CapBnd、NoNewPrivs、mount、ほかのサービスのファイルへの書き込み、ほかのサービスへのシグナル）、代替モードを確かめる E2E テストを `e2e/` に追加した。`make e2e` で実行する
   - init の停止の処理を変えた。テストコマンドが動いていれば先に SIGTERM を送って終わるのを待ち、サービスは `depends_on` で依存する側から順に SIGTERM を送って止める。SIGKILL に切り替えるまでの待ち時間を、手順全体で既定 8 秒にした
   - SIGKILL に切り替えるまでの待ち時間を、環境変数 `OCICOMPOSE_STOP_TIMEOUT`（`time.ParseDuration` の書式、既定 `8s`）で変えられるようにした。値の誤りは終了コード 2 で終わる
+  - `build` が、compose ファイルのうち ocicompose が無視する箇所を警告するようにした。対象は、未対応のキー（トップレベル、サービス、`healthcheck`、`depends_on` の各依存）、`x-ocicompose` の中の未知のキー、`depends_on` の `condition: service_completed_successfully`、依存先がない `required: false` の依存である。`x-ocicompose` 以外の `x-` で始まるキーは警告しない。`ports`、`networks`、`build`、トップレベルの `version` の警告には、ocicompose での代わりの方法か、削除してよいことを添える
+  - `build` に `--strict` を加えた。compose ファイルに警告があれば、すべての警告を表示し、イメージを取得する前に終了コード 2 で終わる
 - FIX
   - `services.json` の読み込みで、大文字と小文字だけが違うキー、重複したキー、未知の依存の条件を拒否するようにした。負の時間と未知の依存の条件を書き出さないようにした。読み込みと書き出しで、UTF-8 として不正なバイト列を U+FFFD に置き換えずに拒否するようにした

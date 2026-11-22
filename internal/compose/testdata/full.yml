@@ -33,7 +33,7 @@ services:
     depends_on:
       db:
         condition: service_healthy
-        restart: true
+        required: true
       cache:
         condition: service_started
     healthcheck:

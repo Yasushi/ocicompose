@@ -24,7 +24,7 @@ const (
 
 // usage は引数の誤りやヘルプの要求に対して表示する使い方である。
 const usage = `Usage:
-  ocicompose build [-f compose.yml] -t <tag> (--load | -o <file.tar>) [--platform linux/<arch>]
+  ocicompose build [-f compose.yml] -t <tag> (--load | -o <file.tar>) [--platform linux/<arch>] [--strict]
   ocicompose version
 `
 

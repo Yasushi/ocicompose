@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -45,6 +46,20 @@ func assertProject(t *testing.T, got, want *Project) {
 		if !reflect.DeepEqual(g, w) {
 			t.Errorf("サービス %s の解析結果が期待と異なる:\n got: %s\nwant: %s", w.Name, formatService(g), formatService(w))
 		}
+	}
+}
+
+// assertWarnings は、警告 got が want と並びを含めて一致することを確かめる。
+// 比べるのは Warning.String() の文字列である。ファイル名、行、列、キーの位置、理由のすべてが 1 行に入るためである。
+// 一致しないときは、両方の警告を 1 行ずつ書き出して報告する。
+func assertWarnings(t *testing.T, got []Warning, want []string) {
+	t.Helper()
+	gotLines := make([]string, 0, len(got))
+	for _, w := range got {
+		gotLines = append(gotLines, w.String())
+	}
+	if !slices.Equal(gotLines, want) {
+		t.Errorf("警告が期待と異なる:\n got:\n  %s\nwant:\n  %s", strings.Join(gotLines, "\n  "), strings.Join(want, "\n  "))
 	}
 }
 
@@ -135,7 +150,7 @@ func TestLoadFull(t *testing.T) {
 				},
 				User:       "1000",
 				WorkingDir: "/app",
-				// condition 以外のキー（restart）は読み飛ばす。
+				// required: true の依存は、ほかの依存と同じく含める。
 				DependsOn: map[string]spec.Condition{
 					"db":    spec.ConditionHealthy,
 					"cache": spec.ConditionStarted,
@@ -184,10 +199,12 @@ func TestLoadFull(t *testing.T) {
 		},
 	}
 	assertProject(t, got, want)
+	// 対応する項目だけを書いたので、警告はない。
+	assertWarnings(t, got.Warnings, nil)
 }
 
 // TestLoadForms は、同じ項目の書き方の違い（文字列とリスト、リストとマップ）、書かなかった場合と空を書いた場合の区別、
-// 単語分割、未知のキーの読み飛ばしを確かめる。
+// 単語分割、未対応のキーの読み飛ばしと警告を確かめる。
 func TestLoadForms(t *testing.T) {
 	got := loadTestdata(t, "forms.yml")
 	want := &Project{
@@ -242,7 +259,7 @@ func TestLoadForms(t *testing.T) {
 				Healthcheck: &Healthcheck{Test: []string{"CMD-SHELL", "exit 0"}},
 			},
 			{
-				// 未知のキーは読み飛ばす。healthcheck に未知のキー（retries）しかなくても、Healthcheck は nil にならず、値のない Healthcheck になる。
+				// 未対応のキーは読み飛ばして警告する。healthcheck に未対応のキー（retries）しかなくても、Healthcheck は nil にならず、値のない Healthcheck になる。
 				Name:        "unknown-keys",
 				Image:       "busybox",
 				DependsOn:   map[string]spec.Condition{"omitted": spec.ConditionStarted},
@@ -279,6 +296,20 @@ func TestLoadForms(t *testing.T) {
 		},
 	}
 	assertProject(t, got, want)
+	// 未対応のキーは、トップレベル、サービス、healthcheck、depends_on の各依存のどれでも警告になる。x-ocicompose の未知のキーも警告になる。
+	// トップレベルの警告がファイルに書いた順に先に並び、サービスの警告がサービス名の昇順に続く。
+	assertWarnings(t, got.Warnings, []string{
+		`testdata/forms.yml:74:1: networks: "networks" is not supported by ocicompose and is ignored`,
+		`testdata/forms.yml:77:3: x-ocicompose.future: unknown key "future" in x-ocicompose is ignored`,
+		`testdata/forms.yml:55:9: services.deps.depends_on.no-condition.restart: "restart" is not supported by ocicompose and is ignored`,
+		`testdata/forms.yml:57:20: services.deps.depends_on.words.condition: condition "service_completed_successfully" is not supported by ocicompose and the dependency is ignored; ` +
+			`ocicompose treats an exited service as a failure, so it cannot wait for a service to complete`,
+		`testdata/forms.yml:66:5: services.unknown-keys.ports: "ports" is not supported by ocicompose and is ignored; ` +
+			`the integrated image inherits EXPOSE from each image, so publish ports with "docker run -P" or "-p"`,
+		`testdata/forms.yml:67:5: services.unknown-keys.build: "build" is not supported by ocicompose and is ignored; ` +
+			`build the image beforehand and refer to it with "image"`,
+		`testdata/forms.yml:70:7: services.unknown-keys.healthcheck.retries: "retries" is not supported by ocicompose and is ignored`,
+	})
 }
 
 // TestLoadMerge は、アンカー、エイリアス、マージキーで共通の設定を流用したファイルの解析結果を確かめる。
@@ -328,6 +359,8 @@ func TestLoadMerge(t *testing.T) {
 		},
 	}
 	assertProject(t, got, want)
+	// 対応する項目と x- で始まるキーだけを、マージキーで取り込んで書いたので、警告はない。
+	assertWarnings(t, got.Warnings, nil)
 }
 
 // TestLoadNotExist は、存在しないパスを Load に渡すと、パスを 1 回だけ含むエラーを返すことを確かめる。
@@ -810,6 +843,145 @@ func TestParseAccepts(t *testing.T) {
 			}
 			tt.check(t, p)
 		})
+	}
+}
+
+// TestParseWarnings は、ocicompose が無視する箇所の警告の内容と並びを確かめる。
+// 警告は Warning.String() の 1 行で比べ、ファイル名、行、列、キーの位置、理由をまとめて確かめる。
+func TestParseWarnings(t *testing.T) {
+	tests := []struct {
+		name string
+		yaml string
+		// want は、期待する警告を並びのとおりに書いたものである。nil は警告がないことを表す。
+		want []string
+	}{
+		{
+			// トップレベルの未対応のキーには、案内を添えない。version だけは案内を添える。
+			name: "トップレベルの未対応のキー",
+			yaml: "version: \"3.8\"\nname: p\nservices:\n  a:\n    image: x\nvolumes:\n  data: {}\nnetworks: {}\nconfigs: {}\nsecrets: {}\n",
+			want: []string{
+				`c.yml:1:1: version: "version" is not supported by ocicompose and is ignored; ` +
+					`the top-level "version" is obsolete in the compose specification and can be removed`,
+				`c.yml:2:1: name: "name" is not supported by ocicompose and is ignored`,
+				`c.yml:6:1: volumes: "volumes" is not supported by ocicompose and is ignored`,
+				`c.yml:8:1: networks: "networks" is not supported by ocicompose and is ignored`,
+				`c.yml:9:1: configs: "configs" is not supported by ocicompose and is ignored`,
+				`c.yml:10:1: secrets: "secrets" is not supported by ocicompose and is ignored`,
+			},
+		},
+		{
+			// サービスの networks には案内を添え、restart、tmpfs、profiles、volumes、env_file には添えない。
+			name: "サービスの未対応のキー",
+			yaml: "services:\n  a:\n    image: x\n    networks: [n]\n    restart: always\n    tmpfs: /tmp\n" +
+				"    profiles: [p]\n    volumes: [./d:/d]\n    env_file: .env\n",
+			want: []string{
+				`c.yml:4:5: services.a.networks: "networks" is not supported by ocicompose and is ignored; ` +
+					`all services share the network namespace of the container and reach each other by service name`,
+				`c.yml:5:5: services.a.restart: "restart" is not supported by ocicompose and is ignored`,
+				`c.yml:6:5: services.a.tmpfs: "tmpfs" is not supported by ocicompose and is ignored`,
+				`c.yml:7:5: services.a.profiles: "profiles" is not supported by ocicompose and is ignored`,
+				`c.yml:8:5: services.a.volumes: "volumes" is not supported by ocicompose and is ignored`,
+				`c.yml:9:5: services.a.env_file: "env_file" is not supported by ocicompose and is ignored`,
+			},
+		},
+		{
+			// 未対応のキーの値の中身は確かめない。要素が 3 つある ports も、警告は 1 つである。
+			name: "未対応のキーの値の中身",
+			yaml: "services:\n  a:\n    image: x\n    ports:\n      - \"80:80\"\n      - \"443:443\"\n      - target: 8080\n        unknown: 1\n",
+			want: []string{
+				`c.yml:4:5: services.a.ports: "ports" is not supported by ocicompose and is ignored; ` +
+					`the integrated image inherits EXPOSE from each image, so publish ports with "docker run -P" or "-p"`,
+			},
+		},
+		{
+			name: "healthcheck の未対応のキー",
+			yaml: "services:\n  a:\n    image: x\n    healthcheck:\n      test: [CMD, \"true\"]\n      start_interval: 1s\n",
+			want: []string{
+				`c.yml:6:7: services.a.healthcheck.start_interval: "start_interval" is not supported by ocicompose and is ignored`,
+			},
+		},
+		{
+			// required: false の依存先がなければ警告する。依存先がある required: false の依存は警告しない。
+			name: "required: false の依存先がない",
+			yaml: "services:\n  a:\n    image: x\n    depends_on:\n" +
+				"      missing:\n        required: false\n" +
+				"      b:\n        required: false\n" +
+				"  b:\n    image: x\n",
+			want: []string{
+				`c.yml:5:7: services.a.depends_on.missing: optional dependency on undefined service "missing" is ignored`,
+			},
+		},
+		{
+			// x- で始まるキーは、トップレベル、サービス、healthcheck、depends_on の各依存のどれでも警告しない。
+			name: "x- で始まるキー",
+			yaml: "x-common: {a: 1}\nservices:\n  a:\n    image: x\n    x-note: n\n" +
+				"    healthcheck:\n      x-note: n\n    depends_on:\n      b:\n        x-note: n\n  b:\n    image: x\n",
+			want: nil,
+		},
+		{
+			// x-ocicompose の中では、x- で始まるキーも未知のキーとして警告する。
+			name: "x-ocicompose の中の未知のキー",
+			yaml: "x-ocicompose:\n  privilege: true\n  x-note: n\nservices:\n  a:\n    image: x\n",
+			want: []string{
+				`c.yml:2:3: x-ocicompose.privilege: unknown key "privilege" in x-ocicompose is ignored`,
+				`c.yml:3:3: x-ocicompose.x-note: unknown key "x-note" in x-ocicompose is ignored`,
+			},
+		},
+		{
+			// マージキーで取り込んだ未対応のキーは、取り込み元の位置で、取り込んだサービスごとに警告になる。
+			name: "マージキーで取り込んだ未対応のキー",
+			yaml: "x-base: &base\n  image: x\n  restart: always\nservices:\n  b:\n    <<: *base\n  a:\n    <<: *base\n",
+			want: []string{
+				`c.yml:3:3: services.a.restart: "restart" is not supported by ocicompose and is ignored`,
+				`c.yml:3:3: services.b.restart: "restart" is not supported by ocicompose and is ignored`,
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p, err := Parse([]byte(tt.yaml), "c.yml")
+			if err != nil {
+				t.Fatalf("解析に失敗した: %v", err)
+			}
+			assertWarnings(t, p.Warnings, tt.want)
+		})
+	}
+}
+
+// TestParseWarningsDeterministic は、同じファイルを繰り返し解析しても、警告の並びが一致することを確かめる。
+// 警告をマップの反復順に依存して集めると、実行のたびに並びが変わりうるためである。
+func TestParseWarningsDeterministic(t *testing.T) {
+	const yaml = "services:\n" +
+		"  c:\n    image: x\n    ports: [\"1:1\"]\n    depends_on:\n      m1:\n        required: false\n      m2:\n        required: false\n" +
+		"  a:\n    image: x\n    restart: always\n    depends_on:\n      m3:\n        required: false\n" +
+		"  b:\n    image: x\n    tmpfs: /t\n"
+	first, err := Parse([]byte(yaml), "c.yml")
+	if err != nil {
+		t.Fatalf("1 回目の解析に失敗した: %v", err)
+	}
+	if len(first.Warnings) != 6 {
+		t.Fatalf("警告の数が %d、期待値は 6: %v", len(first.Warnings), first.Warnings)
+	}
+	for i := range 20 {
+		again, err := Parse([]byte(yaml), "c.yml")
+		if err != nil {
+			t.Fatalf("%d 回目の解析に失敗した: %v", i+2, err)
+		}
+		if !slices.Equal(again.Warnings, first.Warnings) {
+			t.Fatalf("%d 回目の解析の警告の並びが 1 回目と異なる:\n got: %v\nwant: %v", i+2, again.Warnings, first.Warnings)
+		}
+	}
+}
+
+// TestParseErrorWithoutWarnings は、解析がエラーになるファイルでは、警告を返さないことを確かめる。
+// エラーの箇所より前に未対応のキー（ports）を書いたファイルでも、Project を返さない（したがって警告も返さない）ことを確かめる。
+func TestParseErrorWithoutWarnings(t *testing.T) {
+	p, err := Parse([]byte("ports: [1]\nservices:\n  a:\n    image: x\n    user: [u]\n"), "c.yml")
+	if err == nil {
+		t.Fatalf("エラーにならなかった: %#v", p)
+	}
+	if p != nil {
+		t.Errorf("エラーと一緒に Project を返した: %#v", p)
 	}
 }
 

@@ -39,7 +39,7 @@ const envInitBinary = "OCICOMPOSE_INIT_BINARY"
 
 // buildUsage は build サブコマンドの使い方である。
 const buildUsage = `Usage:
-  ocicompose build [-f compose.yml] -t <tag> (--load | -o <file.tar>) [--platform linux/<arch>]
+  ocicompose build [-f compose.yml] -t <tag> (--load | -o <file.tar>) [--platform linux/<arch>] [--strict]
 
 Options:
   -f <file>             compose file (default "compose.yml")
@@ -47,6 +47,7 @@ Options:
   --load                load the integrated image into the local Docker with "docker load"
   -o <file.tar>         write the integrated image as a tar file that "docker load" can read
   --platform <platform> target platform of the integrated image (default "linux/<host arch>")
+  --strict              fail if the compose file has warnings, such as keys that ocicompose does not support
 
 Environment:
   OCICOMPOSE_INIT_BINARY  use this file instead of the embedded init binary
@@ -64,6 +65,8 @@ type buildOptions struct {
 	output string
 	// platform は統合イメージのプラットフォームである。
 	platform v1.Platform
+	// strict が true なら、compose ファイルの警告をエラーにする。
+	strict bool
 }
 
 // errHelp は、-h か --help で使い方の表示を求められたことを示す。
@@ -81,6 +84,7 @@ func parseBuildArgs(args []string) (*buildOptions, error) {
 	load := fs.Bool("load", false, "")
 	output := fs.String("o", "", "")
 	platform := fs.String("platform", "linux/"+runtime.GOARCH, "")
+	strict := fs.Bool("strict", false, "")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil, errHelp
@@ -105,7 +109,26 @@ func parseBuildArgs(args []string) (*buildOptions, error) {
 	if err != nil {
 		return nil, usageError{err}
 	}
-	return &buildOptions{file: *file, tag: t, load: *load, output: *output, platform: p}, nil
+	return &buildOptions{file: *file, tag: t, load: *load, output: *output, platform: p, strict: *strict}, nil
+}
+
+// reportWarnings は、compose ファイルの警告 warnings を 1 行ずつ log に書く。
+//
+// strict が false なら、各警告を build: warning: <警告> の形で書き、nil を返す。
+// strict が true で警告が 1 つでもあれば、すべての警告を build: <警告> の形で書き、警告の数を示すエラーを返す。
+// 最初の 1 つで止めずにすべてを書くのは、利用者が 1 回の実行で直すべき箇所をすべて把握できるようにするためである。
+func reportWarnings(warnings []compose.Warning, strict bool, log io.Writer) error {
+	prefix := "build: warning: "
+	if strict {
+		prefix = "build: "
+	}
+	for _, w := range warnings {
+		fmt.Fprintf(log, "%s%s\n", prefix, w)
+	}
+	if strict && len(warnings) > 0 {
+		return fmt.Errorf("the compose file has %d warning(s), which are errors with --strict", len(warnings))
+	}
+	return nil
 }
 
 // parsePlatform は --platform の値を解析する。
@@ -168,10 +191,16 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 // build は compose ファイルから統合イメージを組み立てて書き出す。進行状況は log に英語で書く。
 //
 // compose ファイルの誤りと、Argv が空になるサービスは usageError で包んで返す。
+// compose ファイルの警告は reportWarnings で log に書く。--strict で警告があれば、reportWarnings が返すエラーを usageError で包んで返す。
 // 作業ディレクトリは、成功、失敗、中断のどの場合も、戻る前に消す。
 func build(ctx context.Context, opts *buildOptions, log io.Writer) (err error) {
 	project, err := compose.Load(opts.file)
 	if err != nil {
+		return usageError{err}
+	}
+	// 警告は、イメージ内用バイナリを読む前とイメージを取得する前に処理する。
+	// --strict で止める場合に、取得と平坦化の時間を無駄にしないためである。
+	if err = reportWarnings(project.Warnings, opts.strict, log); err != nil {
 		return usageError{err}
 	}
 	// イメージ内用バイナリは、イメージを取得する前に読む。
