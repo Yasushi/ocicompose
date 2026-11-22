@@ -195,4 +195,5 @@ README.md への記載は 0021 で行う。
 
 ### PR とマージコミット
 
-未作成。
+- PR：https://github.com/Yasushi/ocicompose/pull/12
+- マージコミット：未マージ。squash merge 後のコミットは `0010 停止処理をテストコマンドへの SIGTERM と依存の逆順と短い猶予に変える (#12)` になる。
