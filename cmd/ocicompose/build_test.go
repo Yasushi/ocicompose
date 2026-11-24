@@ -613,6 +613,52 @@ services:
 	}
 }
 
+// TestBuildEnvFile は、env_file のファイルから読んだ変数が、イメージの ENV と environment と合成されて services.json に入ることを確かめる。
+// env_file の相対パスは、compose ファイルのあるディレクトリを起点に解決する。
+func TestBuildEnvFile(t *testing.T) {
+	e := newBuildEnv(t)
+	writeTestImage(t, e.src, "svc.tar", linuxAmd64, v1.Config{Cmd: []string{"/bin/svc"}, Env: []string{"PATH=/usr/bin:/bin", "IMG=image"}},
+		testLayer(t, testFile("bin/svc", "svc")))
+	for name, body := range map[string]string{
+		"env/a.env": "A=1\nDUP=one\nDUP=two\nOVR=from-env-file\nNULLOVR=from-env-file\nIMG=from-env-file\nINH\n",
+		"env/b.env": "B=\"b\" # not a comment\n",
+	} {
+		p := filepath.Join(e.src, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+			t.Fatalf("ディレクトリを作れなかった: %v", err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatalf("env_file のファイルを書き出せなかった: %v", err)
+		}
+	}
+	composePath := writeCompose(t, e.src, `services:
+  only:
+    image: docker-archive:svc.tar
+    env_file:
+      - env/a.env
+      - path: env/b.env
+        format: raw
+      - path: env/missing.env
+        required: false
+    environment:
+      OVR: from-environment
+      NULLOVR:
+`)
+	out := filepath.Join(e.out, "image.tar")
+	// 作業ディレクトリを compose ファイルのあるディレクトリと別にし、相対パスが compose ファイルを起点に解決されることを確かめる。
+	t.Chdir(e.out)
+	e.mustBuild(t, "-f", composePath, "-t", "example/it:1", "-o", out, "--platform", "linux/amd64")
+
+	_, _, _, s := loadOutput(t, out)
+	// IMG はイメージの ENV の位置で env_file の値に置き換える。DUP はあとに読んだ値、OVR は environment の値である。
+	// 値なしの environment の NULLOVR と、env_file の値なしの INH は焼き込まない。
+	// raw の書式の B は、引用符と # を値の一部として残す。
+	want := []string{"PATH=/usr/bin:/bin", "IMG=from-env-file", "A=1", "DUP=two", "OVR=from-environment", `B="b" # not a comment`}
+	if len(s.Services) != 1 || !slices.Equal(s.Services[0].Env, want) {
+		t.Errorf("services.json の Env が期待と異なる:\n got: %+v\nwant: %q", s.Services, want)
+	}
+}
+
 // TestBuildReproducible は、同じ入力から 2 回ビルドした統合イメージのダイジェストが一致することを確かめる。
 // 2 回目は別の書き出し先に書き、ファイル名や書き出した時刻がダイジェストに影響しないことも確かめる。
 func TestBuildReproducible(t *testing.T) {
@@ -724,6 +770,21 @@ func TestBuildErrors(t *testing.T) {
 		// 終了コード 2：compose ファイルの誤り。
 		{name: "compose ファイルの誤り", compose: "services:\n  only: {}\n",
 			args: []string{"-t", "example/it:1", "-o", "{out}"}, wantCode: exitUsage, wantStderr: "compose.yml"},
+		{name: "env_file のファイルが存在しない", compose: "services:\n  only:\n    image: docker-archive:svc.tar\n    env_file: missing.env\n",
+			args: []string{"-t", "example/it:1", "-o", "{out}"}, wantCode: exitUsage,
+			wantStderr: "compose.yml:4:15: services.only.env_file: cannot read env file ",
+			// env_file の誤りは、イメージを取得する前に判定する。
+			notStderr: "fetching"},
+		{name: "env_file のファイルの中身の誤り", compose: "services:\n  only:\n    image: docker-archive:svc.tar\n    env_file: [bad.env]\n",
+			setup: func(t *testing.T, e *buildEnv) {
+				writeTestImage(t, e.src, "svc.tar", linuxAmd64, v1.Config{Cmd: []string{"/bin/svc"}})
+				if err := os.WriteFile(filepath.Join(e.src, "bad.env"), []byte("A=1\nB='open\n"), 0o600); err != nil {
+					t.Fatalf("env_file のファイルを書き出せなかった: %v", err)
+				}
+			},
+			args: []string{"-t", "example/it:1", "-o", "{out}"}, wantCode: exitUsage,
+			wantStderr: "bad.env:2: services.only.env_file[0]: unterminated quoted value 'open",
+			notStderr:  "fetching"},
 		{name: "Argv が空になるサービス", compose: "services:\n  empty:\n    image: docker-archive:empty.tar\n",
 			setup: func(t *testing.T, e *buildEnv) {
 				writeTestImage(t, e.src, "empty.tar", linuxAmd64, v1.Config{})

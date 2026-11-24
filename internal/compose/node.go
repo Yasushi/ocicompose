@@ -24,12 +24,13 @@ const (
 // Error() は、たとえば c.yml:5:17: services.a.healthcheck.interval: invalid duration "10" のような 1 行を返す。
 // 形は <ファイル名>:<行>:<列>: <キーの位置>: <理由> である。
 // 位置を特定できない誤り（ファイルを読めない場合など）では行と列を省き、
+// 行だけを特定できる誤り（env_file のファイルの中身の誤り）では列を省いて <ファイル名>:<行>: <キーの位置>: <理由> とする。
 // どのキーにも属さない誤り（YAML の構文の誤りなど）ではキーの位置を省く。
 type Error struct {
 	// File は、Load に渡したパス、または Parse に渡したファイル名である。
 	File string
 	// Line と Column は、誤りのある値やキーがファイルの中で始まる位置である。
-	// どちらも 1 から数え、0 は位置を特定できないことを表す。
+	// どちらも 1 から数え、0 は位置を特定できないことを表す。Line が正で Column が 0 なら、行だけを特定できることを表す。
 	Line   int
 	Column int
 	// Path は、誤りのある値をトップレベルから辿るキーを、ドットでつないだものである（例：services.db.healthcheck.interval）。
@@ -65,12 +66,15 @@ func (w Warning) String() string {
 }
 
 // formatLocated は、Error と Warning の 1 行の文字列を作る。形は Error の説明のとおりである。
-// line が 0 なら行と列を省き、path が空ならキーの位置を省く。
+// line が 0 なら行と列を省き、line が正で column が 0 なら列だけを省き、path が空ならキーの位置を省く。
 func formatLocated(file string, line, column int, path, reason string) string {
 	var b bytes.Buffer
 	b.WriteString(file)
-	if line > 0 {
+	switch {
+	case line > 0 && column > 0:
 		fmt.Fprintf(&b, ":%d:%d", line, column)
+	case line > 0:
+		fmt.Fprintf(&b, ":%d", line)
 	}
 	if path != "" {
 		b.WriteString(": ")

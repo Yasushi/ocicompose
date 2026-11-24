@@ -123,7 +123,7 @@ docs/design.md の「リポジトリの構成」にあるほかのパッケー�
 | `cmd/ocicompose-init/` | イメージ内用バイナリ。統合イメージには `/.ocicompose/ocicompose` の名前で置く。`init`、`run`、`wait`、`exec`、`version` サブコマンドを実装している。`init` は引数を `internal/supervisor` に、`run`、`wait`、`exec` は引数を `internal/runner` に渡し、その戻り値を終了コードにする |
 | `internal/embedded/` | イメージ内用バイナリの埋め込み |
 | `internal/version/` | バージョン文字列 |
-| `internal/compose/` | compose ファイルの解析。compose ファイルに書かれた値だけを表し、イメージの設定との合成は行わない |
+| `internal/compose/` | compose ファイルと、`env_file` に書いたファイルの解析。両者に書かれた値だけを表し、イメージの設定との合成は行わない。`env_file` のファイルを読むのは `Load` であり、`Parse` は compose ファイルの中身だけを扱う |
 | `internal/image/` | イメージの取得、サービスのイメージの 1 枚のレイヤーへの平坦化、統合イメージの組み立て。一時ファイルは、呼び出し側が渡す作業ディレクトリの下にだけ作る |
 | `internal/spec/` | 統合イメージの起動設定 `services.json` の型と読み書き、統合イメージの中のパスの定数。ホスト用 CLI とイメージ内用バイナリで共有する |
 | `internal/rootfs/` | chroot 先の rootfs を起点にした、シンボリックリンクの解決、PATH の探索、ユーザーの解決。chroot する前のプロセスが使う。rootfs の中のファイルだけを読み、Linux 固有の型を使わない |
