@@ -2,7 +2,7 @@
 
 - Priority: Medium
 - Created: 2026-11-16
-- Completed: {YYYY-MM-DD}
+- Completed: 2026-11-24
 - Model: Opus 5.5
 - Branch: feature/add-env-file
 - Polished: 2026-11-22
@@ -136,3 +136,58 @@ compose-go の `dotenv` パッケージは使わない。
 - CHANGELOG.md の `## develop` に `ADD` として `env_file` を記載している。
 
 ## 解決方法
+
+設計方針のとおりに `env_file` を解析し、`services.json` の `Env` に合成するようにした。
+変数展開は行わず、値ごとに展開の対象かどうかを記録した。
+単体テストと `build` の結合テストは `make check` で通った。
+
+### 変更したファイル
+
+- `internal/compose/envfile.go`（新規）
+  - `decoder.envFiles` と `decoder.envFileEntry` が compose.yml の 3 つの書き方を読み、宣言を `Service.EnvFiles`（型 `EnvFile`）に記録する。
+  - `parseDotenv` が `.env` の書式を、`parseRawEnv` が `raw` の書式を解析する。前者は compose-go v2.16.2 の `dotenv/parser.go` に、後者は docker/cli v29.9.3 の `pkg/kvfile/kvfile.go` の `parseKeyValueFile` に合わせた。
+  - `loadEnvFiles` と `readEnvFile` がファイルを読み、変数を `Service.EnvFileVars`（型 `EnvFileVar`）に入れる。`EnvFileVar` は、名前、値（値なしの変数は nil）、展開の対象かどうか（`Expand`）、読んだファイルの解決したパス、定義が始まる行の番号を持つ。
+- `internal/compose/compose.go`：`decoder.service` に `env_file` の分岐を加えた。`Load` は、`Parse` が成功したあとに `loadEnvFiles` を呼ぶ。
+- `internal/compose/node.go`：`formatLocated` は、`Line` が正で `Column` が 0 なら列を省く。`Error` の型のコメントを、この規則に合わせて書き換えた。
+- `cmd/ocicompose/service.go`：`serviceEnv` に `env_file` の変数を渡すようにした。`env_file` と `environment` を先に 1 つの並びに合成し、値なしの変数も含めてあとのもので置き換える。その結果をイメージの `ENV` に重ね、値なしの変数は加えない。
+- `CHANGELOG.md`：`## develop` の `ADD` に `env_file` を記載した。
+- `CODEBASE.md`：`internal/compose/` の説明に、`env_file` のファイルを読むのは `Load` であることを書き足した。
+
+### 設計方針に書いていない細部の決定
+
+- 文字列で書いた `env_file: a.env` のキーの位置は、添字を付けず `services.<name>.env_file` とした。リストで書いた場合は `services.<name>.env_file[<添字>]` である。
+- 空文字列のパス（`env_file: ""`、`path: ""`）は、`Parse` の段階で `path must not be empty` のエラーにした。空文字列のパスは compose ファイルのあるディレクトリを指し、ファイルとして読めないためである。
+- `format: ""` は、`format` を書かなかったこととは区別し、未知の値としてエラーにした。設計方針の「省略と `raw` だけを受け付け、それ以外の値はエラーにする」に従った。docker compose は `format: ""` を省略と同じに扱う（compose-go の `dotenv.ParseWithFormat`）ので、この点は docker compose と一致しない。
+- `.env` の書式の変数名に使える文字は、compose-go の `locateKeyName` と同じく、`unicode.IsLetter` の文字、`unicode.IsNumber` の数字、`_`、`.`、`-`、`[`、`]` とした。設計方針の「英字」より広く、ASCII 以外の文字も受け付ける。
+- `.env` の書式で、変数名に空白（`' '` のほかにタブなどを含む）を含む行はエラーにした。compose-go が拒むのは `' '` だけである。
+- `.env` の書式で、`export` だけの行（後ろに空白だけが続く行を含む）は、変数名 `export` の値なしの変数とした。compose-go はこの行の変数名を空として値を探し、見つからないので警告なしに読み飛ばす。
+- `.env` の書式で、改行で終わらない最後の行も読む。`=` も `:` も含まなければ値なしの変数とする。
+- `.env` の書式でも、ファイルの先頭の UTF-8 の BOM を取り除く。
+- `required: false` で読み飛ばすのは、ファイルが存在しない場合（`fs.ErrNotExist`）だけとした。存在するのに読めない場合（ディレクトリを指すなど）は、docker compose と同じくエラーにする。
+- `raw` の書式では、行の長さに上限を設けない。docker CLI の上限（`bufio.Scanner` の 64 KiB）は読み込みの実装によるもので、書式の規則ではないためである。
+
+### テスト
+
+- `internal/compose/envfile_test.go`（新規）
+  - `TestParseDotenvCompat`：0012 の `a.env`、`c.env`、ディレクトリ C の `e.env` の各行の値と、展開の対象かどうか。
+  - `TestParseDotenvForms`、`TestParseDotenvErrors`：BOM、CRLF、改行で終わらない最後の行、`export`、変数名に使える文字、二重引用符と一重引用符のエスケープ、閉じ引用符の後ろの空白、複数の行にまたがる値のあとの行の番号。誤りは、変数名の空白、使えない文字、空の変数名、閉じていない引用符（開き引用符のある行を報告すること）。
+  - `TestParseRawEnv`、`TestParseRawEnvErrors`：0012 の `raw.env` の各行、BOM、値の末尾の空白、CRLF、UTF-8 として正しくない行、変数名の空白。
+  - `TestParseEnvFileDeclarations`、`TestParseEnvFileErrors`、`TestParseEnvFileWarnings`：書き方ごとの宣言、書き方の誤りの位置とメッセージ、マップの未対応のキーの警告、`x-` で始まるキーを警告しないこと。存在しないファイルを宣言しても `Parse` がエラーにならないこと。
+  - `TestLoadEnvFile`、`TestLoadEnvFileRelativeCompose`：相対パスと絶対パスの解決、作業ディレクトリではなく compose ファイルのあるディレクトリを起点にすること、読んだ順の並び、`required: false` の読み飛ばし、ファイルのパスと行の番号の記録。
+  - `TestLoadEnvFileErrors`：存在しないファイルのエラーの位置と `Reason`、ファイルの中身の誤りが `<env_file のパス>:<行>: services.<name>.env_file[<添字>]: <理由>` の形になること。
+  - `TestErrorFormat`：`Column` が 0 で `Line` が正の `Error` と `Warning` の書き出し。
+- `internal/compose/compose_test.go`：`TestParseWarnings` の「サービスの未対応のキー」の期待値から `env_file` の警告を外した。
+- `cmd/ocicompose/service_test.go`（新規）：`TestServiceEnv` で、同じファイルと複数のファイルでの重複、`environment` による上書き、値なしの `environment` が `env_file` の値を焼き込まないこと、イメージの `ENV` との優先順位を確かめた。
+- `cmd/ocicompose/build_test.go`：`TestBuildEnvFile` で、`env_file` の変数が `services.json` の `Env` に入ることを確かめた。`TestBuildErrors` に、存在しない `env_file` とファイルの中身の誤りが終了コード 2 になるケースを加えた。
+
+### 検証した環境
+
+`make check` を次の環境で実行し、vet、lint（0 issues）、`go test -race ./...` がすべて通った。
+
+- ホスト：macOS 27.2.1（Darwin arm64）
+- Go：go1.27.4 darwin/arm64
+- golangci-lint：2.15.0
+
+### PR とマージコミット
+
+PR とマージコミットは、マージ後に追記する。

@@ -1,6 +1,8 @@
 // Package compose は compose ファイルを読み、ocicompose が対応する項目の値を取り出す。
 //
-// 取り出すのは compose ファイルに書かれた値だけである。
+// 取り出すのは、compose ファイルに書かれた値と、env_file に書いたファイルの中身だけである。
+// env_file のファイルを読むのは Load であり、Parse は compose ファイルの中身だけを扱う。
+// env_file の値の変数展開は、0016 で加える。
 // イメージの設定（ENTRYPOINT、CMD、ENV、WORKDIR、USER、HEALTHCHECK）との合成と、ヘルスチェックの既定値の適用は、
 // イメージを取得したあとでしかできないので、build（0005）が行う。
 //
@@ -66,6 +68,13 @@ type Service struct {
 	Command []string
 	// Environment は environment に書いた変数である。ファイルに書いた順に並ぶ。
 	Environment []EnvVar
+	// EnvFiles は env_file に書いたファイルの宣言である。書いた順に並ぶ。env_file を書かなかった場合は nil である。
+	EnvFiles []EnvFile
+	// EnvFileVars は、Load が EnvFiles のファイルから読んだ変数である。
+	// EnvFiles の順に、各ファイルの中では定義の順に並ぶ。同じ名前の変数があっても 1 つにまとめない。
+	// 変数展開（0016）が「先に読んだ変数」を探すのに、読んだ順の並びが要るためである。
+	// Parse はファイルを読まないので、Parse の結果では nil である。
+	EnvFileVars []EnvFileVar
 	// User は user の値である。空文字列は書かなかったことを表す。
 	User string
 	// WorkingDir は working_dir の値である。空文字列は書かなかったことを表す。書いた場合は / で始まる絶対パスである。
@@ -144,7 +153,13 @@ var (
 // そのため、先頭を英数字に限り、2 文字目以降も英数字、_、.、- に限る。
 var serviceNamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
 
-// Load は、path にある compose ファイルを読んで解析する。エラーの File には path を入れる。
+// Load は、path にある compose ファイルを読んで解析し、各サービスの env_file のファイルを読む。
+// compose ファイルの誤りのエラーの File には path を入れる。
+//
+// env_file のファイルは、Parse が成功したあとに、サービス名の昇順、各サービスの中では宣言の順に読み、Service.EnvFileVars に入れる。
+// 相対パスは filepath.Dir(path) を起点に解決し、絶対パスはそのまま使う。
+// env_file のファイルを読めない場合のエラーの File は path であり、位置はその宣言である。
+// env_file のファイルの中身の誤りのエラーの File は解決した env_file のパスであり、Line はその定義が始まる行、Column は 0 である。
 //
 // 返すエラーは、ファイルを読めない場合も含めてすべて *Error である。
 // どれも利用者が指定した compose ファイルか引数の誤りなので、呼び出し側は終了コード 2 で終える（docs/design.md の「終了コード」）。
@@ -159,11 +174,21 @@ func Load(path string) (*Project, error) {
 		}
 		return nil, &Error{File: path, Reason: "cannot read file: " + reason, Err: err}
 	}
-	return Parse(data, path)
+	p, err := Parse(data, path)
+	if err != nil {
+		return nil, err
+	}
+	if err := loadEnvFiles(p, path); err != nil {
+		return nil, err
+	}
+	return p, nil
 }
 
 // Parse は、data を compose ファイルの中身として解析する。filename は、エラーの File に入れる名前である。
 // 誤りがあれば、最初に見つけた 1 つを *Error として返す。
+//
+// Parse は compose ファイルの中身だけを扱い、ほかのファイルを読まない。
+// env_file は、書き方を確かめて宣言を Service.EnvFiles に記録するだけで、ファイルを読まない（Service.EnvFileVars は nil である）。
 func Parse(data []byte, filename string) (*Project, error) {
 	d := newDecoder(filename)
 	root, err := d.loadDocument(data)
@@ -284,6 +309,8 @@ func (d *decoder) service(name string, n *yaml.Node, p string) (Service, []depen
 			s.Command, err = d.argv(e.value, kp)
 		case "environment":
 			s.Environment, err = d.environment(e.value, kp)
+		case "env_file":
+			s.EnvFiles, err = d.envFiles(e.value, kp)
 		case "user":
 			s.User, _, err = d.optionalString(e.value, kp)
 		case "working_dir":

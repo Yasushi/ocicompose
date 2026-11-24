@@ -87,11 +87,22 @@ func formatService(s Service) string {
 	if s.Healthcheck != nil {
 		hc = formatHealthcheck(s.Healthcheck)
 	}
+	var files []string
+	for _, f := range s.EnvFiles {
+		files = append(files, f.KeyPath+"="+f.Path+"("+strconv.FormatBool(f.Required)+","+string(f.Format)+","+
+			strconv.Itoa(f.Line)+":"+strconv.Itoa(f.Column)+")")
+	}
+	var fileVars []string
+	for _, v := range s.EnvFileVars {
+		fileVars = append(fileVars, formatEnvFileVar(v))
+	}
 	return strings.Join([]string{
 		"image=" + s.Image,
 		"entrypoint=" + formatArgs(s.Entrypoint),
 		"command=" + formatArgs(s.Command),
 		"environment=" + strings.Join(env, ","),
+		"env_file=" + strings.Join(files, ","),
+		"env_file_vars=" + strings.Join(fileVars, ","),
 		"user=" + s.User,
 		"working_dir=" + s.WorkingDir,
 		"depends_on=" + formatDeps(s.DependsOn),
@@ -870,7 +881,8 @@ func TestParseWarnings(t *testing.T) {
 			},
 		},
 		{
-			// サービスの networks には案内を添え、restart、tmpfs、profiles、volumes、env_file には添えない。
+			// サービスの networks には案内を添え、restart、tmpfs、profiles、volumes には添えない。
+			// env_file は対応するキーなので警告しない（Parse はファイルを読まないので、.env がなくてもよい）。
 			name: "サービスの未対応のキー",
 			yaml: "services:\n  a:\n    image: x\n    networks: [n]\n    restart: always\n    tmpfs: /tmp\n" +
 				"    profiles: [p]\n    volumes: [./d:/d]\n    env_file: .env\n",
@@ -881,7 +893,6 @@ func TestParseWarnings(t *testing.T) {
 				`c.yml:6:5: services.a.tmpfs: "tmpfs" is not supported by ocicompose and is ignored`,
 				`c.yml:7:5: services.a.profiles: "profiles" is not supported by ocicompose and is ignored`,
 				`c.yml:8:5: services.a.volumes: "volumes" is not supported by ocicompose and is ignored`,
-				`c.yml:9:5: services.a.env_file: "env_file" is not supported by ocicompose and is ignored`,
 			},
 		},
 		{

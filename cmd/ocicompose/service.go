@@ -41,7 +41,7 @@ func serviceSpec(svc *compose.Service, cfg *v1.Config) (spec.Service, error) {
 		Name:      svc.Name,
 		Root:      spec.ServiceRoot(svc.Name),
 		Argv:      argv,
-		Env:       serviceEnv(cfg.Env, svc.Environment),
+		Env:       serviceEnv(cfg.Env, svc.EnvFileVars, svc.Environment),
 		WorkDir:   cmp.Or(svc.WorkingDir, cfg.WorkingDir),
 		User:      cmp.Or(svc.User, cfg.User),
 		DependsOn: svc.DependsOn,
@@ -65,21 +65,48 @@ func serviceArgv(svc *compose.Service, cfg *v1.Config) []string {
 	return slices.Concat(entrypoint, cmd)
 }
 
-// serviceEnv は、イメージの ENV に compose の environment を書いた順に重ねた結果を返す。
+// serviceEnv は、イメージの ENV に、compose の env_file と environment を合成した変数を重ねた結果を返す。
 //
-// 同じ名前の変数はイメージの ENV の位置で値を置き換え、新しい名前の変数は末尾に加える。
-// 値なしの変数（Value が nil）は加えない。起動時に値を補う処理は 0015 で加える。
+// 優先順位は、低い順に、イメージの ENV、env_file（envFile）、environment である。合成は次の 2 段で行う。
+//  1. env_file の変数を読んだ順に並べ、environment の変数を書いた順に重ねる。
+//     同じ名前の変数は最初に現れた位置で値を置き換える。値なしの変数（Value が nil）も、値のある変数と同じく置き換える。
+//     environment に値なしで書いた変数が env_file の値を焼き込まないのは、この置き換えによる。
+//     docker compose の resolveEnvironment が、値なしを含む environment で env_file の値を上書きする挙動に合わせる。
+//  2. 1 の結果をイメージの ENV に重ねる。同じ名前の変数はイメージの ENV の位置で値を置き換え、新しい名前の変数は末尾に加える。
+//     値なしの変数は加えず、イメージの ENV に同じ名前の変数があればその値を残す。
+//     docs/design.md の「起動時の環境変数」が、起動時に定義されていない値なしの変数について、イメージの ENV の値が残ると定めているためである。
+//     起動時に値を補う処理は 0015 で加える。
+//
+// env_file の値は展開せずに使う。変数展開は 0016 で加える。
 // イメージの ENV のうち = を含まない要素は、要素全体を変数名とみなす。
-func serviceEnv(image []string, environment []compose.EnvVar) []string {
+func serviceEnv(image []string, envFile []compose.EnvFileVar, environment []compose.EnvVar) []string {
+	composed := make([]compose.EnvVar, 0, len(envFile)+len(environment))
+	for _, v := range envFile {
+		composed = append(composed, compose.EnvVar{Name: v.Name, Value: v.Value})
+	}
+	composed = append(composed, environment...)
+	// merged は、1 段目の結果である。名前は最初に現れた順に並び、値は最後に現れたものである。
+	merged := make([]compose.EnvVar, 0, len(composed))
+	// at は、変数名から merged の中の位置への対応である。
+	at := make(map[string]int, len(composed))
+	for _, v := range composed {
+		if i, ok := at[v.Name]; ok {
+			merged[i].Value = v.Value
+			continue
+		}
+		at[v.Name] = len(merged)
+		merged = append(merged, v)
+	}
+
 	out := slices.Clone(image)
 	// index は、変数名から out の中の位置への対応である。
 	// イメージの ENV に同じ名前が複数ある場合は、最後のものを置き換える。Docker が最後の値を使うためである。
-	index := make(map[string]int, len(out)+len(environment))
+	index := make(map[string]int, len(out)+len(merged))
 	for i, kv := range out {
 		name, _, _ := strings.Cut(kv, "=")
 		index[name] = i
 	}
-	for _, v := range environment {
+	for _, v := range merged {
 		if v.Value == nil {
 			continue
 		}
