@@ -190,4 +190,5 @@ compose-go の `dotenv` パッケージは使わない。
 
 ### PR とマージコミット
 
-PR とマージコミットは、マージ後に追記する。
+- PR：https://github.com/Yasushi/ocicompose/pull/15
+- マージコミット：`2cf410a`（`0013 env_file に対応する (#15)`）
