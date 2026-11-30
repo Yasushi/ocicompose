@@ -177,4 +177,7 @@ init（`internal/supervisor/`）：
   - Docker：Docker Desktop 4.100.1（Engine 29.9.3、linux/arm64）
 - `make lint` は macOS でだけ実行したので、`supervisor_linux.go` を解析しない。そこで `GOOS=linux golangci-lint run ./...` も実行し、問題が 0 件であることを確かめた。
 
-PR とマージコミットは、マージ後に追記する。
+PR とマージコミット：
+
+- PR：https://github.com/Yasushi/ocicompose/pull/16
+- マージコミット：`156920a`（`0014 healthcheck.retries に対応する (#16)`）
