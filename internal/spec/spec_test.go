@@ -52,6 +52,7 @@ func fullSpec() *Spec {
 					Interval:    Duration(2 * time.Second),
 					Timeout:     Duration(5 * time.Second),
 					StartPeriod: Duration(90 * time.Second),
+					Retries:     3,
 				},
 			},
 		},
@@ -62,10 +63,10 @@ func fullSpec() *Spec {
 	}
 }
 
-// omittedSpec は、省略できるフィールド（workDir、user、dependsOn、health、privileged、startPeriod）を空にした Spec を返す。
+// omittedSpec は、省略できるフィールド（workDir、user、dependsOn、health、privileged、startPeriod、retries）を空にした Spec を返す。
 // testdata/omitted.json は、この値を Marshal した結果と一致する。
 //
-// health 自体を省略したサービス（cache）と、health の中の startPeriod だけを省略したサービス（db）の両方を置く。
+// health 自体を省略したサービス（cache）と、health の中の startPeriod と retries だけを省略したサービス（db）の両方を置く。
 func omittedSpec() *Spec {
 	return &Spec{
 		SchemaVersion: SchemaVersion,
@@ -188,7 +189,7 @@ func TestMarshalOmitsEmptyFields(t *testing.T) {
 		t.Fatalf("Marshal が失敗した: %v", err)
 	}
 	out := string(b)
-	for _, key := range []string{"workDir", "user", "dependsOn", "privileged", "startPeriod"} {
+	for _, key := range []string{"workDir", "user", "dependsOn", "privileged", "startPeriod", "retries"} {
 		if strings.Contains(out, `"`+key+`"`) {
 			t.Errorf("空の %s のキーが出力に含まれている\n%s", key, out)
 		}
@@ -263,7 +264,23 @@ func TestDecodeErrors(t *testing.T) {
 		},
 		{
 			name:           "ヘルスチェックに未知のキーがある",
-			input:          `{"schemaVersion": 1, "services": [{"name": "db", "root": "/svc/db", "argv": [], "env": [], "health": {"test": [], "interval": "2s", "timeout": "5s", "retries": 3}}], "runner": {}}`,
+			input:          `{"schemaVersion": 1, "services": [{"name": "db", "root": "/svc/db", "argv": [], "env": [], "health": {"test": [], "interval": "2s", "timeout": "5s", "startInterval": "1s"}}], "runner": {}}`,
+			wantVersionErr: false,
+		},
+		{
+			// 負の retries は、0（上限なし）とも正の回数とも解釈できない。
+			name:           "retries が負である",
+			input:          `{"schemaVersion": 1, "services": [{"name": "db", "root": "/svc/db", "argv": [], "env": [], "health": {"test": [], "interval": "2s", "timeout": "5s", "retries": -1}}], "runner": {}}`,
+			wantVersionErr: false,
+		},
+		{
+			name:           "retries が整数ではない",
+			input:          `{"schemaVersion": 1, "services": [{"name": "db", "root": "/svc/db", "argv": [], "env": [], "health": {"test": [], "interval": "2s", "timeout": "5s", "retries": 3.5}}], "runner": {}}`,
+			wantVersionErr: false,
+		},
+		{
+			name:           "retries が文字列である",
+			input:          `{"schemaVersion": 1, "services": [{"name": "db", "root": "/svc/db", "argv": [], "env": [], "health": {"test": [], "interval": "2s", "timeout": "5s", "retries": "3"}}], "runner": {}}`,
 			wantVersionErr: false,
 		},
 		{
@@ -511,7 +528,7 @@ func TestDurationJSON(t *testing.T) {
 }
 
 // TestMarshalRejectsInvalidValues は、次の Spec の書き出しがエラーになることを確かめる。
-//   - 負の時間、または未知の依存の条件を持つ。書き出すと Decode が読めず、起動時に init が止まる統合イメージになる
+//   - 負の時間、負の retries、または未知の依存の条件を持つ。書き出すと Decode が読めず、起動時に init が止まる統合イメージになる
 //   - UTF-8 として不正なバイト列を含む。U+FFFD に置き換えて書き出すと、compose に書いた値と異なる値が統合イメージに入る
 //
 // どちらも build の時点でエラーにする。
@@ -524,6 +541,7 @@ func TestMarshalRejectsInvalidValues(t *testing.T) {
 		{name: "Interval が負である", modify: func(s *Spec) { s.Services[2].Health.Interval = Duration(-2 * time.Second) }},
 		{name: "Timeout が負である", modify: func(s *Spec) { s.Services[2].Health.Timeout = Duration(-1) }},
 		{name: "StartPeriod が負である", modify: func(s *Spec) { s.Services[2].Health.StartPeriod = Duration(-time.Minute) }},
+		{name: "Retries が負である", modify: func(s *Spec) { s.Services[2].Health.Retries = -1 }},
 		{name: "DependsOn の値が未知の条件である", modify: func(s *Spec) { s.Services[0].DependsOn["db"] = "bogus" }},
 		{name: "DependsOn の値が空文字列である", modify: func(s *Spec) { s.Services[0].DependsOn["db"] = "" }},
 		{name: "Name に UTF-8 として不正なバイトが含まれる", modify: func(s *Spec) { s.Services[0].Name = "a\xff" }},

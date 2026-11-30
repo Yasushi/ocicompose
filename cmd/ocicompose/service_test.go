@@ -3,6 +3,9 @@ package main
 import (
 	"slices"
 	"testing"
+	"time"
+
+	v1 "github.com/google/go-containerregistry/pkg/v1"
 
 	"github.com/Yasushi/ocicompose/internal/compose"
 )
@@ -116,5 +119,52 @@ func TestServiceEnvDoesNotModifyImage(t *testing.T) {
 	serviceEnv(image, []compose.EnvFileVar{{Name: "A", Value: sp("env-file")}}, nil)
 	if !slices.Equal(image, []string{"A=image"}) {
 		t.Errorf("イメージの ENV が書き換えられた: %q", image)
+	}
+}
+
+// TestServiceHealthRetries は、ヘルスチェックの Retries に、compose の値、イメージの HEALTHCHECK の値、0（上限なし）の順に見て、
+// 最初の正の値を使うことを確かめる。compose の 0 とイメージの負の値は、書かなかったのと同じく未指定として扱う。
+func TestServiceHealthRetries(t *testing.T) {
+	// test はすべてのケースで同じにし、Retries の決まり方だけを比べる。
+	test := []string{compose.HealthTestCmd, "/bin/check"}
+	cases := []struct {
+		name string
+		// c は compose の healthcheck の値である。nil は healthcheck を書かなかったことを表す。
+		c *compose.Healthcheck
+		// img はイメージの HEALTHCHECK の値である。
+		img  *v1.HealthConfig
+		want int
+	}{
+		// compose の値がイメージの値より優先する。
+		{name: "compose とイメージの両方", c: &compose.Healthcheck{Retries: 5}, img: &v1.HealthConfig{Test: test, Retries: 2}, want: 5},
+		// compose の healthcheck を書かなければ、イメージの値を引き継ぐ。
+		{name: "イメージだけ", c: nil, img: &v1.HealthConfig{Test: test, Retries: 2}, want: 2},
+		// compose の 0 は書かなかったことを表すので、イメージの値を使う。Docker Engine の merge と同じである。
+		{name: "compose が 0", c: &compose.Healthcheck{Retries: 0}, img: &v1.HealthConfig{Test: test, Retries: 2}, want: 2},
+		// compose の healthcheck に retries 以外を書いても、retries はイメージの値を引き継ぐ。
+		{name: "compose に interval だけ", c: &compose.Healthcheck{Interval: time.Second}, img: &v1.HealthConfig{Test: test, Retries: 2}, want: 2},
+		// イメージに HEALTHCHECK がなければ、compose の値を使う。
+		{name: "compose だけ", c: &compose.Healthcheck{Test: test, Retries: 4}, img: nil, want: 4},
+		// どちらにもなければ、Docker の既定値（3）ではなく 0（上限なし）にする。
+		{name: "どちらにもない", c: &compose.Healthcheck{Test: test}, img: nil, want: 0},
+		{name: "イメージが 0", c: nil, img: &v1.HealthConfig{Test: test}, want: 0},
+		// イメージの負の値は、0 と同じく未指定として扱う。負の値は spec.Marshal がエラーにするためである。
+		{name: "イメージが負", c: nil, img: &v1.HealthConfig{Test: test, Retries: -1}, want: 0},
+		// イメージの値が負でも、compose に正の値があればそれを使う。
+		{name: "イメージが負で compose が正", c: &compose.Healthcheck{Retries: 3}, img: &v1.HealthConfig{Test: test, Retries: -1}, want: 3},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h, err := serviceHealth(tc.c, tc.img, nil)
+			if err != nil {
+				t.Fatalf("serviceHealth が失敗した: %v", err)
+			}
+			if h == nil {
+				t.Fatal("ヘルスチェックが nil になった")
+			}
+			if h.Retries != tc.want {
+				t.Errorf("Retries が %d、期待値は %d", h.Retries, tc.want)
+			}
+		})
 	}
 }

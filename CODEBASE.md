@@ -131,7 +131,7 @@ docs/design.md の「リポジトリの構成」にあるほかのパッケー�
 | `internal/supervisor/` | イメージ内用バイナリの `init` サブコマンドの本体。引数と環境変数の解析、依存の検査、起動できるサービスの選択、`/etc/hosts` に書く内容の生成、終了コードの決定、サービスの出力への接頭辞の付与、rootfs の中のディレクトリとファイルの用意はビルドタグのないファイルに置き、プロセスの起動、chroot、mount、mknod、ゾンビプロセスの回収、シグナルの受信は `supervisor_linux.go` に置く |
 | `examples/runner-debian/` | runner イメージのサンプルの Dockerfile と README |
 | `examples/mysql-redis/` | 公式の mysql と redis を使う結合テストの例。E2E テストの入力を兼ねる |
-| `e2e/` | E2E テスト。ビルドタグ `e2e` を付けたファイルにだけテストを置く。`e2e/testdata/` に、権限を落とした結果を出力する `check.sh` と、代替モード（`fallback/`）と停止の処理（`stop/`、`stop-kill/`）の確認に使う compose ファイルを置く |
+| `e2e/` | E2E テスト。ビルドタグ `e2e` を付けたファイルにだけテストを置く。`e2e/testdata/` に、権限を落とした結果を出力する `check.sh` と、代替モード（`fallback/`）、停止の処理（`stop/`、`stop-kill/`）、unhealthy による終了（`unhealthy/`）の確認に使う compose ファイルを置く |
 | `docs/` | 設計書などの文書 |
 | `issues/` | issue の Markdown ファイル。運用は issues-workflow スキルに従う |
 

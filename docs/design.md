@@ -139,10 +139,10 @@ ocicompose version
 
 - `volumes` のうち、ホストのファイルやディレクトリを bind するもの（`--bake-binds` を付けたときだけ）。詳細は「bind の焼き込み」で述べる。
 - `env_file`：文字列、文字列のリスト、`path`、`required`、`format` を持つマップのリストを受け付ける。`required: false` のファイルが存在しなければ読み飛ばす。`format` は省略（`.env` の書式）と `raw` だけを受け付ける。ファイルの書式は、compose-spec の仕様書の「Env_file format」と docker compose の挙動に合わせる（引用符、エスケープ、行末のコメント、行頭の `export ` などを含む）。`raw` は `docker run --env-file` と同じく、`=` の後ろを行末までそのまま値にする。同じ名前の変数は、あとに読んだものが優先し、値は `environment` で上書きできる。`environment` に値なしで書いた変数も、`env_file` の値を上書きする。
-- `healthcheck.retries`：`start_period` を過ぎてから連続で失敗した回数がこの値に達したら、そのサービスを unhealthy とみなし、init は準備完了を待たずに終了コード 1 で終わる。
+- `healthcheck.retries`：`start_period` を過ぎてから連続で失敗した回数がこの値に達したら、そのサービスを unhealthy とみなし、init は準備完了を待たずに終了コード 1 で終わる。値は 0 以上の 10 進数の整数で書く。0 は省略と同じ扱いである。省略した場合は、`interval` などの時間と同じく、イメージの `HEALTHCHECK` の `Retries` を使う。Docker Engine と同じ扱いである。これにより、イメージの作者が `interval` や `start_period` と合わせて決めた回数を、そのまま使える。
 
-`retries` を省略した場合の扱いは、Docker と異なる。
-Docker は既定値を 3 とするが、ocicompose は省略時に回数の上限を設けず、準備完了を待つ時間（既定 180 秒）まで試し続ける。
+compose にもイメージの `HEALTHCHECK` にも `retries` がない場合の扱いは、Docker と異なる。
+Docker はこの場合の回数を 3 とするが、ocicompose は回数の上限を設けず、準備完了を待つ時間（既定 180 秒）まで試し続ける。
 この挙動は試作と同じである。
 Docker と同じ既定値にすると、`start_period` を書いていない既存の compose.yml で、初期化に時間のかかる DB（公式の mysql など）が準備完了前に unhealthy と判定されてしまう。
 

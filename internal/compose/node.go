@@ -11,11 +11,12 @@ import (
 )
 
 // YAML のライブラリが各ノードに付けるタグのうち、解析で見分ける必要があるものである。
-// 引用符で囲まない ~、null、空の値には !!null、true や false には !!bool、マージキー << には !!merge が付く。
+// 引用符で囲まない ~、null、空の値には !!null、true や false には !!bool、3 や -1 のような整数には !!int、マージキー << には !!merge が付く。
 // 引用符で囲んだ "null" や "<<" は文字列なので !!str になり、これらとは区別される。
 const (
 	tagNull  = "!!null"
 	tagBool  = "!!bool"
+	tagInt   = "!!int"
 	tagMerge = "!!merge"
 )
 

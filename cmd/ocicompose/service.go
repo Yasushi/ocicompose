@@ -14,13 +14,16 @@ import (
 	"github.com/Yasushi/ocicompose/internal/spec"
 )
 
-// ヘルスチェックの時間の既定値である。
+// ヘルスチェックの時間と回数の既定値である。
 // compose の値もイメージの HEALTHCHECK の値も 0 のときに使う。
-// Docker の既定値（30 秒）より短くし、準備完了までの時間を縮める。
+// 時間は Docker の既定値（30 秒）より短くし、準備完了までの時間を縮める。
+// 回数は Docker の既定値（3）と異なり 0（上限なし）にする。
+// start_period を書いていない compose ファイルで、初期化に時間のかかるサービス（公式の mysql など）が、準備完了の前に unhealthy と判定されるのを避けるためである。
 const (
 	defaultHealthInterval    = 2 * time.Second
 	defaultHealthTimeout     = 5 * time.Second
 	defaultHealthStartPeriod = 0
+	defaultHealthRetries     = 0
 )
 
 // serviceSpec は、サービスのイメージの設定 cfg と compose の値 svc から、services.json の 1 サービス分の起動設定を作る。
@@ -133,16 +136,19 @@ func serviceEnv(image []string, envFile []compose.EnvFileVar, environment []comp
 // 先頭がそれ以外か、CMD と CMD-SHELL のあとに要素がなければエラーにする。
 // compose の値は compose パッケージで検査済みなので、このエラーはイメージの HEALTHCHECK が不正な場合だけに起きる。
 //
-// Interval、Timeout、StartPeriod は、それぞれ c の値、img の値、既定値の順に、0 でない最初のものを使う。
+// Interval、Timeout、StartPeriod、Retries は、項目ごとに c の値、img の値、既定値の順に見て、最初の正の値を使う。
 // Docker Engine の合成（moby の daemon/commit.go の merge）と同じく、項目ごとにイメージの値を引き継ぐ。
+// イメージの作者が interval や start_period と合わせて決めた retries を、そのまま使うためである。
 func serviceHealth(c *compose.Healthcheck, img *v1.HealthConfig, shell []string) (*spec.Health, error) {
 	var (
 		test                           []string
 		interval, timeout, startPeriod time.Duration
+		retries                        int
 	)
 	if img != nil {
 		test = img.Test
 		interval, timeout, startPeriod = img.Interval, img.Timeout, img.StartPeriod
+		retries = img.Retries
 	}
 	if c != nil {
 		if c.Test != nil {
@@ -151,6 +157,7 @@ func serviceHealth(c *compose.Healthcheck, img *v1.HealthConfig, shell []string)
 		interval = firstPositive(c.Interval, interval)
 		timeout = firstPositive(c.Timeout, timeout)
 		startPeriod = firstPositive(c.StartPeriod, startPeriod)
+		retries = firstPositive(c.Retries, retries)
 	}
 	if len(test) == 0 || test[0] == compose.HealthTestNone {
 		return nil, nil
@@ -176,6 +183,7 @@ func serviceHealth(c *compose.Healthcheck, img *v1.HealthConfig, shell []string)
 		Interval:    spec.Duration(firstPositive(interval, defaultHealthInterval)),
 		Timeout:     spec.Duration(firstPositive(timeout, defaultHealthTimeout)),
 		StartPeriod: spec.Duration(firstPositive(startPeriod, defaultHealthStartPeriod)),
+		Retries:     firstPositive(retries, defaultHealthRetries),
 	}, nil
 }
 
@@ -189,9 +197,9 @@ func shellOf(shell []string) []string {
 }
 
 // firstPositive は、a が正なら a を、そうでなければ b を返す。
-// イメージの HEALTHCHECK に負の時間が入っていても、0 と同じく未指定として扱う。
-// 負の時間は spec.Marshal がエラーにするので、未指定として既定値に倒すほうが、利用者が原因を追わずに済むためである。
-func firstPositive(a, b time.Duration) time.Duration {
+// イメージの HEALTHCHECK に負の時間や負の回数が入っていても、0 と同じく未指定として扱う。
+// 負の値をそのまま使うと spec.Marshal がエラーにする。既定値を使うほうが、利用者がエラーの原因を調べずに済むためである。
+func firstPositive[T time.Duration | int](a, b T) T {
 	if a > 0 {
 		return a
 	}

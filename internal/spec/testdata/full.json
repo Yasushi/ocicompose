@@ -51,7 +51,8 @@
         ],
         "interval": "2s",
         "timeout": "5s",
-        "startPeriod": "1m30s"
+        "startPeriod": "1m30s",
+        "retries": 3
       }
     }
   ],

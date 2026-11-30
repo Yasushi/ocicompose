@@ -26,5 +26,6 @@
   - `build` が、compose ファイルのうち ocicompose が無視する箇所を警告するようにした。対象は、未対応のキー（トップレベル、サービス、`healthcheck`、`depends_on` の各依存）、`x-ocicompose` の中の未知のキー、`depends_on` の `condition: service_completed_successfully`、依存先がない `required: false` の依存である。`x-ocicompose` 以外の `x-` で始まるキーは警告しない。`ports`、`networks`、`build`、トップレベルの `version` の警告には、ocicompose での代わりの方法か、削除してよいことを添える
   - `build` に `--strict` を加えた。compose ファイルに警告があれば、すべての警告を表示し、イメージを取得する前に終了コード 2 で終わる
   - サービスの `env_file` に対応した。文字列、文字列のリスト、`path`、`required`、`format` を持つマップのリストを受け付ける。`format` を省略したファイルは compose-spec の「Env_file format」の書式で、`format: raw` のファイルは `docker run --env-file` と同じ書式で読む。相対パスは compose ファイルのあるディレクトリを起点に解決する。`services.json` の環境変数の優先順位は、低い順に、イメージの `ENV`、`env_file`（同じ名前ならあとに読んだもの）、`environment` である。`environment` に値なしで書いた変数は、`env_file` の値を焼き込まない。`env_file` の値はまだ変数展開しない
+  - `healthcheck.retries` に対応した。ヘルスチェックが `retries` 回続けて失敗したサービスを unhealthy とし、init は準備完了を待たずに終了コード 1 で終わる。`start_period` の間に起動したヘルスチェックの失敗は数えない。`retries` を省略した場合と 0 の場合は、イメージの `HEALTHCHECK` の `Retries` を引き継ぐ。どちらにもない場合は、Docker の既定値（3）と異なり、回数の上限を設けない。`services.json` のヘルスチェックに `retries` を加えた
 - FIX
   - `services.json` の読み込みで、大文字と小文字だけが違うキー、重複したキー、未知の依存の条件を拒否するようにした。負の時間と未知の依存の条件を書き出さないようにした。読み込みと書き出しで、UTF-8 として不正なバイト列を U+FFFD に置き換えずに拒否するようにした

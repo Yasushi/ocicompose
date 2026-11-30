@@ -22,6 +22,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -113,6 +114,9 @@ type Healthcheck struct {
 	Timeout time.Duration
 	// StartPeriod は start_period の値である。0 は書かなかったことを表す。
 	StartPeriod time.Duration
+	// Retries は retries の値である。0 は書かなかったことを表す。
+	// retries: 0 も、書かなかったのと同じく 0 になる。Docker Engine も 0 を未指定として扱い、既定値かイメージの値を使う。
+	Retries int
 }
 
 // Healthcheck.Test の先頭に置く値である。意味は Healthcheck.Test のとおりである。
@@ -653,7 +657,7 @@ func (d *decoder) resolveDependencies(svcs []Service, deps map[string][]dependen
 }
 
 // healthcheck は healthcheck を読む。null なら nil（書かなかった）を返す。
-// test、disable、interval、timeout、start_period 以外のキー（retries など）は読み飛ばし、unsupportedKey で警告する。
+// test、disable、interval、timeout、start_period、retries 以外のキー（start_interval など）は読み飛ばし、unsupportedKey で警告する。
 // disable: true は Test を ["NONE"] にする。disable: true と test を両方書いた場合は、どちらに従うか決められないのでエラーにする。
 func (d *decoder) healthcheck(n *yaml.Node, p string) (*Healthcheck, error) {
 	if isNull(n) {
@@ -682,6 +686,8 @@ func (d *decoder) healthcheck(n *yaml.Node, p string) (*Healthcheck, error) {
 			h.Timeout, err = d.duration(e.value, kp)
 		case "start_period":
 			h.StartPeriod, err = d.duration(e.value, kp)
+		case "retries":
+			h.Retries, err = d.retries(e.value, kp)
 		default:
 			d.unsupportedKey(e, kp, nil)
 		}
@@ -770,6 +776,38 @@ func (d *decoder) duration(n *yaml.Node, p string) (time.Duration, error) {
 	}
 	if v < 0 {
 		return 0, d.errorf(n, p, "duration must not be negative: %q", s)
+	}
+	return v, nil
+}
+
+// decimalPattern は、retries として受け付ける文字列である。符号のない 10 進数の整数に限る。0 そのものを除き、先頭が 0 の数は受け付けない。
+// 010 のように先頭が 0 の数は、10 進数の 10 と読む YAML のライブラリと、8 進数の 8 と読むライブラリがある。
+// 受け付けると ocicompose と Docker Compose で回数が一致しなくなりうるので、受け付けない。
+var decimalPattern = regexp.MustCompile(`^(0|[1-9][0-9]*)$`)
+
+// retries は healthcheck.retries を、0 以上の 10 進数の整数として読む。null なら 0（書かなかった）を返す。
+//
+// YAML の整数（!!int）のうち、decimalPattern に一致するものだけを受け付ける。
+// 0x10、0o10、+3 のような表記は、何回を表すのかが読み手に分かりにくいので、エラーにする。010 をエラーにする理由は decimalPattern のコメントに書いた。
+// 負の値、整数でない値（3.5、three、引用符で囲んだ "3"）、リストやマップ、int に収まらない値もエラーにする。
+func (d *decoder) retries(n *yaml.Node, p string) (int, error) {
+	if isNull(n) {
+		return 0, nil
+	}
+	r := resolve(n)
+	if r.Kind != yaml.ScalarNode || r.Tag != tagInt {
+		return 0, d.errorf(n, p, "must be a non-negative integer")
+	}
+	if strings.HasPrefix(r.Value, "-") {
+		return 0, d.errorf(n, p, "must not be negative: %s", r.Value)
+	}
+	if !decimalPattern.MatchString(r.Value) {
+		return 0, d.errorf(n, p, "must be a decimal integer: %s", r.Value)
+	}
+	// 64 ビットの整数に収まらない値には、YAML のライブラリが !!int のタグを付けない。そのため、このエラーは int が 32 ビットの環境でだけ起きる。
+	v, err := strconv.Atoi(r.Value)
+	if err != nil {
+		return 0, d.errorf(n, p, "integer is too large: %s", r.Value)
 	}
 	return v, nil
 }

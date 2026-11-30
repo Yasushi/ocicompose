@@ -376,6 +376,7 @@ func writeFullImages(t *testing.T, src string) {
 			Test:        []string{"CMD-SHELL", "mysqladmin ping"},
 			Interval:    30 * time.Second,
 			StartPeriod: 7 * time.Second,
+			Retries:     6,
 		},
 	}, testLayer(t, testFile("usr/sbin/mysqld", "mysql")))
 
@@ -500,7 +501,7 @@ func TestBuildFull(t *testing.T) {
 			{
 				// command だけを指定したので、イメージの ENTRYPOINT を残す。
 				// MYSQL_DATABASE はイメージの ENV の位置で置き換え、NEW_VAR は末尾に加え、値なしの FROM_HOST は加えない。
-				// interval は compose の値、test と start_period はイメージの値、timeout は既定値である。
+				// interval は compose の値、test、start_period、retries はイメージの値、timeout は既定値である。
 				// イメージに SHELL がないので、CMD-SHELL を /bin/sh -c で実行する。
 				Name:    "db",
 				Root:    "/svc/db",
@@ -513,6 +514,7 @@ func TestBuildFull(t *testing.T) {
 					Interval:    spec.Duration(4 * time.Second),
 					Timeout:     spec.Duration(5 * time.Second),
 					StartPeriod: spec.Duration(7 * time.Second),
+					Retries:     6,
 				},
 			},
 			{
