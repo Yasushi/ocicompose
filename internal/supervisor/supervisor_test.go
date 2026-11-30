@@ -741,3 +741,90 @@ func TestReplaceFile(t *testing.T) {
 		t.Errorf("rootfs の外のファイルが書き換わった: %q", data)
 	}
 }
+
+// TestHealthFailures は、ヘルスチェックの失敗の数え方と、unhealthy に達したかどうかの判定を確かめる。
+// 各ケースでは、ヘルスチェックを起動した時刻をサービスの起動からの経過時間で与え、どのヘルスチェックも失敗したものとして fail を順に呼ぶ。
+func TestHealthFailures(t *testing.T) {
+	cases := []struct {
+		name        string
+		startPeriod time.Duration
+		retries     int
+		// probes は、各ヘルスチェックを起動した時刻を、サービスを起動してからの経過時間で表したものである。
+		probes []time.Duration
+		// want は、各 fail の戻り値の期待値である。
+		want []bool
+		// wantStreak は、すべての fail を呼んだ後の、数えた失敗の回数の期待値である。
+		wantStreak int
+	}{
+		{
+			// startPeriod がなければ、1 回目の失敗から数え、retries 回目で unhealthy になる。
+			name:        "startPeriod なしで retries 回の失敗",
+			startPeriod: 0,
+			retries:     3,
+			probes:      []time.Duration{1 * time.Second, 2 * time.Second, 3 * time.Second},
+			want:        []bool{false, false, true},
+			wantStreak:  3,
+		},
+		{
+			// retries - 1 回の失敗では unhealthy にならない。
+			name:        "retries - 1 回の失敗",
+			startPeriod: 0,
+			retries:     3,
+			probes:      []time.Duration{1 * time.Second, 2 * time.Second},
+			want:        []bool{false, false},
+			wantStreak:  2,
+		},
+		{
+			// retries が 1 なら、最初に数えた失敗で unhealthy になる。
+			name:        "retries が 1",
+			startPeriod: 0,
+			retries:     1,
+			probes:      []time.Duration{1 * time.Second},
+			want:        []bool{true},
+			wantStreak:  1,
+		},
+		{
+			// startPeriod の中で起動したヘルスチェックの失敗は数えない。
+			// 期間を過ぎてから起動したヘルスチェックの失敗だけを数え、その回数が retries に達したら unhealthy になる。
+			name:        "startPeriod の中の失敗は数えない",
+			startPeriod: 10 * time.Second,
+			retries:     2,
+			probes:      []time.Duration{2 * time.Second, 4 * time.Second, 9 * time.Second, 11 * time.Second, 13 * time.Second},
+			want:        []bool{false, false, false, false, true},
+			wantStreak:  2,
+		},
+		{
+			// startPeriod が経つ 1 ナノ秒前に起動したヘルスチェックの失敗は数えず、ちょうど startPeriod が経った時刻に起動したものの失敗は数える。
+			// Docker Engine の handleProbeResult と同じく、経過時間が startPeriod 未満の場合だけを期間の中とする。
+			name:        "startPeriod の境界",
+			startPeriod: 10 * time.Second,
+			retries:     1,
+			probes:      []time.Duration{10*time.Second - 1, 10 * time.Second},
+			want:        []bool{false, true},
+			wantStreak:  1,
+		},
+		{
+			// retries が 0 なら、何回失敗しても unhealthy にならない。失敗の回数は数える。
+			name:        "retries が 0",
+			startPeriod: 0,
+			retries:     0,
+			probes:      []time.Duration{1 * time.Second, 2 * time.Second, 3 * time.Second, 4 * time.Second, 5 * time.Second},
+			want:        []bool{false, false, false, false, false},
+			wantStreak:  5,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newHealthFailures(&spec.Health{StartPeriod: spec.Duration(tc.startPeriod), Retries: tc.retries})
+			serviceStart := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+			for i, p := range tc.probes {
+				if got := f.fail(serviceStart, serviceStart.Add(p)); got != tc.want[i] {
+					t.Errorf("%d 回目（起動から %s）の fail の戻り値が %t、期待値は %t", i+1, p, got, tc.want[i])
+				}
+			}
+			if f.streak != tc.wantStreak {
+				t.Errorf("数えた失敗の回数が %d、期待値は %d", f.streak, tc.wantStreak)
+			}
+		})
+	}
+}

@@ -135,7 +135,8 @@ func formatHealthcheck(h *Healthcheck) string {
 	return "{test=" + formatArgs(h.Test) +
 		" interval=" + h.Interval.String() +
 		" timeout=" + h.Timeout.String() +
-		" start_period=" + h.StartPeriod.String() + "}"
+		" start_period=" + h.StartPeriod.String() +
+		" retries=" + strconv.Itoa(h.Retries) + "}"
 }
 
 // TestLoadFull は、対応するすべての項目を書いたファイルの解析結果が期待と一致することを確かめる。
@@ -172,6 +173,7 @@ func TestLoadFull(t *testing.T) {
 					Interval:    5 * time.Second,
 					Timeout:     2 * time.Second,
 					StartPeriod: 90 * time.Second,
+					Retries:     5,
 				},
 			},
 			{
@@ -183,7 +185,7 @@ func TestLoadFull(t *testing.T) {
 			{
 				Name:  "db",
 				Image: "mysql:8",
-				// 書かなかった timeout と start_period は 0 になる。既定値は build（0005）が適用する。
+				// 書かなかった timeout、start_period、retries は 0 になる。既定値は build（0005）が適用する。
 				Healthcheck: &Healthcheck{
 					Test:     []string{"CMD", "mysqladmin", "ping", "-h", "127.0.0.1"},
 					Interval: 2 * time.Second,
@@ -261,7 +263,7 @@ func TestLoadForms(t *testing.T) {
 			},
 			{
 				// 数値、真偽値、16 進数も、書いた文字のまま文字列になる（1.50 は "1.5" にならない）。
-				// 0s の interval は、書かなかったのと同じく 0 になる。
+				// 0s の interval と 0 の retries は、書かなかったのと同じく 0 になる。
 				Name:        "scalars",
 				Image:       "busybox",
 				User:        "1000",
@@ -270,7 +272,7 @@ func TestLoadForms(t *testing.T) {
 				Healthcheck: &Healthcheck{Test: []string{"CMD-SHELL", "exit 0"}},
 			},
 			{
-				// 未対応のキーは読み飛ばして警告する。healthcheck に未対応のキー（retries）しかなくても、Healthcheck は nil にならず、値のない Healthcheck になる。
+				// 未対応のキーは読み飛ばして警告する。healthcheck に未対応のキー（start_interval）しかなくても、Healthcheck は nil にならず、値のない Healthcheck になる。
 				Name:        "unknown-keys",
 				Image:       "busybox",
 				DependsOn:   map[string]spec.Condition{"omitted": spec.ConditionStarted},
@@ -310,16 +312,16 @@ func TestLoadForms(t *testing.T) {
 	// 未対応のキーは、トップレベル、サービス、healthcheck、depends_on の各依存のどれでも警告になる。x-ocicompose の未知のキーも警告になる。
 	// トップレベルの警告がファイルに書いた順に先に並び、サービスの警告がサービス名の昇順に続く。
 	assertWarnings(t, got.Warnings, []string{
-		`testdata/forms.yml:74:1: networks: "networks" is not supported by ocicompose and is ignored`,
-		`testdata/forms.yml:77:3: x-ocicompose.future: unknown key "future" in x-ocicompose is ignored`,
-		`testdata/forms.yml:55:9: services.deps.depends_on.no-condition.restart: "restart" is not supported by ocicompose and is ignored`,
-		`testdata/forms.yml:57:20: services.deps.depends_on.words.condition: condition "service_completed_successfully" is not supported by ocicompose and the dependency is ignored; ` +
+		`testdata/forms.yml:75:1: networks: "networks" is not supported by ocicompose and is ignored`,
+		`testdata/forms.yml:78:3: x-ocicompose.future: unknown key "future" in x-ocicompose is ignored`,
+		`testdata/forms.yml:56:9: services.deps.depends_on.no-condition.restart: "restart" is not supported by ocicompose and is ignored`,
+		`testdata/forms.yml:58:20: services.deps.depends_on.words.condition: condition "service_completed_successfully" is not supported by ocicompose and the dependency is ignored; ` +
 			`ocicompose treats an exited service as a failure, so it cannot wait for a service to complete`,
-		`testdata/forms.yml:66:5: services.unknown-keys.ports: "ports" is not supported by ocicompose and is ignored; ` +
+		`testdata/forms.yml:67:5: services.unknown-keys.ports: "ports" is not supported by ocicompose and is ignored; ` +
 			`the integrated image inherits EXPOSE from each image, so publish ports with "docker run -P" or "-p"`,
-		`testdata/forms.yml:67:5: services.unknown-keys.build: "build" is not supported by ocicompose and is ignored; ` +
+		`testdata/forms.yml:68:5: services.unknown-keys.build: "build" is not supported by ocicompose and is ignored; ` +
 			`build the image beforehand and refer to it with "image"`,
-		`testdata/forms.yml:70:7: services.unknown-keys.healthcheck.retries: "retries" is not supported by ocicompose and is ignored`,
+		`testdata/forms.yml:71:7: services.unknown-keys.healthcheck.start_interval: "start_interval" is not supported by ocicompose and is ignored`,
 	})
 }
 
@@ -739,6 +741,57 @@ func TestParseErrors(t *testing.T) {
 			yaml: "services:\n  a:\n    image: x\n    healthcheck:\n      timeout: [1s]\n",
 			want: "c.yml:5:16: services.a.healthcheck.timeout: must be a string",
 		},
+		// retries は、符号のない 10 進数の整数だけを受け付ける。
+		{
+			name: "負の retries",
+			yaml: "services:\n  a:\n    image: x\n    healthcheck:\n      retries: -1\n",
+			want: "c.yml:5:16: services.a.healthcheck.retries: must not be negative: -1",
+		},
+		{
+			// 小数は YAML の整数ではない。
+			name: "retries が小数",
+			yaml: "services:\n  a:\n    image: x\n    healthcheck:\n      retries: 3.5\n",
+			want: "c.yml:5:16: services.a.healthcheck.retries: must be a non-negative integer",
+		},
+		{
+			name: "retries が文字列",
+			yaml: "services:\n  a:\n    image: x\n    healthcheck:\n      retries: three\n",
+			want: "c.yml:5:16: services.a.healthcheck.retries: must be a non-negative integer",
+		},
+		{
+			// 引用符で囲んだ数字は YAML の文字列なので、整数として扱わない。
+			name: "retries が引用符で囲んだ数字",
+			yaml: "services:\n  a:\n    image: x\n    healthcheck:\n      retries: \"3\"\n",
+			want: "c.yml:5:16: services.a.healthcheck.retries: must be a non-negative integer",
+		},
+		{
+			name: "retries が列",
+			yaml: "services:\n  a:\n    image: x\n    healthcheck:\n      retries: [3]\n",
+			want: "c.yml:5:16: services.a.healthcheck.retries: must be a non-negative integer",
+		},
+		{
+			// 16 進数は YAML の整数だが、10 進数ではない。
+			name: "retries が 16 進数",
+			yaml: "services:\n  a:\n    image: x\n    healthcheck:\n      retries: 0x10\n",
+			want: "c.yml:5:16: services.a.healthcheck.retries: must be a decimal integer: 0x10",
+		},
+		{
+			// 010 を 10 と読むか 8 と読むかは YAML のライブラリによって異なり、回数が Docker Compose と一致しなくなりうるので受け付けない。
+			name: "retries の先頭が 0",
+			yaml: "services:\n  a:\n    image: x\n    healthcheck:\n      retries: 010\n",
+			want: "c.yml:5:16: services.a.healthcheck.retries: must be a decimal integer: 010",
+		},
+		{
+			name: "retries に + の符号",
+			yaml: "services:\n  a:\n    image: x\n    healthcheck:\n      retries: +3\n",
+			want: "c.yml:5:16: services.a.healthcheck.retries: must be a decimal integer: +3",
+		},
+		{
+			// 64 ビットの整数に収まらない値は、YAML のライブラリが整数として扱わないので、整数でない値と同じエラーになる。
+			name: "retries が大きすぎる",
+			yaml: "services:\n  a:\n    image: x\n    healthcheck:\n      retries: 99999999999999999999\n",
+			want: "c.yml:5:16: services.a.healthcheck.retries: must be a non-negative integer",
+		},
 
 		// 文字列と真偽値を期待する位置の誤りである。
 		{
@@ -832,6 +885,19 @@ func TestParseAccepts(t *testing.T) {
 			check: func(t *testing.T, p *Project) {
 				if p.Services[0].DependsOn != nil {
 					t.Errorf("a の依存が nil ではない: %v", p.Services[0].DependsOn)
+				}
+			},
+		},
+		{
+			// retries に null を書いた場合も、書かなかった場合と同じく 0 になる。retries は対応するキーなので、警告しない。
+			name: "retries が null",
+			yaml: "services:\n  a:\n    image: x\n    healthcheck:\n      retries: null\n",
+			check: func(t *testing.T, p *Project) {
+				if h := p.Services[0].Healthcheck; h == nil || h.Retries != 0 {
+					t.Errorf("retries が 0 ではない: %+v", h)
+				}
+				if len(p.Warnings) != 0 {
+					t.Errorf("警告がある: %v", p.Warnings)
 				}
 			},
 		},

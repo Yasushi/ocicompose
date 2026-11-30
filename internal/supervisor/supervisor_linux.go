@@ -108,24 +108,27 @@ func (t *procTable) reap() []reaped {
 
 // healthState は、1 つのサービスのヘルスチェックの状態である。
 type healthState struct {
-	pid       int         // 実行中のヘルスチェックの pid。実行中でなければ 0
-	attempts  int         // 実行した回数。起動に失敗した回も数える
-	timedOut  bool        // 実行中のヘルスチェックに Timeout を過ぎて SIGKILL を送ったか
-	timer     *time.Timer // 実行中のヘルスチェックの Timeout のタイマー
-	loggedErr bool        // ヘルスチェックの起動の失敗をログに出したか
+	pid        int            // 実行中のヘルスチェックの pid。実行中でなければ 0
+	attempts   int            // 実行した回数。起動に失敗した回も数える
+	probeStart time.Time      // 最後にヘルスチェックを起動しようとした時刻。起動に失敗した回も含む
+	failures   healthFailures // 続けて失敗した回数と、unhealthy とするかどうかの判定
+	timedOut   bool           // 実行中のヘルスチェックに Timeout を過ぎて SIGKILL を送ったか
+	timer      *time.Timer    // 実行中のヘルスチェックの Timeout のタイマー
+	loggedErr  bool           // ヘルスチェックの起動の失敗をログに出したか
 }
 
 // serviceState は、1 つのサービスの実行時の状態である。
 type serviceState struct {
-	svc     *spec.Service
-	cred    *syscall.Credential // サービスとヘルスチェックを動かすユーザー
-	env     []string            // サービスとヘルスチェックに渡す環境変数
-	workDir string              // サービスとヘルスチェックの作業ディレクトリ
-	pid     int                 // サービスのプロセスの pid
-	started bool
-	healthy bool
-	exited  bool
-	health  healthState
+	svc       *spec.Service
+	cred      *syscall.Credential // サービスとヘルスチェックを動かすユーザー
+	env       []string            // サービスとヘルスチェックに渡す環境変数
+	workDir   string              // サービスとヘルスチェックの作業ディレクトリ
+	pid       int                 // サービスのプロセスの pid
+	startedAt time.Time           // サービスのプロセスを起動した時刻。StartPeriod の起点である
+	started   bool
+	healthy   bool
+	exited    bool
+	health    healthState
 }
 
 // eventKind は、タイマーからイベントループに送るイベントの種類である。
@@ -400,7 +403,9 @@ func (sv *supervisor) loop(timeout time.Duration) int {
 			sv.log.Printf("received %s, stopping", signalName(s))
 			return sv.shutdown(stopExitCode(len(sv.cmd) > 0, s))
 		case ev := <-sv.events:
-			sv.handleEvent(ev)
+			if code, stop := sv.handleEvent(ev); stop {
+				return sv.shutdown(code)
+			}
 		case <-deadline.C:
 			if sv.ready {
 				continue
@@ -480,8 +485,7 @@ func (sv *supervisor) handleExit(r reaped) (int, bool) {
 		sv.log.Printf("%s: exited unexpectedly (%d)", r.p.st.svc.Name, statusExitCode(r.status))
 		return ExitFailure, true
 	case kindHealth:
-		sv.healthDone(r.p.st, r.status)
-		return 0, false
+		return sv.healthDone(r.p.st, r.status)
 	default:
 		sv.cmdRunning = false
 		code := statusExitCode(r.status)
@@ -491,12 +495,13 @@ func (sv *supervisor) handleExit(r reaped) (int, bool) {
 }
 
 // handleEvent は、タイマーから届いたイベントを処理する。
-func (sv *supervisor) handleEvent(ev event) {
+// ヘルスチェックを起動できずにサービスが unhealthy になり、停止の処理に入る場合は、終了コードと true を返す。
+func (sv *supervisor) handleEvent(ev event) (int, bool) {
 	st := ev.st
 	switch ev.kind {
 	case evHealthRun:
 		if !st.healthy && !st.exited {
-			sv.runHealth(st)
+			return sv.runHealth(st)
 		}
 	case evHealthTimeout:
 		h := &st.health
@@ -505,6 +510,7 @@ func (sv *supervisor) handleEvent(ev event) {
 			_ = syscall.Kill(-h.pid, syscall.SIGKILL)
 		}
 	}
+	return 0, false
 }
 
 // after は、d の後に ev をイベントループに送るタイマーを作る。
@@ -561,6 +567,7 @@ func (sv *supervisor) startService(st *serviceState) error {
 		return err
 	}
 	st.pid = pid
+	st.startedAt = time.Now()
 	st.started = true
 	sv.readers.Go(func() {
 		defer func() { _ = r.Close() }()
@@ -570,29 +577,32 @@ func (sv *supervisor) startService(st *serviceState) error {
 	if svc.Health == nil {
 		st.healthy = true
 	} else {
+		st.health.failures = newHealthFailures(svc.Health)
 		sv.after(time.Duration(svc.Health.Interval), event{kind: evHealthRun, st: st})
 	}
 	return nil
 }
 
 // runHealth は、サービスのヘルスチェックを 1 回起動し、Timeout のタイマーを掛ける。
-// 起動に失敗したら、1 回目だけ理由をログに出し、失敗として Interval の後に次を実行する。
-func (sv *supervisor) runHealth(st *serviceState) {
+// 起動に失敗したら、1 回目だけ理由をログに出し、失敗として healthFailed で処理する。
+// サービスが unhealthy になり、停止の処理に入る場合は、終了コードと true を返す。
+func (sv *supervisor) runHealth(st *serviceState) (int, bool) {
 	h := &st.health
 	hc := st.svc.Health
 	h.attempts++
+	h.probeStart = time.Now()
 	pid, err := sv.startHealth(st)
 	if err != nil {
 		if !h.loggedErr {
 			sv.log.Printf("%s: healthcheck: start: %v", st.svc.Name, err)
 			h.loggedErr = true
 		}
-		sv.after(time.Duration(hc.Interval), event{kind: evHealthRun, st: st})
-		return
+		return sv.healthFailed(st)
 	}
 	h.pid = pid
 	h.timedOut = false
 	h.timer = sv.after(time.Duration(hc.Timeout), event{kind: evHealthTimeout, st: st, pid: pid})
+	return 0, false
 }
 
 // startHealth は、ヘルスチェックのコマンドを、サービスと同じ rootfs、ユーザー、作業ディレクトリ、環境変数で起動する。
@@ -619,8 +629,10 @@ func (sv *supervisor) startHealth(st *serviceState) (int, error) {
 }
 
 // healthDone は、ヘルスチェックの終了を処理する。
-// Timeout を過ぎずに終了コード 0 で終われば healthy とし、それ以外は Interval の後に次を実行する。
-func (sv *supervisor) healthDone(st *serviceState, ws syscall.WaitStatus) {
+// Timeout を過ぎずに終了コード 0 で終われば healthy とし、それ以外は失敗として healthFailed で処理する。
+// StartPeriod の中で成功した場合も healthy とする。
+// サービスが unhealthy になり、停止の処理に入る場合は、終了コードと true を返す。
+func (sv *supervisor) healthDone(st *serviceState, ws syscall.WaitStatus) (int, bool) {
 	h := &st.health
 	if h.timer != nil {
 		h.timer.Stop()
@@ -630,12 +642,26 @@ func (sv *supervisor) healthDone(st *serviceState, ws syscall.WaitStatus) {
 	if !h.timedOut && ws.Exited() && ws.ExitStatus() == 0 {
 		st.healthy = true
 		sv.log.Printf("%s: healthy (attempt %d)", st.svc.Name, h.attempts)
-		return
+		return 0, false
 	}
 	if st.exited {
-		return
+		return 0, false
+	}
+	return sv.healthFailed(st)
+}
+
+// healthFailed は、サービス st のヘルスチェックの失敗を記録する。
+// 失敗とは、ヘルスチェックの起動の失敗、Timeout の超過、0 以外の終了コードのどれかである。
+// 続けて失敗した回数が Retries に達したら、サービスが unhealthy になったことをログに出し、ExitFailure と true を返す。
+// 達していなければ、Interval の後に次のヘルスチェックを実行する。
+func (sv *supervisor) healthFailed(st *serviceState) (int, bool) {
+	h := &st.health
+	if h.failures.fail(st.startedAt, h.probeStart) {
+		sv.log.Printf("%s: unhealthy after %d consecutive failures", st.svc.Name, h.failures.streak)
+		return ExitFailure, true
 	}
 	sv.after(time.Duration(st.svc.Health.Interval), event{kind: evHealthRun, st: st})
+	return 0, false
 }
 
 // startCommand は、テストコマンドを run --no-wait 経由で起動する。

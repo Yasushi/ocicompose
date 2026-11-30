@@ -33,6 +33,7 @@ services:
     healthcheck:
       test: [CMD-SHELL, "exit 0"]
       interval: 0s
+      retries: 0
   # 単語分割の引用符とバックスラッシュである。
   # リテラルブロックで書き、YAML の側ではバックスラッシュを解釈させない。
   words:
@@ -67,7 +68,7 @@ services:
     build:
       context: .
     healthcheck:
-      retries: 3
+      start_interval: 1s
     depends_on:
       omitted:
         required: false

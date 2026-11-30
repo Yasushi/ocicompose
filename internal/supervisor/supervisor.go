@@ -261,6 +261,37 @@ func stoppable(services []spec.Service, running map[string]bool) []string {
 	return names
 }
 
+// healthFailures は、1 つのサービスについて、ヘルスチェックが続けて失敗した回数を数え、サービスを unhealthy とするかどうかを判定する。
+// 判定は Docker Engine（moby の daemon/health.go の handleProbeResult）に合わせる。
+//
+// サービスを起動してから startPeriod が経つ前に起動したヘルスチェックは、失敗しても数えない。
+// 判定には、ヘルスチェックが終了した時刻ではなく起動した時刻を使う。Docker Engine も起動した時刻で判定する。
+//
+// ヘルスチェックが一度成功すると、init はそのサービスのヘルスチェックをそれ以上実行しない。そのため、回数を 0 に戻す操作は持たない。
+// 時刻を引数で受け取るので、Linux 以外でも単体テストで判定を確かめられる。
+type healthFailures struct {
+	startPeriod time.Duration // サービスを起動した直後の、失敗を数えない期間の長さ
+	retries     int           // 何回続けて失敗したら unhealthy とするか。0 なら unhealthy にしない
+	streak      int           // これまでに続けて失敗した回数。数えなかった失敗は含まない
+}
+
+// newHealthFailures は、h の StartPeriod と Retries に従って失敗を数える healthFailures を返す。
+func newHealthFailures(h *spec.Health) healthFailures {
+	return healthFailures{startPeriod: time.Duration(h.StartPeriod), retries: h.Retries}
+}
+
+// fail は、ヘルスチェックの失敗を 1 回記録する。
+// serviceStart はサービスを起動した時刻、probeStart は失敗したヘルスチェックを起動した時刻である。
+// 続けて失敗した回数が retries に達したら true を返す。retries が 0 なら常に false を返す。
+// probeStart が serviceStart からちょうど startPeriod が経った時刻であれば、その失敗は数える。
+func (f *healthFailures) fail(serviceStart, probeStart time.Time) bool {
+	if probeStart.Sub(serviceStart) < f.startPeriod {
+		return false
+	}
+	f.streak++
+	return f.retries > 0 && f.streak >= f.retries
+}
+
 // serviceNames は、services のサービス名を順に返す。
 func serviceNames(services []spec.Service) []string {
 	names := make([]string, len(services))

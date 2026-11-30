@@ -1,0 +1,15 @@
+# healthcheck.retries の確認に使う compose ファイル。
+# 必ず失敗するヘルスチェックを短い間隔で実行し、retries 回続けて失敗したら init が終了コード 1 で終わることを確かめる。
+x-ocicompose:
+  base: docker-daemon:ocicompose-e2e/runner-debian:latest
+
+services:
+  sick:
+    image: busybox
+    command: ["sleep", "3600"]
+    healthcheck:
+      test: ["CMD", "false"]
+      interval: 200ms
+      timeout: 1s
+      start_period: 1s
+      retries: 3

@@ -41,6 +41,7 @@ services:
       interval: 5s
       timeout: 2s
       start_period: 1m30s
+      retries: 5
   db:
     image: mysql:8
     healthcheck:

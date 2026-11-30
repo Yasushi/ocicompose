@@ -2,7 +2,7 @@
 
 - Priority: Medium
 - Created: 2026-11-16
-- Completed: {YYYY-MM-DD}
+- Completed: 2026-11-30
 - Model: Opus 5.5
 - Branch: feature/add-healthcheck-retries
 - Polished: 2026-11-24
@@ -121,3 +121,60 @@ Linux 用のファイルからは、サービスを起動した時刻とヘル�
 - CHANGELOG.md の `## develop` に `ADD` として `healthcheck.retries` を記載している。
 
 ## 解決方法
+
+設計方針のとおりに実装した。
+
+compose の解析（`internal/compose/compose.go`）：
+
+- `Healthcheck` に `Retries int` を加え、`decoder.retries` で読む。`retries` を書いても警告しない。
+- 受け付けるのは、YAML の整数（`!!int`）のうち `decimalPattern`（`^(0|[1-9][0-9]*)$`）に一致するものだけである。
+- 負の値、小数、文字列（引用符で囲んだ `"3"` を含む）、リスト、`0x10`、`0o10`、`010`、`+3` はエラーにする。
+- `010` と `+3` の拒否は、設計方針に書いていなかった。`010` を 10 と読むか 8 と読むかは YAML のライブラリによって異なり、回数が Docker Compose と一致しなくなりうるためである。
+
+`services.json`（`internal/spec/spec.go`）：
+
+- `spec.Health` に `Retries int`（`retries`、`omitzero`）を加えた。
+- `Marshal` と `Decode` は、`checkRetries` で負の `retries` をエラーにする。`SchemaVersion` は上げていない。
+- `StartPeriod` のコメントを、init の扱いに合わせて書き直した。期間の中で起動したヘルスチェックの失敗は数えず、期間の中で成功すれば healthy にする。
+
+build の合成（`cmd/ocicompose/service.go`）：
+
+- `serviceHealth` は、`Retries` を、compose の値、イメージの `HEALTHCHECK` の `Retries`、`defaultHealthRetries`（0）の順に、正の最初の値に決める。
+- `firstPositive` を、`time.Duration` と `int` の両方を受け取る型パラメーター付きの関数にした。
+
+init（`internal/supervisor/`）：
+
+- 判定は、ビルドタグのない `supervisor.go` の `healthFailures` に置いた。`fail(serviceStart, probeStart)` は、`probeStart` と `serviceStart` の差が `startPeriod` 未満なら失敗を数えない。続けて失敗した回数が `retries` に達したら true を返す。
+- `supervisor_linux.go` では、サービスを起動した時刻（`serviceState.startedAt`）と、ヘルスチェックを起動した時刻（`healthState.probeStart`）を記録する。
+- ヘルスチェックの起動の失敗（`runHealth`）と、Timeout の超過か 0 以外の終了コード（`healthDone`）は、どちらも `healthFailed` で処理する。
+- unhealthy に達したら `<サービス名>: unhealthy after <回数> consecutive failures` とログに出し、終了コード 1 で停止の処理に入る。
+- `handleEvent`、`runHealth`、`healthDone` は、停止の処理に入るかどうかを返すように変えた。
+
+テスト：
+
+- 単体テストを加えた。
+  - `TestParseErrors` と `TestParseAccepts`：`retries` の誤りと null
+  - `TestDecodeErrors` と `TestMarshalRejectsInvalidValues`：負の `retries` など
+  - `TestServiceHealthRetries`：合成の順序と、compose の 0 とイメージの負の値の扱い
+  - `TestHealthFailures`：`StartPeriod` の境界、`Retries` と `Retries - 1` 回、`Retries` が 0 の場合
+- 既存のテストのうち `forms.yml`、`full.yml`、`testdata/full.json`、`TestBuildFull` に `retries` を加えた。未対応のキーの例は `start_interval`（`spec_test.go` では `startInterval`）に替えた。
+- E2E テスト `e2e/unhealthy_test.go` と `e2e/testdata/unhealthy/compose.yml` を加えた。
+  - サービスのヘルスチェックは `["CMD", "false"]`、`interval` は 200ms、`start_period` は 1s、`retries` は 3 である。
+  - `OCICOMPOSE_READY_TIMEOUT=10m` で起動し、次を確かめる：終了コード 1 で終わること、ログに `sick: unhealthy after 3 consecutive failures` が出て `not healthy after` が出ないこと、1 分以内に終わること。
+
+文書：
+
+- docs/design.md の「対応する項目」の `healthcheck.retries` に、値の書き方とイメージの `HEALTHCHECK` の `Retries` を引き継ぐことを書き足した。
+- 省略時の扱いの段落を、compose にもイメージにも `retries` がない場合の扱いとして書き直した。
+- CHANGELOG.md の `## develop` に `ADD` として記載した。
+- CODEBASE.md の `e2e/` の説明に `unhealthy/` を加えた。
+
+検証：
+
+- `make check` と `make e2e` が通った。`make e2e` の所要時間は 112 秒だった。
+- 実行環境：
+  - ホスト：macOS 27.2.1（arm64）
+  - Docker：Docker Desktop 4.100.1（Engine 29.9.3、linux/arm64）
+- `make lint` は macOS でだけ実行したので、`supervisor_linux.go` を解析しない。そこで `GOOS=linux golangci-lint run ./...` も実行し、問題が 0 件であることを確かめた。
+
+PR とマージコミットは、マージ後に追記する。

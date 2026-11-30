@@ -49,7 +49,7 @@ var ErrUnsupportedSchemaVersion = errors.New("unsupported schemaVersion")
 //
 // 省略できるフィールドの JSON タグは、型によって omitempty と omitzero を使い分ける。
 // encoding/json/v2 の omitempty は、JSON として空の値（""、null、[]、{}）になるフィールドだけを省き、false、0、"0s" は省かない。
-//   - bool と Duration のフィールドは omitzero で省く。
+//   - bool、int、Duration のフィールドは omitzero で省く。
 //   - マップのフィールドは omitempty で省く。omitzero は nil のマップだけを省き、nil ではない空のマップを {} として書き出すためである。
 //     omitempty は、nil のマップと空のマップの両方を省く。
 //   - 文字列とポインタのフィールドは、omitempty と omitzero のどちらでも出力が同じなので、マップと同じ omitempty に揃える。
@@ -151,8 +151,13 @@ type Health struct {
 	Interval Duration `json:"interval"`
 	// Timeout は 1 回のヘルスチェックの制限時間である。
 	Timeout Duration `json:"timeout"`
-	// StartPeriod は、失敗を数えない起動直後の猶予である。
+	// StartPeriod は、サービスを起動した直後の、ヘルスチェックの失敗を数えない期間の長さである。
+	// サービスを起動してから StartPeriod が経つ前に起動したヘルスチェックは、失敗しても Retries の回数に数えない。
+	// この期間にヘルスチェックが成功した場合は、期間を過ぎてから成功した場合と同じく、サービスを healthy にする。
 	StartPeriod Duration `json:"startPeriod,omitzero"`
+	// Retries は、ヘルスチェックが何回続けて失敗したらサービスを unhealthy とするかを表す。
+	// 0 は回数の上限がないことを表し、失敗が続いても unhealthy にしない。負の値は不正である。
+	Retries int `json:"retries,omitzero"`
 }
 
 // Duration は JSON で time.Duration.String の形式の文字列（例："2s"、"1m30s"）として読み書きする時間である。
@@ -200,6 +205,7 @@ func (d *Duration) UnmarshalJSON(b []byte) error {
 //   - s.SchemaVersion と SchemaVersion が不一致である（ErrUnsupportedSchemaVersion を包む）。
 //     版を設定し忘れたイメージを作らないためである
 //   - 時間が負である。Decode が読めない services.json になるためである
+//   - ヘルスチェックの Retries が負である。Decode が読めない services.json になるためである
 //   - 依存の条件が ConditionStarted と ConditionHealthy のどちらでもない。Decode が読めない services.json になるためである
 //   - 文字列に UTF-8 として不正なバイト列が含まれる。
 //     U+FFFD に置き換えて書き出すと、compose に書いた値と異なる値が統合イメージに入るためである
@@ -209,6 +215,9 @@ func Marshal(s *Spec) ([]byte, error) {
 	}
 	if s.SchemaVersion != SchemaVersion {
 		return nil, fmt.Errorf("%w: got %d, want %d", ErrUnsupportedSchemaVersion, s.SchemaVersion, SchemaVersion)
+	}
+	if err := checkRetries(s); err != nil {
+		return nil, fmt.Errorf("encode spec: %w", err)
 	}
 	b, err := json.Marshal(s, json.Deterministic(true), jsontext.WithIndent("  "))
 	if err != nil {
@@ -226,6 +235,7 @@ func Marshal(s *Spec) ([]byte, error) {
 //   - 未知のキーがある。大文字と小文字だけが違うキー（"WorkDir" など）も未知のキーとして扱う
 //   - 同じオブジェクトの中に同じキーが重複している
 //   - 時間が文字列でない、時間の文字列が解析できない、または時間が負である
+//   - ヘルスチェックの retries が整数でない、または負である
 //   - 依存の条件が ConditionStarted と ConditionHealthy のどちらでもない
 //   - 文字列に UTF-8 として不正なバイト列が含まれる。U+FFFD に置き換えて読むことはしない
 //   - JSON の値のあとに、空白以外のデータが続く
@@ -256,7 +266,22 @@ func Decode(r io.Reader) (*Spec, error) {
 	if err := json.Unmarshal(b, &s, json.RejectUnknownMembers(true)); err != nil {
 		return nil, fmt.Errorf("decode spec: %w", err)
 	}
+	if err := checkRetries(&s); err != nil {
+		return nil, fmt.Errorf("decode spec: %w", err)
+	}
 	return &s, nil
+}
+
+// checkRetries は、s のヘルスチェックの Retries が負でないことを確かめる。
+// 負の Retries は、0（上限なし）とも正の回数とも解釈できないので、エラーにする。
+// メッセージにはサービス名を含め、どのサービスの設定かを特定できるようにする。
+func checkRetries(s *Spec) error {
+	for _, svc := range s.Services {
+		if svc.Health != nil && svc.Health.Retries < 0 {
+			return fmt.Errorf("service %q: health retries must not be negative: %d", svc.Name, svc.Health.Retries)
+		}
+	}
+	return nil
 }
 
 // Load は path にある services.json を読み込む。検査の内容は Decode と同じである。
