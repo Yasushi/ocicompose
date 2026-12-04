@@ -6,11 +6,12 @@
 - Model: Opus 5.5
 - Branch: feature/add-no-bake-env
 - Polished: {YYYY-MM-DD}
+- Refreshed: 2026-12-04
 
 ## 前提となる issue
 
 - `0013`（完了 2026-11-24）: `env_file` のファイルから変数名を読むため。
-- `0015`（open）: 値なしの変数を起動時のコンテナの環境変数から渡す仕組み（`spec.Service.RuntimeEnv`、init での適用、`exec` のファイル、一覧のラベル）を使うため。
+- `0015`（完了 2026-12-04）: 値なしの変数を起動時のコンテナの環境変数から渡す仕組み（`spec.Service.RuntimeEnv`、init での適用、`exec` のファイル、一覧のラベル）を使うため。
 
 ## 関連 issue
 
@@ -33,8 +34,8 @@ compose.yml で変数を値なしに書けば、同じことを変数ごとに�
 
 ## 現状
 
-- `cmd/ocicompose/service.go` の `serviceEnv` は、イメージの `ENV` に、`env_file`（`Service.EnvFileVars`）と `environment`（`Service.Environment`）を合成した変数を重ねる。値なしの変数（`Value` が nil）は加えない。
-- 0015 の設計方針では、値なしの変数の名前を `spec.Service.RuntimeEnv` に記録し、init が起動時のコンテナの環境変数から値を補う。名前は build のログと、統合イメージのラベル `io.ocicompose.runtime-env.<サービス名>` にも出す。
+- `cmd/ocicompose/service.go` の `serviceEnv` は、イメージの `ENV` に、`env_file`（`Service.EnvFileVars`）と `environment`（`Service.Environment`）を合成した変数を重ねた結果と、合成した結果のうち値なしの変数（`Value` が nil）の名前の並びを返す。値なしの変数は `Env` に加えない。
+- 0015 で、`serviceSpec` が値なしの変数の名前を `spec.Service.RuntimeEnv` に記録し、init が起動時のコンテナの環境変数から値を補うようにした。名前は build のログ（`reportRuntimeEnv`）と、統合イメージのラベル `io.ocicompose.runtime-env.<サービス名>` にも出す。
 - docs/design.md の「ホスト用 CLI」の `build` のオプションに、`environment` の値を焼き込まないオプションはない。
 
 ## 設計方針
