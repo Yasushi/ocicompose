@@ -194,3 +194,10 @@ E2E テストに公式の mysql を使わないのは、確かめたい点（サ
 
 - ホスト：macOS 27.2.1、arm64（Apple Silicon）
 - Docker：Docker Desktop、client と server ともに 29.10.1（server は linux/arm64）
+
+PR を作る前に `GOOS=linux golangci-lint run ./...` を実行し、`writeServiceEnvs` の `os.Chmod(spec.EnvDir, 0o700)` に対する gosec の G302 を 1 件見つけた。`make lint` は macOS 上では `supervisor_linux.go` を解析しないので、`make check` では出なかった。ディレクトリには中のファイルを開くための実行の権限が要るので、理由を付けた `nolint` で抑止した（`3c0ece3`）。抑止後の問題は 0 件である。
+
+PR とマージコミット：
+
+- PR：https://github.com/Yasushi/ocicompose/pull/17
+- マージコミット：`fb9085e`（`0015 値なしで書いた environment を起動時のコンテナの環境変数から渡す (#17)`）
