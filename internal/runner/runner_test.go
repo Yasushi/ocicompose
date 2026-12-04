@@ -3,6 +3,7 @@ package runner
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -263,5 +264,80 @@ func TestFindService(t *testing.T) {
 	}
 	if _, ok := findService(s, "web"); ok {
 		t.Error("存在しないサービスが見つかった")
+	}
+}
+
+// TestExecEnv は、exec がサービスのコマンドに渡す環境変数を、init が書いたファイルの有無と services.json の値から選ぶ規則を確かめる。
+func TestExecEnv(t *testing.T) {
+	// readErr は、ファイルがあるのに読めない場合のエラーである。fs.ErrNotExist を包まない。
+	readErr := errors.New("decode service env: invalid")
+	notExist := fmt.Errorf("read service env: %w", fs.ErrNotExist)
+	cases := []struct {
+		name    string
+		svc     spec.Service
+		fileEnv []string
+		fileErr error
+		want    []string
+		// wantErr は、エラーになるべきかどうかである。
+		wantErr bool
+	}{
+		{
+			// ファイルがあれば、起動時の値を適用したその値を使う。services.json の Env は使わない。
+			name:    "ファイルがある",
+			svc:     spec.Service{Name: "db", Env: []string{"PW=image"}, RuntimeEnv: []string{"PW"}},
+			fileEnv: []string{"PW=secret"},
+			want:    []string{"PW=secret"},
+		},
+		{
+			// 値なしの変数がないサービスは、ファイルがなくても services.json の Env がサービスと同じ値になる。
+			name:    "ファイルがなく RuntimeEnv が空である",
+			svc:     spec.Service{Name: "db", Env: []string{"PATH=/bin"}},
+			fileErr: notExist,
+			want:    []string{"PATH=/bin"},
+		},
+		{
+			// 値なしの変数を欠いたままコマンドを実行しないように、エラーにする。
+			name:    "ファイルがなく RuntimeEnv が空でない",
+			svc:     spec.Service{Name: "db", Env: []string{"PATH=/bin"}, RuntimeEnv: []string{"PW"}},
+			fileErr: notExist,
+			wantErr: true,
+		},
+		{
+			// ファイルが壊れている場合は、RuntimeEnv が空でも services.json の Env に切り替えず、エラーにする。
+			name:    "ファイルがあるのに読めない",
+			svc:     spec.Service{Name: "db", Env: []string{"PATH=/bin"}},
+			fileErr: readErr,
+			wantErr: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := execEnv(&tc.svc, tc.fileEnv, tc.fileErr)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("エラーを期待したが、%q が返った", got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("execEnv が失敗した: %v", err)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("環境変数が %q、期待値は %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestExecEnvMessage は、ファイルがなく RuntimeEnv が空でない場合のエラーのメッセージに、サービス名と原因が含まれることを確かめる。
+// 利用者が、init の起動前に exec を実行したことをメッセージから判別できるようにするためである。
+func TestExecEnvMessage(t *testing.T) {
+	svc := spec.Service{Name: "db", RuntimeEnv: []string{"PW"}}
+	_, err := execEnv(&svc, nil, fmt.Errorf("read service env: %w", fs.ErrNotExist))
+	if err == nil {
+		t.Fatal("エラーを期待したが、エラーにならなかった")
+	}
+	if want := "environment of service db is not prepared by init"; err.Error() != want {
+		t.Errorf("メッセージが %q、期待値は %q", err.Error(), want)
 	}
 }

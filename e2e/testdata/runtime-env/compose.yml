@@ -1,0 +1,24 @@
+# 値なしで書いた environment を、起動時のコンテナの環境変数から渡すことの確認に使う compose ファイル。
+# app は値なしの変数を 3 つ持ち、E2E テストは E2E_SECRET と E2E_EMPTY だけを docker run -e で渡す。
+# 変数展開（--interpolate）と区別するため、compose ファイルの値に $ を書かない。
+x-ocicompose:
+  base: docker-daemon:ocicompose-e2e/runner-debian:latest
+
+services:
+  app:
+    image: busybox
+    # サービスのプロセスが受け取った環境変数をファイルに書き、exec で読めるようにする。
+    command: ["sh", "-c", "env > /tmp/service.env && exec sleep 3600"]
+    environment:
+      - E2E_SECRET
+      - E2E_EMPTY
+      - E2E_UNSET
+    # ヘルスチェックは、起動時に渡した値を受け取ったときだけ成功する。
+    healthcheck:
+      test: ["CMD-SHELL", "printenv E2E_SECRET | grep -qx from-run"]
+      interval: 200ms
+      timeout: 2s
+  # 値なしの変数を持たないサービス。init はこのサービスの環境変数のファイルも書く。
+  plain:
+    image: busybox
+    command: ["sleep", "3600"]

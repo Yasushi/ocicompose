@@ -118,7 +118,7 @@ ocicompose version
 | テストコマンドが終了した | テストコマンドの終了コード（シグナルで終了した場合は 128 + シグナル番号） |
 | サービスが起動に失敗した、準備完了前に異常終了した、準備完了を待つ時間を超えた | 1 |
 | compose ファイルや引数の誤り、`OCICOMPOSE_READY_TIMEOUT` か `OCICOMPOSE_STOP_TIMEOUT` の誤り | 2 |
-| `run` と `exec` が権限を落とす処理やコマンドの探索に失敗した | 126 |
+| `run` と `exec` が権限を落とす処理やコマンドの探索に失敗した、`exec` がサービスの環境変数を決められなかった | 126 |
 | `run` と `exec` に渡したコマンドが見つからない | 127 |
 | テストコマンドを指定し、それが終了する前に SIGTERM か SIGINT で停止した | 128 + 受け取ったシグナルの番号 |
 | テストコマンドを指定せず、SIGTERM か SIGINT で停止した | 0 |
@@ -328,6 +328,7 @@ docker CLI と同じ接続先を使えば、docker 向けに書いた送信先�
 - `ENV` と `WORKDIR` は runner イメージのものを引き継ぐ。
 - `EXPOSE` は、runner イメージと全サービスのイメージのものを合わせる。
 - ラベル `io.ocicompose.services`（サービス名の一覧）と `io.ocicompose.version`（ビルドした ocicompose のバージョン）を付ける。
+- 値なしの変数（「起動時の環境変数」を参照）を持つサービスごとに、ラベル `io.ocicompose.runtime-env.<サービス名>`（変数の名前をカンマでつないだ文字列）を付ける。runner イメージのラベルのうち `io.ocicompose.runtime-env.` で始まるものは消す。runner イメージが統合イメージから作られていた場合に、統合イメージにないサービスのラベルが残らないようにするためである。
 
 `services.json` には `schemaVersion` を持たせる。
 イメージ内用バイナリと `services.json` は同じビルドで書き込むので、通常は両者の版が食い違うことはない。
@@ -398,8 +399,35 @@ docker compose は、`env_file` の `=` を含まない行も、`environment` �
 - サービスに渡すのは、値なしで書いた変数だけである。コンテナの環境変数（runner イメージの `PATH` など）をまとめてサービスに渡すことはしない。
 - `exec` も同じ環境変数を使えるように、init は決まった環境変数をサービスごとに `/run/ocicompose/env/<サービス名>.json` に書く。パスワードを含みうるので、このファイルは root 所有でパーミッションを 0600 にする。
 
-値なしの変数の名前は `services.json` に記録し、ビルドのログにも出す。
+値なしの変数の名前は `services.json` の `runtimeEnv` に記録し、ビルドのログにも出す。
 どの変数を起動時に変えられるかを、利用者が compose.yml とログから確かめられるようにするためである。
+ビルドのログには、値なしの変数を持つサービスごとに、次の形の行を出す。
+
+```
+service db: environment variables taken from the container at startup: MYSQL_ROOT_PASSWORD, MYSQL_PASSWORD
+```
+
+統合イメージには、同じ名前の一覧をラベル `io.ocicompose.runtime-env.<サービス名>` として付ける。
+起動時に渡すべき変数を、コンテナを起動せずに `docker image inspect` で確かめられるようにするためである。
+
+init のログには、変数の名前だけを出し、値は出さない。
+
+```
+[ocicompose] db: environment variables from the container: MYSQL_ROOT_PASSWORD
+[ocicompose] db: MYSQL_PASSWORD is not set in the container environment
+```
+
+`exec` は、`/run/ocicompose/env/<サービス名>.json` があればその環境変数を使う。
+ファイルがない場合は、値なしの変数がないサービスなら `services.json` の環境変数を使い、値なしの変数があるサービスなら終了コード 126 で終わる。
+init がファイルを書く前に `exec` を実行した場合に、値なしの変数を欠いたままコマンドを実行しないためである。
+
+初期状態を `docker commit` で焼き込むと、起動時に渡した値が 2 か所でイメージに入る。
+
+- `/run/ocicompose/env/` のファイルとその中の値。init は起動のたびにこのディレクトリを作り直すので、焼き込んだイメージを起動したときに古いファイルの値を使うことはない。
+- イメージの設定の `Env`。`docker commit` は、`docker run -e` で渡した値をコンテナの設定から新しいイメージの `Env` に引き継ぐ。焼き込んだイメージを起動すると、`-e` を付けなくても、この値がコンテナの環境変数として定義される。
+
+`docker commit` が `-e` の値を `Env` に引き継ぐので、`/run/ocicompose/env/` を tmpfs にしても、値はイメージに残る。
+値はイメージの中に平文で残るので、焼き込んだイメージをレジストリに push する場合は注意が要る。
 
 `--interpolate` による変数展開とは、互いに独立している。
 `MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}` と書いて `--interpolate` を付ければ、ビルド時の値を焼き込む。

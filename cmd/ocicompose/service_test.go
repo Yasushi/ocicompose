@@ -17,6 +17,7 @@ func sp(s string) *string {
 
 // TestServiceEnv は、イメージの ENV、env_file、environment の合成の優先順位と並びを確かめる。
 // 優先順位は、低い順に、イメージの ENV、env_file（同じ名前ならあとに読んだもの）、environment である。
+// 合成した結果のうち値なしの変数の名前（起動時のコンテナの環境変数から値を取る変数）の並びも確かめる。
 func TestServiceEnv(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -24,6 +25,8 @@ func TestServiceEnv(t *testing.T) {
 		envFile     []compose.EnvFileVar
 		environment []compose.EnvVar
 		want        []string
+		// wantRuntime は、値なしの変数の名前の期待値である。
+		wantRuntime []string
 	}{
 		{
 			name: "すべて空",
@@ -56,6 +59,7 @@ func TestServiceEnv(t *testing.T) {
 			envFile:     []compose.EnvFileVar{{Name: "NULLOVR", Value: sp("from-env-file")}, {Name: "A", Value: sp("a")}},
 			environment: []compose.EnvVar{{Name: "NULLOVR"}},
 			want:        []string{"A=a"},
+			wantRuntime: []string{"NULLOVR"},
 		},
 		{
 			// 値なしの environment が env_file の値を落としても、イメージの ENV の値は残す。
@@ -64,6 +68,8 @@ func TestServiceEnv(t *testing.T) {
 			envFile:     []compose.EnvFileVar{{Name: "NULLOVR", Value: sp("from-env-file")}},
 			environment: []compose.EnvVar{{Name: "NULLOVR"}},
 			want:        []string{"PATH=/bin", "NULLOVR=from-image"},
+			// イメージの ENV に同じ名前があっても、起動時に値を補えるように名前を返す。
+			wantRuntime: []string{"NULLOVR"},
 		},
 		{
 			// env_file の値なしの変数は加えず、イメージの ENV の値を残す。
@@ -72,13 +78,32 @@ func TestServiceEnv(t *testing.T) {
 			image:   []string{"INH=from-image"},
 			envFile: []compose.EnvFileVar{{Name: "INH"}, {Name: "LATER"}, {Name: "LATER", Value: sp("v")}},
 			want:    []string{"INH=from-image", "LATER=v"},
+			// LATER は値のある変数で上書きしたので、名前として返さない。
+			wantRuntime: []string{"INH"},
 		},
 		{
 			// env_file に値のある変数のあとに同じ名前の値なしの変数を読めば、値なしになり、焼き込まない。
 			// 同じ名前ならあとに読んだものが優先するという規則を、値なしの変数にも当てはめる。
-			name:    "env_file の値のある変数のあとの値なしの変数",
-			envFile: []compose.EnvFileVar{{Name: "A", Value: sp("1")}, {Name: "A"}},
-			want:    []string{},
+			name:        "env_file の値のある変数のあとの値なしの変数",
+			envFile:     []compose.EnvFileVar{{Name: "A", Value: sp("1")}, {Name: "A"}},
+			want:        []string{},
+			wantRuntime: []string{"A"},
+		},
+		{
+			// env_file の値なしの行を environment の値で上書きした場合は、値のある変数として焼き込み、名前として返さない。
+			name:        "env_file の値なしの変数を environment の値で上書きする",
+			envFile:     []compose.EnvFileVar{{Name: "X"}},
+			environment: []compose.EnvVar{{Name: "X", Value: sp("e")}},
+			want:        []string{"X=e"},
+		},
+		{
+			// 名前は、env_file と environment を合成したときに最初に現れた順に並べ、同じ名前は 1 回だけ返す。
+			// B は env_file で最初に現れるので、environment で先に書いた A より前に並ぶ。
+			name:        "値なしの変数の名前の並び",
+			envFile:     []compose.EnvFileVar{{Name: "B"}, {Name: "V", Value: sp("v")}},
+			environment: []compose.EnvVar{{Name: "A"}, {Name: "B"}},
+			want:        []string{"V=v"},
+			wantRuntime: []string{"B", "A"},
 		},
 		{
 			// env_file はイメージの ENV より優先し、イメージの ENV の位置で値を置き換える。新しい名前の変数は末尾に加える。
@@ -89,7 +114,8 @@ func TestServiceEnv(t *testing.T) {
 			want:        []string{"PATH=/bin", "IMG=env-file", "BOTH=environment", "F=f"},
 		},
 		{
-			// KEY= の空文字列は、値なしとは区別し、空文字列の値として焼き込む。
+			// KEY= の空文字列は、値なしとは区別し、空文字列の値として焼き込む。名前としても返さない。
+			// compose のマップ形式の空文字列（KEY: ""）も、解析の結果は同じく空文字列を指す Value になる。
 			name:    "空文字列の値",
 			image:   []string{"E=image"},
 			envFile: []compose.EnvFileVar{{Name: "E", Value: sp("")}},
@@ -104,9 +130,12 @@ func TestServiceEnv(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := serviceEnv(tt.image, tt.envFile, tt.environment)
+			got, gotRuntime := serviceEnv(tt.image, tt.envFile, tt.environment)
 			if !slices.Equal(got, tt.want) {
 				t.Errorf("合成した環境変数が %q、期待値は %q", got, tt.want)
+			}
+			if !slices.Equal(gotRuntime, tt.wantRuntime) {
+				t.Errorf("値なしの変数の名前が %q、期待値は %q", gotRuntime, tt.wantRuntime)
 			}
 		})
 	}

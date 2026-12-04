@@ -42,9 +42,9 @@ func (r stopResult) String() string {
 	return "docker stop の所要時間: " + r.elapsed.String() + "\nコンテナの終了コード: " + strconv.Itoa(r.code) + "\n" + r.logs.String()
 }
 
-// startAndStop は、統合イメージを docker run -d で起動し、準備完了を待ってから docker stop -t 10 で止める。
+// startReady は、統合イメージを docker run -d で起動し、準備完了を待ってから、コンテナの名前を返す。
 // コンテナは、テストの終了時に docker rm -f で消す。
-func startAndStop(t *testing.T, image string, runArgs []string, testCommand ...string) stopResult {
+func startReady(t *testing.T, image string, runArgs []string, testCommand ...string) string {
 	t.Helper()
 	container := containerName(t)
 	args := []string{"run", "-d", "--name", container}
@@ -58,6 +58,14 @@ func startAndStop(t *testing.T, image string, runArgs []string, testCommand ...s
 		logs := command(t, "docker", "logs", container)
 		t.Fatalf("準備完了にならなかった\n%s\n--- コンテナのログ ---\n%s", r, logs)
 	}
+	return container
+}
+
+// startAndStop は、統合イメージを startReady で起動し、準備完了を待ってから docker stop -t 10 で止める。
+// コンテナは、テストの終了時に docker rm -f で消す。
+func startAndStop(t *testing.T, image string, runArgs []string, testCommand ...string) stopResult {
+	t.Helper()
+	container := startReady(t, image, runArgs, testCommand...)
 	// 猶予は dockerStopGrace を明示する。init の既定の待ち時間が、Docker Engine の既定の猶予の中に収まることを確かめるためである。
 	start := time.Now()
 	if r := command(t, "docker", "stop", "-t", strconv.Itoa(int(dockerStopGrace/time.Second)), container); r.code != 0 {

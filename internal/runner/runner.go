@@ -5,12 +5,13 @@
 // runner.privileged が true なら、ケーパビリティを落とさず no_new_privs も立てない。
 // wait は、init が準備完了のファイルを作るまで待つ。
 // exec は、サービスの rootfs に chroot して、root のままケーパビリティを保ってコマンドを実行する。
+// 環境変数は、init がサービスごとに書いたファイル（起動時のコンテナの環境変数を適用した値）から読む。
 // exec はデバッグ用であり、テストコマンドの実行に使ってはならない。
 //
 // 権限を落とす処理は誤った設定を防ぐためのものであり、安全性を保証しない（docs/design.md の「権限と安全性」）。
 // docker exec で起動したプロセスは run を通さず、特権を持ったまま動けるためである。
 //
-// 引数の解析、準備完了を待つ処理、終了コードの決定、環境変数の置き換え、サービスの検索は OS に依存しない。
+// 引数の解析、準備完了を待つ処理、終了コードの決定、環境変数の置き換え、サービスの検索、exec の環境変数の選択は OS に依存しない。
 // これらはビルドタグのないファイルに置き、macOS でもテストできるようにしている。
 // ケーパビリティ、no_new_privs、ユーザーの切り替え、chroot、exec は runner_linux.go に置く。
 // Linux 以外では、run と exec は終了コード 1 で終わる。
@@ -21,6 +22,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"strings"
 	"syscall"
@@ -39,7 +41,7 @@ const (
 	// ExitUsage は、引数の誤りと、exec に渡したサービスが存在しないことを示す。
 	ExitUsage = 2
 	// ExitCannotExecute は、コマンドを exec するまでの処理（services.json の読み込み、ユーザーの解決、
-	// 権限を落とす処理、ユーザーの切り替え、コマンドの探索）の失敗と、exec の ENOENT 以外の失敗を示す。
+	// 権限を落とす処理、ユーザーの切り替え、exec の環境変数の選択、コマンドの探索）の失敗と、exec の ENOENT 以外の失敗を示す。
 	ExitCannotExecute = 126
 	// ExitNotFound は、コマンドが見つからないことを示す。
 	ExitNotFound = 127
@@ -254,6 +256,28 @@ func findService(s *spec.Spec, name string) (*spec.Service, bool) {
 	return nil, false
 }
 
+// execEnv は、exec がサービス svc のコマンドに渡す環境変数を決める。
+// fileEnv と fileErr は、init が書いたサービスの環境変数のファイル（spec.ServiceEnvPath）を spec.LoadServiceEnv で読んだ結果である。
+//
+//   - ファイルを読めたら、その値を使う。起動時のコンテナの環境変数を適用した、サービスと同じ値である。
+//   - ファイルがなく、svc.RuntimeEnv が空なら、services.json の Env を使う。起動時の値を補う変数がないので、Env は init がファイルに書く値と一致する。
+//   - ファイルがなく、svc.RuntimeEnv が空でなければ、エラーを返す。値なしの変数を欠いたままコマンドを実行しないためである。
+//   - ファイルがあるのに読めなければ、そのエラーを返す。
+//
+// どのエラーも、Exec は ExitCannotExecute にする。
+func execEnv(svc *spec.Service, fileEnv []string, fileErr error) ([]string, error) {
+	switch {
+	case fileErr == nil:
+		return fileEnv, nil
+	case !errors.Is(fileErr, fs.ErrNotExist):
+		return nil, fileErr
+	case len(svc.RuntimeEnv) == 0:
+		return svc.Env, nil
+	default:
+		return nil, fmt.Errorf("environment of service %s is not prepared by init", svc.Name)
+	}
+}
+
 // usageError は、解析のエラーを標準エラー出力に書き、終了コードを返す。
 // ヘルプを求められた場合は使い方を書いて ExitOK を、それ以外は ExitUsage を返す。
 func usageError(stderr io.Writer, name, usage string, err error) int {
@@ -332,6 +356,11 @@ func Exec(args []string, stderr io.Writer) int {
 	if !ok {
 		return fail(stderr, "exec", ExitUsage, fmt.Errorf("unknown service %s", opts.service))
 	}
-	err = execInService(svc, opts.cmd)
+	fileEnv, fileErr := spec.LoadServiceEnv(spec.ServiceEnvPath(svc.Name))
+	env, err := execEnv(svc, fileEnv, fileErr)
+	if err != nil {
+		return fail(stderr, "exec", ExitCannotExecute, err)
+	}
+	err = execInService(svc, env, opts.cmd)
 	return fail(stderr, "exec", exitCode(err), err)
 }

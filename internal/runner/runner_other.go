@@ -21,6 +21,6 @@ func runCommand(spec.Runner, []string) error {
 }
 
 // execInService は、Linux 以外では常に errUnsupported を返す。
-func execInService(*spec.Service, []string) error {
+func execInService(*spec.Service, []string, []string) error {
 	return errUnsupported
 }

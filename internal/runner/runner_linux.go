@@ -69,12 +69,13 @@ func runCommand(r spec.Runner, cmd []string) error {
 	return nil
 }
 
-// execInService は、サービスの rootfs に chroot し、/ に移って、サービスの環境変数だけで cmd を exec する。
+// execInService は、サービスの rootfs に chroot し、/ に移って、環境変数 env だけで cmd を exec する。
+// env は execEnv で決めたサービスの環境変数である。
 // ユーザーは切り替えず、ケーパビリティも落とさない。
 // exec に成功すればプロセスが置き換わるので、返るのは失敗したときだけである。
-func execInService(svc *spec.Service, cmd []string) error {
+func execInService(svc *spec.Service, env, cmd []string) error {
 	// chroot の前に探索する。rootfs.LookPath は、chroot する前のプロセスから rootfs のパスを起点に探すためである。
-	path, err := rootfs.LookPath(svc.Root, cmd[0], lookupEnv(svc.Env, "PATH"))
+	path, err := rootfs.LookPath(svc.Root, cmd[0], lookupEnv(env, "PATH"))
 	if err != nil {
 		return err
 	}
@@ -84,7 +85,7 @@ func execInService(svc *spec.Service, cmd []string) error {
 	if err := os.Chdir("/"); err != nil {
 		return fmt.Errorf("chdir /: %w", err)
 	}
-	if err := syscall.Exec(path, cmd, svc.Env); err != nil { //nolint:gosec // 利用者が指定したコマンドを実行するのがこの関数の役割である
+	if err := syscall.Exec(path, cmd, env); err != nil { //nolint:gosec // 利用者が指定したコマンドを実行するのがこの関数の役割である
 		return &ExecError{Path: path, Err: err}
 	}
 	return nil

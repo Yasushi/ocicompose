@@ -18,6 +18,7 @@ import (
 // サービスはサービス名の順に並べる（build が並べる順序と同じにする）。
 // app の dependsOn には複数のキーを入れ、マップのキーの順序が出力に影響しないことを確かめられるようにする。
 // db のヘルスチェックのコマンドには && を含め、HTML 向けのエスケープをしないことを確かめられるようにする。
+// db の runtimeEnv には、Env にない名前と Env にある名前（MYSQL_DATABASE）の両方を入れる。build が書き出す形と同じである。
 func fullSpec() *Spec {
 	return &Spec{
 		SchemaVersion: SchemaVersion,
@@ -41,12 +42,13 @@ func fullSpec() *Spec {
 				Env:  []string{"PATH=/usr/local/bin:/usr/bin:/bin"},
 			},
 			{
-				Name:    "db",
-				Root:    "/svc/db",
-				Argv:    []string{"docker-entrypoint.sh", "mysqld"},
-				Env:     []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "MYSQL_DATABASE=app"},
-				WorkDir: "/var/lib/mysql",
-				User:    "mysql",
+				Name:       "db",
+				Root:       "/svc/db",
+				Argv:       []string{"docker-entrypoint.sh", "mysqld"},
+				Env:        []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "MYSQL_DATABASE=app"},
+				RuntimeEnv: []string{"MYSQL_ROOT_PASSWORD", "MYSQL_DATABASE"},
+				WorkDir:    "/var/lib/mysql",
+				User:       "mysql",
 				Health: &Health{
 					Test:        []string{"/bin/sh", "-c", "mysqladmin ping -h 127.0.0.1 && echo ok"},
 					Interval:    Duration(2 * time.Second),
@@ -63,7 +65,7 @@ func fullSpec() *Spec {
 	}
 }
 
-// omittedSpec は、省略できるフィールド（workDir、user、dependsOn、health、privileged、startPeriod、retries）を空にした Spec を返す。
+// omittedSpec は、省略できるフィールド（runtimeEnv、workDir、user、dependsOn、health、privileged、startPeriod、retries）を空にした Spec を返す。
 // testdata/omitted.json は、この値を Marshal した結果と一致する。
 //
 // health 自体を省略したサービス（cache）と、health の中の startPeriod と retries だけを省略したサービス（db）の両方を置く。
@@ -189,7 +191,7 @@ func TestMarshalOmitsEmptyFields(t *testing.T) {
 		t.Fatalf("Marshal が失敗した: %v", err)
 	}
 	out := string(b)
-	for _, key := range []string{"workDir", "user", "dependsOn", "privileged", "startPeriod", "retries"} {
+	for _, key := range []string{"runtimeEnv", "workDir", "user", "dependsOn", "privileged", "startPeriod", "retries"} {
 		if strings.Contains(out, `"`+key+`"`) {
 			t.Errorf("空の %s のキーが出力に含まれている\n%s", key, out)
 		}
@@ -377,6 +379,27 @@ func TestDecodeErrors(t *testing.T) {
 			wantVersionErr: true,
 		},
 		{
+			// init は名前に = を付けてコンテナの環境変数を探すので、空の名前はすべての変数に一致しうる。
+			name:           "runtimeEnv の名前が空である",
+			input:          `{"schemaVersion": 1, "services": [{"name": "db", "root": "/svc/db", "argv": [], "env": [], "runtimeEnv": [""]}], "runner": {}}`,
+			wantVersionErr: false,
+		},
+		{
+			name:           "runtimeEnv の名前が = を含む",
+			input:          `{"schemaVersion": 1, "services": [{"name": "db", "root": "/svc/db", "argv": [], "env": [], "runtimeEnv": ["A=B"]}], "runner": {}}`,
+			wantVersionErr: false,
+		},
+		{
+			name:           "runtimeEnv の名前が同じサービスの中で重複する",
+			input:          `{"schemaVersion": 1, "services": [{"name": "db", "root": "/svc/db", "argv": [], "env": [], "runtimeEnv": ["A", "B", "A"]}], "runner": {}}`,
+			wantVersionErr: false,
+		},
+		{
+			name:           "runtimeEnv が文字列の配列でない",
+			input:          `{"schemaVersion": 1, "services": [{"name": "db", "root": "/svc/db", "argv": [], "env": [], "runtimeEnv": "A"}], "runner": {}}`,
+			wantVersionErr: false,
+		},
+		{
 			name:           "入力が空である",
 			input:          ``,
 			wantVersionErr: false,
@@ -486,6 +509,8 @@ func TestPaths(t *testing.T) {
 		{name: "SpecPath", got: SpecPath, want: "/.ocicompose/services.json"},
 		{name: "RunDir", got: RunDir, want: "/run/ocicompose"},
 		{name: "ReadyPath", got: ReadyPath, want: "/run/ocicompose/ready"},
+		{name: "EnvDir", got: EnvDir, want: "/run/ocicompose/env"},
+		{name: "ServiceEnvPath", got: ServiceEnvPath("db"), want: "/run/ocicompose/env/db.json"},
 	}
 	for _, tc := range cases {
 		if tc.got != tc.want {
@@ -547,6 +572,9 @@ func TestMarshalRejectsInvalidValues(t *testing.T) {
 		{name: "Name に UTF-8 として不正なバイトが含まれる", modify: func(s *Spec) { s.Services[0].Name = "a\xff" }},
 		{name: "Argv に UTF-8 として不正なバイトが含まれる", modify: func(s *Spec) { s.Services[0].Argv[1] = "--p\xffort" }},
 		{name: "Env に UTF-8 として不正なバイトが含まれる", modify: func(s *Spec) { s.Services[0].Env[1] = "DB_HOST=\xfe" }},
+		{name: "RuntimeEnv の名前が空である", modify: func(s *Spec) { s.Services[2].RuntimeEnv[0] = "" }},
+		{name: "RuntimeEnv の名前が = を含む", modify: func(s *Spec) { s.Services[2].RuntimeEnv[0] = "A=B" }},
+		{name: "RuntimeEnv の名前が同じサービスの中で重複する", modify: func(s *Spec) { s.Services[2].RuntimeEnv[1] = s.Services[2].RuntimeEnv[0] }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

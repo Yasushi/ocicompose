@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -34,6 +35,9 @@ const (
 	RunDir = "/run/ocicompose"
 	// ReadyPath は全サービスの準備完了を示すファイルのパスである。
 	ReadyPath = RunDir + "/ready"
+	// EnvDir は、init が決めたサービスの環境変数のファイルを置くディレクトリである。
+	// ファイルは EnvDir/<サービス名>.json に置く（ServiceEnvPath）。
+	EnvDir = RunDir + "/env"
 )
 
 // ServiceRoot は、サービス名 name のサービスの rootfs の位置（SvcDir/<name>）を返す。
@@ -83,7 +87,13 @@ type Service struct {
 	// Env は KEY=VALUE の形の環境変数である。
 	// イメージの ENV に compose の environment を重ねた結果を入れる。
 	// nil は空の配列 [] として書き出し、読み込むと空のスライスになる。
+	// 値なしの変数（RuntimeEnv）は含めない。イメージの ENV に同じ名前の変数があれば、その値が残る。
 	Env []string `json:"env"`
+	// RuntimeEnv は、compose に値なしで書いた変数の名前である。
+	// init は、起動時のコンテナの環境変数のうち、ここに名前がある変数をサービスの環境変数に加える（docs/design.md の「起動時の環境変数」）。
+	// 名前は、build が env_file と environment を合成したときに最初に現れた順に並べる。
+	// 空なら書き出さない。
+	RuntimeEnv []string `json:"runtimeEnv,omitempty"`
 	// WorkDir は作業ディレクトリである。
 	WorkDir string `json:"workDir,omitempty"`
 	// User はサービスを動かすユーザーである。
@@ -206,6 +216,7 @@ func (d *Duration) UnmarshalJSON(b []byte) error {
 //     版を設定し忘れたイメージを作らないためである
 //   - 時間が負である。Decode が読めない services.json になるためである
 //   - ヘルスチェックの Retries が負である。Decode が読めない services.json になるためである
+//   - RuntimeEnv の名前が空である、= を含む、または同じサービスの中で重複する。Decode が読めない services.json になるためである
 //   - 依存の条件が ConditionStarted と ConditionHealthy のどちらでもない。Decode が読めない services.json になるためである
 //   - 文字列に UTF-8 として不正なバイト列が含まれる。
 //     U+FFFD に置き換えて書き出すと、compose に書いた値と異なる値が統合イメージに入るためである
@@ -216,7 +227,7 @@ func Marshal(s *Spec) ([]byte, error) {
 	if s.SchemaVersion != SchemaVersion {
 		return nil, fmt.Errorf("%w: got %d, want %d", ErrUnsupportedSchemaVersion, s.SchemaVersion, SchemaVersion)
 	}
-	if err := checkRetries(s); err != nil {
+	if err := check(s); err != nil {
 		return nil, fmt.Errorf("encode spec: %w", err)
 	}
 	b, err := json.Marshal(s, json.Deterministic(true), jsontext.WithIndent("  "))
@@ -236,6 +247,7 @@ func Marshal(s *Spec) ([]byte, error) {
 //   - 同じオブジェクトの中に同じキーが重複している
 //   - 時間が文字列でない、時間の文字列が解析できない、または時間が負である
 //   - ヘルスチェックの retries が整数でない、または負である
+//   - runtimeEnv の名前が空である、= を含む、または同じサービスの中で重複する
 //   - 依存の条件が ConditionStarted と ConditionHealthy のどちらでもない
 //   - 文字列に UTF-8 として不正なバイト列が含まれる。U+FFFD に置き換えて読むことはしない
 //   - JSON の値のあとに、空白以外のデータが続く
@@ -266,19 +278,35 @@ func Decode(r io.Reader) (*Spec, error) {
 	if err := json.Unmarshal(b, &s, json.RejectUnknownMembers(true)); err != nil {
 		return nil, fmt.Errorf("decode spec: %w", err)
 	}
-	if err := checkRetries(&s); err != nil {
+	if err := check(&s); err != nil {
 		return nil, fmt.Errorf("decode spec: %w", err)
 	}
 	return &s, nil
 }
 
-// checkRetries は、s のヘルスチェックの Retries が負でないことを確かめる。
-// 負の Retries は、0（上限なし）とも正の回数とも解釈できないので、エラーにする。
+// check は、Marshal と Decode で共通の、サービスごとの値の検査を行う。
 // メッセージにはサービス名を含め、どのサービスの設定かを特定できるようにする。
-func checkRetries(s *Spec) error {
+//
+//   - ヘルスチェックの Retries が負でないこと。負の Retries は、0（上限なし）とも正の回数とも解釈できないためである。
+//   - RuntimeEnv の名前が空でなく、= を含まず、同じサービスの中で重複しないこと。
+//     init は名前に = を付けてコンテナの環境変数を探すので、空の名前と = を含む名前は意図しない変数に一致する。
+//     重複は、build が名前を一意にして書き出すので、手で書き換えた services.json でだけ起きる。
+func check(s *Spec) error {
 	for _, svc := range s.Services {
 		if svc.Health != nil && svc.Health.Retries < 0 {
 			return fmt.Errorf("service %q: health retries must not be negative: %d", svc.Name, svc.Health.Retries)
+		}
+		seen := make(map[string]bool, len(svc.RuntimeEnv))
+		for _, name := range svc.RuntimeEnv {
+			switch {
+			case name == "":
+				return fmt.Errorf("service %q: runtimeEnv name must not be empty", svc.Name)
+			case strings.Contains(name, "="):
+				return fmt.Errorf("service %q: runtimeEnv name must not contain '=': %q", svc.Name, name)
+			case seen[name]:
+				return fmt.Errorf("service %q: duplicate runtimeEnv name %q", svc.Name, name)
+			}
+			seen[name] = true
 		}
 	}
 	return nil

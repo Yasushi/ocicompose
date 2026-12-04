@@ -250,6 +250,7 @@ func build(ctx context.Context, opts *buildOptions, log io.Writer) (err error) {
 	if err != nil {
 		return err
 	}
+	reportRuntimeEnv(s.Services, log)
 	runnerCfg, err := runner.ConfigFile()
 	if err != nil {
 		return fmt.Errorf("read runner image config: %w", err)
@@ -315,9 +316,21 @@ func servicesOf(ctx context.Context, project *compose.Project, images []v1.Image
 			return nil, nil, fmt.Errorf("service %s: %w", svc.Name, err)
 		}
 		s.Services = append(s.Services, ss)
-		assembled = append(assembled, image.AssembledService{Name: svc.Name, Image: images[i], Layer: layer})
+		assembled = append(assembled, image.AssembledService{Name: svc.Name, Image: images[i], Layer: layer, RuntimeEnv: ss.RuntimeEnv})
 	}
 	return s, assembled, nil
+}
+
+// reportRuntimeEnv は、値なしの変数を持つサービスごとに、起動時のコンテナの環境変数から値を取る変数の名前を log に 1 行で書く。
+// どの変数を起動時に変えられるかを、利用者がビルドのログから確かめられるようにするためである（docs/design.md の「起動時の環境変数」）。
+func reportRuntimeEnv(services []spec.Service, log io.Writer) {
+	for _, svc := range services {
+		if len(svc.RuntimeEnv) == 0 {
+			continue
+		}
+		fmt.Fprintf(log, "service %s: environment variables taken from the container at startup: %s\n",
+			svc.Name, strings.Join(svc.RuntimeEnv, ", "))
+	}
 }
 
 // loadInitBinary は、統合イメージに入れるイメージ内用バイナリを返す。
