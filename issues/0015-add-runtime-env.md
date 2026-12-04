@@ -2,7 +2,7 @@
 
 - Priority: Medium
 - Created: 2026-11-16
-- Completed: {YYYY-MM-DD}
+- Completed: 2026-12-04
 - Model: Opus 5.5
 - Branch: feature/add-runtime-env
 - Polished: 2026-11-30
@@ -164,3 +164,33 @@ E2E テストに公式の mysql を使わないのは、確かめたい点（サ
 - CHANGELOG.md の `## develop` に `ADD` として値なしの変数の扱いを記載している。
 
 ## 解決方法
+
+設計方針のとおりに実装した。変更は次のとおりである。
+
+- `services.json`：`spec.Service` に `RuntimeEnv`（キー `runtimeEnv`、空なら省略）を加えた。`spec.Marshal` と `spec.Decode` は、空の名前、`=` を含む名前、同じサービスの中で重複する名前をエラーにする（`internal/spec/spec.go` の `check`）。`SchemaVersion` は 1 のままである。
+- 環境変数のファイル：`internal/spec/env.go` に `EnvDir`、`ServiceEnvPath`、`ServiceEnv`、`WriteServiceEnv`（新しく 0600 で作り、既存のファイルがあればエラー）、`LoadServiceEnv`（ファイルがなければ `fs.ErrNotExist` を包んだエラー）を置いた。
+- build：`serviceEnv` が値なしの変数の名前の並びも返し、`serviceSpec` がそれを `RuntimeEnv` に入れる。`reportRuntimeEnv` が `service <サービス名>: environment variables taken from the container at startup: <名前>, ...` をビルドのログに出す。`serviceEnv` のコメントから「起動時に値を補う処理は 0015 で加える」を除いた。
+- ラベル：`internal/image` に `LabelRuntimeEnvPrefix` を置き、`AssembledService` に `RuntimeEnv` を加えた。`Assemble` は、runner イメージのラベルのうち `io.ocicompose.runtime-env.` で始まるものを消してから、`RuntimeEnv` が空でないサービスにラベルを付ける。
+- init：`applyRuntimeEnv` を `internal/supervisor/supervisor.go` に置いた。`supervisor_linux.go` は `os.Environ()` を 1 回だけ読み、`runtimeEnvs` でサービスごとの環境変数を決めて、変数の名前だけをログに出す。`prepare` の中の `writeServiceEnvs` が `/run/ocicompose/env/` を消して 0700 で作り直し、すべてのサービスのファイルを、どのサービスも起動する前に書く。`startService` は、この環境変数に `withHome` で `HOME` を補う。
+- `exec`：`internal/runner/runner.go` の `execEnv` が、ファイルの有無と `RuntimeEnv` から環境変数を選ぶ。`execInService` は選んだ環境変数を引数で受け取る。
+- E2E テスト：`e2e/testdata/runtime-env/compose.yml` と `e2e/runtime_env_test.go` を加えた。`e2e/stop_test.go` の `startAndStop` から、起動して準備完了を待つ処理を `startReady` として切り出し、`TestRuntimeEnv` でも使う。
+- 文書：docs/design.md の「起動時の環境変数」「統合イメージの構造」「終了コード」、CODEBASE.md の `e2e/` の説明、CHANGELOG.md の `## develop` の `ADD` を更新した。
+
+### `docker commit` したイメージの `Config.Env`
+
+`docker run -e E2E_SECRET=from-run -e E2E_EMPTY=` で起動して準備完了になったコンテナを `docker commit` し、作ったイメージを調べた。
+
+- `Config.Env` は `["E2E_SECRET=from-run","E2E_EMPTY=","PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"]` だった。`docker commit` は `-e` で渡した値をイメージの `Env` に引き継ぐ。設計方針の推定は正しかった。
+- `/run/ocicompose/env/app.json` も、`E2E_SECRET=from-run` を含んだままイメージに入っていた。
+
+この結果を docs/design.md の「起動時の環境変数」に反映した。tmpfs にしても値がイメージに残ることと、焼き込んだイメージを起動すると `-e` を付けなくても値が定義されることを書いた。
+
+### 検証
+
+- `make check`：成功した。
+- `make e2e`：成功した（120.7 秒）。`TestRuntimeEnv` で、サービス、ヘルスチェック、`exec` が起動時の値を受け取ること、定義しなかった `E2E_UNSET` がサービスに渡らずログに `is not set in the container environment` が出ること、ファイルが root 所有で 0600 であること、ラベルが付くことを確かめた。
+
+実行した環境は次のとおりである。
+
+- ホスト：macOS 27.2.1、arm64（Apple Silicon）
+- Docker：Docker Desktop、client と server ともに 29.10.1（server は linux/arm64）
