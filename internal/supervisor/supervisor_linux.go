@@ -284,7 +284,7 @@ func writeServiceEnvs(services []spec.Service, envs [][]string) error {
 		return err
 	}
 	// umask に関係なく 0700 にする。
-	if err := os.Chmod(spec.EnvDir, 0o700); err != nil {
+	if err := os.Chmod(spec.EnvDir, 0o700); err != nil { //nolint:gosec // G302: ディレクトリなので、中のファイルを開くための実行の権限が要る
 		return err
 	}
 	for i := range services {
