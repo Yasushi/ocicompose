@@ -40,15 +40,17 @@ func serviceSpec(svc *compose.Service, cfg *v1.Config) (spec.Service, error) {
 	if err != nil {
 		return spec.Service{}, fmt.Errorf("service %s: %w", svc.Name, err)
 	}
+	env, runtimeEnv := serviceEnv(cfg.Env, svc.EnvFileVars, svc.Environment)
 	return spec.Service{
-		Name:      svc.Name,
-		Root:      spec.ServiceRoot(svc.Name),
-		Argv:      argv,
-		Env:       serviceEnv(cfg.Env, svc.EnvFileVars, svc.Environment),
-		WorkDir:   cmp.Or(svc.WorkingDir, cfg.WorkingDir),
-		User:      cmp.Or(svc.User, cfg.User),
-		DependsOn: svc.DependsOn,
-		Health:    health,
+		Name:       svc.Name,
+		Root:       spec.ServiceRoot(svc.Name),
+		Argv:       argv,
+		Env:        env,
+		RuntimeEnv: runtimeEnv,
+		WorkDir:    cmp.Or(svc.WorkingDir, cfg.WorkingDir),
+		User:       cmp.Or(svc.User, cfg.User),
+		DependsOn:  svc.DependsOn,
+		Health:     health,
 	}, nil
 }
 
@@ -68,7 +70,8 @@ func serviceArgv(svc *compose.Service, cfg *v1.Config) []string {
 	return slices.Concat(entrypoint, cmd)
 }
 
-// serviceEnv は、イメージの ENV に、compose の env_file と environment を合成した変数を重ねた結果を返す。
+// serviceEnv は、イメージの ENV に、compose の env_file と environment を合成した変数を重ねた結果 env と、
+// 合成した結果のうち値なしの変数の名前 runtimeEnv を返す。
 //
 // 優先順位は、低い順に、イメージの ENV、env_file（envFile）、environment である。合成は次の 2 段で行う。
 //  1. env_file の変数を読んだ順に並べ、environment の変数を書いた順に重ねる。
@@ -78,11 +81,14 @@ func serviceArgv(svc *compose.Service, cfg *v1.Config) []string {
 //  2. 1 の結果をイメージの ENV に重ねる。同じ名前の変数はイメージの ENV の位置で値を置き換え、新しい名前の変数は末尾に加える。
 //     値なしの変数は加えず、イメージの ENV に同じ名前の変数があればその値を残す。
 //     docs/design.md の「起動時の環境変数」が、起動時に定義されていない値なしの変数について、イメージの ENV の値が残ると定めているためである。
-//     起動時に値を補う処理は 0015 で加える。
+//
+// runtimeEnv は、1 の結果のうち値なしの変数の名前を、1 の結果の順（最初に現れた順）に並べたものである。
+// イメージの ENV に同じ名前の変数があっても含める。init が起動時のコンテナの環境変数から値を補い、定義されていればイメージの値を置き換えるためである。
+// 値なしの変数がなければ nil を返す。
 //
 // env_file の値は展開せずに使う。変数展開は 0016 で加える。
 // イメージの ENV のうち = を含まない要素は、要素全体を変数名とみなす。
-func serviceEnv(image []string, envFile []compose.EnvFileVar, environment []compose.EnvVar) []string {
+func serviceEnv(image []string, envFile []compose.EnvFileVar, environment []compose.EnvVar) (env, runtimeEnv []string) {
 	composed := make([]compose.EnvVar, 0, len(envFile)+len(environment))
 	for _, v := range envFile {
 		composed = append(composed, compose.EnvVar{Name: v.Name, Value: v.Value})
@@ -111,6 +117,7 @@ func serviceEnv(image []string, envFile []compose.EnvFileVar, environment []comp
 	}
 	for _, v := range merged {
 		if v.Value == nil {
+			runtimeEnv = append(runtimeEnv, v.Name)
 			continue
 		}
 		kv := v.Name + "=" + *v.Value
@@ -121,7 +128,7 @@ func serviceEnv(image []string, envFile []compose.EnvFileVar, environment []comp
 		index[v.Name] = len(out)
 		out = append(out, kv)
 	}
-	return out
+	return out, runtimeEnv
 }
 
 // serviceHealth は、compose の healthcheck の値 c とイメージの HEALTHCHECK の値 img から、ヘルスチェックの設定を作る。

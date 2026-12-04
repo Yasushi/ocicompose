@@ -7,7 +7,8 @@
 //
 // 引数の解析、OCICOMPOSE_READY_TIMEOUT と OCICOMPOSE_STOP_TIMEOUT の解析、依存の検査、起動できるサービスと止められるサービスの選択、
 // /etc/hosts に書く内容の生成、
-// 終了ステータスから終了コードへの変換、サービスの出力への接頭辞の付与、rootfs の中のディレクトリとファイルの用意は OS に依存しない。
+// 終了ステータスから終了コードへの変換、サービスの出力への接頭辞の付与、rootfs の中のディレクトリとファイルの用意、
+// 起動時のコンテナの環境変数の適用は OS に依存しない。
 // これらはビルドタグのないファイルに置き、macOS でもテストできるようにしている。
 // プロセスの起動、chroot、mount、mknod、ゾンビプロセスの回収、シグナルの受信は supervisor_linux.go に置く。
 // Linux 以外では、init は終了コード 1 で終わる。
@@ -426,6 +427,45 @@ func lookupEnv(env []string, key string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// applyRuntimeEnv は、サービスの環境変数 env に、起動時のコンテナの環境変数 container のうち名前が runtimeEnv にあるものを適用した結果を返す。
+// docs/design.md の「起動時の環境変数」の init の動作にあたる。
+//
+// runtimeEnv の名前ごとに、次のとおりに扱う。
+//   - container から名前を探す。同じ名前が複数あれば、lookupEnv と同じく最初のものを使う。
+//   - 値が空文字列の変数も、定義されている変数として扱う。docker run -e NAME= で空文字列を渡せるようにするためである。
+//   - 定義されている変数は、env に同じ名前があればその位置で値を置き換え、なければ末尾に加える。
+//     env に同じ名前が複数あれば、最後のものを置き換える。build がイメージの ENV に compose の変数を重ねるときと同じ規則である。
+//   - 定義されていない変数は加えない。env に同じ名前があれば、その値が残る。
+//
+// out は適用した結果であり、env を変えずに新しいスライスとして返す。
+// set は定義されていた変数の名前、unset は定義されていなかった変数の名前で、どちらも runtimeEnv の順に並べる。
+// container の変数のうち、名前が runtimeEnv にないものは out に加えない。
+func applyRuntimeEnv(env, runtimeEnv, container []string) (out, set, unset []string) {
+	out = slices.Clone(env)
+	// index は、変数名から out の中の位置への対応である。同じ名前が複数あれば、最後の位置を持つ。
+	index := make(map[string]int, len(out))
+	for i, kv := range out {
+		name, _, _ := strings.Cut(kv, "=")
+		index[name] = i
+	}
+	for _, name := range runtimeEnv {
+		v, ok := lookupEnv(container, name)
+		if !ok {
+			unset = append(unset, name)
+			continue
+		}
+		set = append(set, name)
+		kv := name + "=" + v
+		if i, ok := index[name]; ok {
+			out[i] = kv
+			continue
+		}
+		index[name] = len(out)
+		out = append(out, kv)
+	}
+	return out, set, unset
 }
 
 // withHome は、env に HOME がなく home が空でなければ、HOME=<home> を末尾に加えた写しを返す。

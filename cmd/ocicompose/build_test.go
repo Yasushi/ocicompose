@@ -183,7 +183,8 @@ func (e *buildEnv) runBuildCmd(t *testing.T, args ...string) (code int, stdout, 
 }
 
 // mustBuild は、build サブコマンドを args で実行し、正常終了したことを確かめる。
-func (e *buildEnv) mustBuild(t *testing.T, args ...string) {
+// ビルドのログを確かめられるように、標準エラー出力を返す。
+func (e *buildEnv) mustBuild(t *testing.T, args ...string) string {
 	t.Helper()
 	code, stdout, stderr := e.runBuildCmd(t, args...)
 	if code != exitOK {
@@ -192,6 +193,7 @@ func (e *buildEnv) mustBuild(t *testing.T, args ...string) {
 	if stdout != "" {
 		t.Errorf("標準出力が空であることを期待したが、%q が出力された", stdout)
 	}
+	return stderr
 }
 
 // layerEntry は、統合イメージのレイヤーから読んだ 1 項目である。
@@ -308,6 +310,7 @@ services:
       - MYSQL_DATABASE=test
       - NEW_VAR=new
       - FROM_HOST
+      - GOSU_VERSION
     healthcheck:
       interval: 4s
   cache:
@@ -319,6 +322,8 @@ services:
     entrypoint: ["/bin/run"]
     working_dir: /work
     user: "1000"
+    environment:
+      SECRET:
     depends_on:
       db:
         condition: service_healthy
@@ -338,6 +343,7 @@ func writeFullImages(t *testing.T, src string) {
 	// runner イメージ。統合イメージに残す項目（Env、WorkingDir、ラベル）と、統合イメージで消す項目
 	// （Entrypoint、Cmd、User、Healthcheck、StopSignal）の両方を設定する。
 	// ラベル io.ocicompose.version は、統合イメージで上書きされることを確かめるために置く。
+	// ラベル io.ocicompose.runtime-env.gone は、統合イメージにないサービスのラベルとして、統合イメージで消えることを確かめるために置く。
 	writeTestImage(t, dir, "runner.tar", linuxAmd64, v1.Config{
 		Entrypoint:   []string{"/bin/runner-entry"},
 		Cmd:          []string{"runner-cmd"},
@@ -347,7 +353,11 @@ func writeFullImages(t *testing.T, src string) {
 		ExposedPorts: map[string]struct{}{"9000/tcp": {}},
 		Healthcheck:  &v1.HealthConfig{Test: []string{"CMD", "/bin/runner-check"}},
 		StopSignal:   "SIGQUIT",
-		Labels:       map[string]string{"org.example.runner": "yes", image.LabelVersion: "stale"},
+		Labels: map[string]string{
+			"org.example.runner":                 "yes",
+			image.LabelVersion:                   "stale",
+			image.LabelRuntimeEnvPrefix + "gone": "OLD",
+		},
 	}, testLayer(t, testFile("bin/runner-entry", "runner")))
 
 	writeTestImage(t, dir, "app.tar", linuxAmd64, v1.Config{
@@ -399,7 +409,22 @@ func TestBuildFull(t *testing.T) {
 	writeFullImages(t, e.src)
 	composePath := writeCompose(t, e.src, fullCompose)
 	out := filepath.Join(e.out, "image.tar")
-	e.mustBuild(t, "-f", composePath, "-t", "example/it:1", "-o", out, "--platform", "linux/amd64")
+	log := e.mustBuild(t, "-f", composePath, "-t", "example/it:1", "-o", out, "--platform", "linux/amd64")
+
+	// 値なしの変数を持つサービス（app と db）だけについて、起動時に値を取る変数の名前をビルドのログに出す。
+	for _, line := range []string{
+		"service app: environment variables taken from the container at startup: SECRET\n",
+		"service db: environment variables taken from the container at startup: FROM_HOST, GOSU_VERSION\n",
+	} {
+		if !strings.Contains(log, line) {
+			t.Errorf("ビルドのログに %q がない\n%s", line, log)
+		}
+	}
+	for _, svc := range []string{"cache", "web"} {
+		if strings.Contains(log, "service "+svc+": environment variables taken") {
+			t.Errorf("値なしの変数を持たないサービス %s の行がビルドのログにある\n%s", svc, log)
+		}
+	}
 
 	_, cf, layers, s := loadOutput(t, out)
 
@@ -460,10 +485,14 @@ func TestBuildFull(t *testing.T) {
 		t.Errorf("StopSignal が空ではない: %q", c.StopSignal)
 	}
 	// runner イメージのラベルを残し、ocicompose のラベルを付ける。runner イメージの io.ocicompose.version は上書きする。
+	// 起動時に値を取る変数の一覧のラベルは、値なしの変数を持つサービス（app と db）だけに付ける。
+	// runner イメージの io.ocicompose.runtime-env.gone は消す。
 	wantLabels := map[string]string{
-		"org.example.runner": "yes",
-		image.LabelServices:  "app,cache,db,web",
-		image.LabelVersion:   version.String(),
+		"org.example.runner":                "yes",
+		image.LabelServices:                 "app,cache,db,web",
+		image.LabelVersion:                  version.String(),
+		image.LabelRuntimeEnvPrefix + "app": "SECRET",
+		image.LabelRuntimeEnvPrefix + "db":  "FROM_HOST,GOSU_VERSION",
 	}
 	if !reflect.DeepEqual(c.Labels, wantLabels) {
 		t.Errorf("ラベルが %v、期待値は %v", c.Labels, wantLabels)
@@ -478,13 +507,15 @@ func TestBuildFull(t *testing.T) {
 			{
 				// entrypoint を指定したので、イメージの CMD（serve）を捨てる。
 				// healthcheck の disable で、イメージの HEALTHCHECK があってもヘルスチェックをしない。
-				Name:      "app",
-				Root:      "/svc/app",
-				Argv:      []string{"/bin/run"},
-				Env:       []string{"PATH=/usr/bin:/bin"},
-				WorkDir:   "/work",
-				User:      "1000",
-				DependsOn: map[string]spec.Condition{"db": spec.ConditionHealthy, "cache": spec.ConditionStarted},
+				// マップ形式で値を null にした SECRET は、焼き込まずに起動時に値を取る変数にする。
+				Name:       "app",
+				Root:       "/svc/app",
+				Argv:       []string{"/bin/run"},
+				Env:        []string{"PATH=/usr/bin:/bin"},
+				RuntimeEnv: []string{"SECRET"},
+				WorkDir:    "/work",
+				User:       "1000",
+				DependsOn:  map[string]spec.Condition{"db": spec.ConditionHealthy, "cache": spec.ConditionStarted},
 			},
 			{
 				// test を文字列で書いたので CMD-SHELL になり、イメージの SHELL で実行する。時間はすべて既定値である。
@@ -501,14 +532,16 @@ func TestBuildFull(t *testing.T) {
 			{
 				// command だけを指定したので、イメージの ENTRYPOINT を残す。
 				// MYSQL_DATABASE はイメージの ENV の位置で置き換え、NEW_VAR は末尾に加え、値なしの FROM_HOST は加えない。
+				// 値なしの GOSU_VERSION は、イメージの ENV の値を残し、起動時に値を取る変数にもする。
 				// interval は compose の値、test、start_period、retries はイメージの値、timeout は既定値である。
 				// イメージに SHELL がないので、CMD-SHELL を /bin/sh -c で実行する。
-				Name:    "db",
-				Root:    "/svc/db",
-				Argv:    []string{"docker-entrypoint.sh", "mysqld", "--skip-grant-tables"},
-				Env:     []string{"PATH=/usr/bin:/bin", "MYSQL_DATABASE=test", "GOSU_VERSION=1.17", "NEW_VAR=new"},
-				WorkDir: "/var/lib/mysql",
-				User:    "mysql",
+				Name:       "db",
+				Root:       "/svc/db",
+				Argv:       []string{"docker-entrypoint.sh", "mysqld", "--skip-grant-tables"},
+				Env:        []string{"PATH=/usr/bin:/bin", "MYSQL_DATABASE=test", "GOSU_VERSION=1.17", "NEW_VAR=new"},
+				RuntimeEnv: []string{"FROM_HOST", "GOSU_VERSION"},
+				WorkDir:    "/var/lib/mysql",
+				User:       "mysql",
 				Health: &spec.Health{
 					Test:        []string{"/bin/sh", "-c", "mysqladmin ping"},
 					Interval:    spec.Duration(4 * time.Second),
@@ -657,7 +690,11 @@ func TestBuildEnvFile(t *testing.T) {
 	// raw の書式の B は、引用符と # を値の一部として残す。
 	want := []string{"PATH=/usr/bin:/bin", "IMG=from-env-file", "A=1", "DUP=two", "OVR=from-environment", `B="b" # not a comment`}
 	if len(s.Services) != 1 || !slices.Equal(s.Services[0].Env, want) {
-		t.Errorf("services.json の Env が期待と異なる:\n got: %+v\nwant: %q", s.Services, want)
+		t.Fatalf("services.json の Env が期待と異なる:\n got: %+v\nwant: %q", s.Services, want)
+	}
+	// 焼き込まなかった NULLOVR と INH は、起動時に値を取る変数として、env_file で最初に現れた順に記録する。
+	if want := []string{"NULLOVR", "INH"}; !slices.Equal(s.Services[0].RuntimeEnv, want) {
+		t.Errorf("services.json の RuntimeEnv が %q、期待値は %q", s.Services[0].RuntimeEnv, want)
 	}
 }
 

@@ -23,6 +23,9 @@ const (
 	LabelServices = "io.ocicompose.services"
 	// LabelVersion は、統合イメージをビルドした ocicompose のバージョンのラベルである。
 	LabelVersion = "io.ocicompose.version"
+	// LabelRuntimeEnvPrefix は、起動時のコンテナの環境変数から値を取る変数の名前のラベルの接頭辞である。
+	// ラベルの名前は LabelRuntimeEnvPrefix<サービス名>、値は変数の名前をカンマでつないだ文字列である。
+	LabelRuntimeEnvPrefix = "io.ocicompose.runtime-env."
 )
 
 // AssembledService は、統合イメージに入れる 1 つのサービスである。
@@ -33,6 +36,9 @@ type AssembledService struct {
 	Image v1.Image
 	// Layer は、Image を Flatten で svc/<サービス名> の下に平坦化したレイヤーである。
 	Layer v1.Layer
+	// RuntimeEnv は、起動時のコンテナの環境変数から値を取る変数の名前である（spec.Service の RuntimeEnv と同じ値）。
+	// 空でなければ、ラベル LabelRuntimeEnvPrefix<サービス名> を付ける。
+	RuntimeEnv []string
 }
 
 // Assembly は、統合イメージを組み立てるための入力である。
@@ -62,6 +68,10 @@ type Assembly struct {
 //   - Healthcheck を空にする。runner イメージの HEALTHCHECK を残すと、Docker が統合イメージのコンテナで runner のヘルスチェックを実行するためである。
 //   - StopSignal を空にする。init は SIGTERM と SIGINT で停止の処理に入るので、runner イメージの STOPSIGNAL を残すと docker stop で init が止まらないためである。
 //   - ラベル LabelServices と LabelVersion を付ける。runner イメージのラベルは残し、同じ名前のラベルは上書きする。
+//   - RuntimeEnv が空でないサービスごとに、ラベル LabelRuntimeEnvPrefix<サービス名> を付ける。
+//     起動時に渡すべき変数を、コンテナを起動せずに docker image inspect で確かめられるようにするためである。
+//   - runner イメージのラベルのうち、名前が LabelRuntimeEnvPrefix で始まるものは消す。
+//     runner イメージが統合イメージから作られていた場合に、統合イメージにないサービスのラベルが残らないようにするためである。
 //   - 設定ファイルの os、architecture、variant を a.Platform にする。
 //
 // 制御用のレイヤーの項目は、所有者を 0:0、更新時刻を Unix 時刻 0 にする。
@@ -106,10 +116,18 @@ func Assemble(a *Assembly) (v1.Image, error) {
 	cf.Config.Healthcheck = nil
 	cf.Config.StopSignal = ""
 	if cf.Config.Labels == nil {
-		cf.Config.Labels = make(map[string]string, 2)
+		cf.Config.Labels = make(map[string]string, 2+len(a.Services))
 	}
+	maps.DeleteFunc(cf.Config.Labels, func(k, _ string) bool {
+		return strings.HasPrefix(k, LabelRuntimeEnvPrefix)
+	})
 	cf.Config.Labels[LabelServices] = strings.Join(names, ",")
 	cf.Config.Labels[LabelVersion] = a.Version
+	for _, s := range a.Services {
+		if len(s.RuntimeEnv) > 0 {
+			cf.Config.Labels[LabelRuntimeEnvPrefix+s.Name] = strings.Join(s.RuntimeEnv, ",")
+		}
+	}
 	cf.OS = a.Platform.OS
 	cf.Architecture = a.Platform.Architecture
 	cf.Variant = a.Platform.Variant

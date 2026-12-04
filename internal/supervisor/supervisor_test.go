@@ -606,6 +606,103 @@ func TestWithHome(t *testing.T) {
 	}
 }
 
+// TestApplyRuntimeEnv は、サービスの環境変数に、起動時のコンテナの環境変数のうち値なしの変数（runtimeEnv）を適用する規則を確かめる。
+// 規則は docs/design.md の「起動時の環境変数」に従う。
+func TestApplyRuntimeEnv(t *testing.T) {
+	cases := []struct {
+		name       string
+		env        []string
+		runtimeEnv []string
+		container  []string
+		want       []string
+		wantSet    []string
+		wantUnset  []string
+	}{
+		{
+			// 値なしの変数がなければ、コンテナの環境変数を何も加えない。
+			// runner イメージの PATH などをまとめてサービスに渡さないためである。
+			name:      "値なしの変数がない",
+			env:       []string{"PATH=/usr/bin"},
+			container: []string{"PATH=/runner/bin", "PW=secret"},
+			want:      []string{"PATH=/usr/bin"},
+		},
+		{
+			// 定義されている変数は、env にない名前なら末尾に加える。名前が runtimeEnv にない変数（PATH）は加えない。
+			name:       "定義されている変数を末尾に加える",
+			env:        []string{"PATH=/usr/bin"},
+			runtimeEnv: []string{"PW"},
+			container:  []string{"PATH=/runner/bin", "PW=secret"},
+			want:       []string{"PATH=/usr/bin", "PW=secret"},
+			wantSet:    []string{"PW"},
+		},
+		{
+			// 空文字列の値も定義されている変数として扱う。docker run -e PW= で空文字列を渡せるようにするためである。
+			name:       "空文字列で定義されている変数",
+			env:        []string{"PW=image"},
+			runtimeEnv: []string{"PW"},
+			container:  []string{"PW="},
+			want:       []string{"PW="},
+			wantSet:    []string{"PW"},
+		},
+		{
+			// 定義されていない変数は加えず、env（イメージの ENV）の値を残す。
+			name:       "定義されていない変数",
+			env:        []string{"PATH=/usr/bin", "PW=image"},
+			runtimeEnv: []string{"PW", "TOKEN"},
+			container:  []string{"PATH=/runner/bin"},
+			want:       []string{"PATH=/usr/bin", "PW=image"},
+			wantUnset:  []string{"PW", "TOKEN"},
+		},
+		{
+			// env に同じ名前があれば、その位置で値を置き換える。同じ名前が複数あれば、最後のものを置き換える。
+			// build がイメージの ENV に compose の変数を重ねるときと同じ規則である。
+			name:       "env の値の置き換え",
+			env:        []string{"A=1", "PW=first", "B=2", "PW=last"},
+			runtimeEnv: []string{"PW"},
+			container:  []string{"PW=secret"},
+			want:       []string{"A=1", "PW=first", "B=2", "PW=secret"},
+			wantSet:    []string{"PW"},
+		},
+		{
+			// コンテナの環境変数に同じ名前が複数あれば、lookupEnv と同じく最初のものを使う。
+			name:       "コンテナの環境変数の名前の重複",
+			runtimeEnv: []string{"PW"},
+			container:  []string{"PW=first", "PW=second"},
+			want:       []string{"PW=first"},
+			wantSet:    []string{"PW"},
+		},
+		{
+			// set と unset は runtimeEnv の順に並ぶ。値は = を含んでいてもそのまま渡す。
+			name:       "定義されている変数と定義されていない変数の混在",
+			env:        []string{"B=image"},
+			runtimeEnv: []string{"C", "B", "A"},
+			container:  []string{"A=x=y", "B=b"},
+			want:       []string{"B=b", "A=x=y"},
+			wantSet:    []string{"B", "A"},
+			wantUnset:  []string{"C"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			orig := slices.Clone(tc.env)
+			got, set, unset := applyRuntimeEnv(tc.env, tc.runtimeEnv, tc.container)
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("環境変数が %q、期待値は %q", got, tc.want)
+			}
+			if !slices.Equal(set, tc.wantSet) {
+				t.Errorf("定義されていた変数の名前が %q、期待値は %q", set, tc.wantSet)
+			}
+			if !slices.Equal(unset, tc.wantUnset) {
+				t.Errorf("定義されていなかった変数の名前が %q、期待値は %q", unset, tc.wantUnset)
+			}
+			// services.json から読んだ Env は、ほかのサービスやファイルの書き出しと共有しうるので、書き換えない。
+			if !slices.Equal(tc.env, orig) {
+				t.Errorf("引数の env が %q に書き換えられた、元の値は %q", tc.env, orig)
+			}
+		})
+	}
+}
+
 // TestMountHint は、mount の失敗の errno から、docker run に付けるオプションの案内を決めることを確かめる。
 func TestMountHint(t *testing.T) {
 	if got := mountHint(syscall.EPERM); !strings.Contains(got, "--cap-add SYS_ADMIN") {

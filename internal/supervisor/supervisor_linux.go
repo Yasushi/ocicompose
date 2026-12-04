@@ -120,8 +120,9 @@ type healthState struct {
 // serviceState は、1 つのサービスの実行時の状態である。
 type serviceState struct {
 	svc       *spec.Service
+	baseEnv   []string            // services.json の Env に起動時のコンテナの環境変数を適用した結果。HOME は補わない
 	cred      *syscall.Credential // サービスとヘルスチェックを動かすユーザー
-	env       []string            // サービスとヘルスチェックに渡す環境変数
+	env       []string            // サービスとヘルスチェックに渡す環境変数。baseEnv に HOME を補った結果である
 	workDir   string              // サービスとヘルスチェックの作業ディレクトリ
 	pid       int                 // サービスのプロセスの pid
 	startedAt time.Time           // サービスのプロセスを起動した時刻。StartPeriod の起点である
@@ -185,13 +186,15 @@ func run(cmd []string, readyTimeout, stopTimeout time.Duration, stdout io.Writer
 		log.Printf("%v", err)
 		return ExitFailure
 	}
+	// コンテナの環境変数は 1 回だけ読み、すべてのサービスで同じ値を使う。
+	envs := runtimeEnvs(s.Services, os.Environ(), log)
 
 	// シグナルの受信は、プロセスを起動する前に始める。起動の直後に終わったプロセスの SIGCHLD を取り逃がさないためである。
 	sigs := make(chan os.Signal, 64)
 	signal.Notify(sigs, syscall.SIGCHLD, syscall.SIGTERM, syscall.SIGINT)
 	defer signal.Stop(sigs)
 
-	if err = prepare(s.Services, log); err != nil {
+	if err = prepare(s.Services, envs, log); err != nil {
 		log.Printf("prepare: %v", err)
 		return ExitFailure
 	}
@@ -215,18 +218,41 @@ func run(cmd []string, readyTimeout, stopTimeout time.Duration, stdout io.Writer
 		done:        make(chan struct{}),
 	}
 	for i := range s.Services {
-		sv.states = append(sv.states, &serviceState{svc: &s.Services[i]})
+		sv.states = append(sv.states, &serviceState{svc: &s.Services[i], baseEnv: envs[i]})
 	}
 	return sv.loop(readyTimeout)
 }
 
+// runtimeEnvs は、各サービスの services.json の Env に、起動時のコンテナの環境変数 container を applyRuntimeEnv で適用した結果を、
+// services と同じ順に返す。
+// 定義されていた変数と定義されていなかった変数の名前を log に書く。値はパスワードを含みうるので書かない。
+func runtimeEnvs(services []spec.Service, container []string, log *logger) [][]string {
+	envs := make([][]string, len(services))
+	for i := range services {
+		svc := &services[i]
+		env, set, unset := applyRuntimeEnv(svc.Env, svc.RuntimeEnv, container)
+		envs[i] = env
+		if len(set) > 0 {
+			log.Printf("%s: environment variables from the container: %s", svc.Name, strings.Join(set, ", "))
+		}
+		for _, name := range unset {
+			log.Printf("%s: %s is not set in the container environment", svc.Name, name)
+		}
+	}
+	return envs
+}
+
 // prepare は、サービスを起動する前の準備（docs/design.md の「サービスの起動」の 2 と 3）を行う。
-func prepare(services []spec.Service, log *logger) error {
+// envs は、services と同じ順に並べた、各サービスの環境変数のファイルに書く値である。
+func prepare(services []spec.Service, envs [][]string, log *logger) error {
 	if err := os.MkdirAll(spec.RunDir, 0o755); err != nil { //nolint:gosec // G301: 準備完了のファイルは runner のユーザーも読めなければならない
 		return err
 	}
 	// 初期状態を docker commit で焼き込んだイメージには、前回の実行で作った準備完了のファイルが残っている。
 	if err := os.Remove(spec.ReadyPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := writeServiceEnvs(services, envs); err != nil {
 		return err
 	}
 	names := serviceNames(services)
@@ -238,6 +264,31 @@ func prepare(services []spec.Service, log *logger) error {
 	resolvOK := err == nil
 	for i := range services {
 		if err := prepareRootfs(&services[i], hosts, resolv, resolvOK, log); err != nil {
+			return fmt.Errorf("%s: %w", services[i].Name, err)
+		}
+	}
+	return nil
+}
+
+// writeServiceEnvs は、spec.EnvDir を作り直し、すべてのサービスの環境変数のファイルを書く。
+//
+// 前回の実行のファイルを消すのは、準備完了のファイルと同じく、docker commit で焼き込んだイメージに残ったファイルを使わないためである。
+// ディレクトリは 0700、ファイルは 0600 にする。値にパスワードを含みうるためである。init は root で動くので、所有者は root になる。
+// 値なしの変数がないサービスのファイルも書く。exec は、ファイルがあればその値を使うので、どのサービスでも同じ経路になる。
+// すべてのファイルを、どのサービスも起動する前に書く。
+func writeServiceEnvs(services []spec.Service, envs [][]string) error {
+	if err := os.RemoveAll(spec.EnvDir); err != nil {
+		return err
+	}
+	if err := os.Mkdir(spec.EnvDir, 0o700); err != nil {
+		return err
+	}
+	// umask に関係なく 0700 にする。
+	if err := os.Chmod(spec.EnvDir, 0o700); err != nil { //nolint:gosec // G302: ディレクトリなので、中のファイルを開くための実行の権限が要る
+		return err
+	}
+	for i := range services {
+		if err := spec.WriteServiceEnv(spec.ServiceEnvPath(services[i].Name), envs[i]); err != nil {
 			return fmt.Errorf("%s: %w", services[i].Name, err)
 		}
 	}
@@ -531,7 +582,7 @@ func (sv *supervisor) startService(st *serviceState) error {
 	if len(svc.Argv) == 0 {
 		return errors.New("empty command")
 	}
-	pathEnv, _ := lookupEnv(svc.Env, "PATH")
+	pathEnv, _ := lookupEnv(st.baseEnv, "PATH")
 	path, err := rootfs.LookPath(svc.Root, svc.Argv[0], pathEnv)
 	if err != nil {
 		return err
@@ -541,7 +592,7 @@ func (sv *supervisor) startService(st *serviceState) error {
 		return err
 	}
 	st.cred = &syscall.Credential{Uid: u.UID, Gid: u.GID, Groups: u.Groups}
-	st.env = withHome(svc.Env, u.Home)
+	st.env = withHome(st.baseEnv, u.Home)
 	st.workDir = svc.WorkDir
 	if st.workDir == "" {
 		st.workDir = "/"

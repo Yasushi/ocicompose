@@ -41,6 +41,10 @@
         "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
         "MYSQL_DATABASE=app"
       ],
+      "runtimeEnv": [
+        "MYSQL_ROOT_PASSWORD",
+        "MYSQL_DATABASE"
+      ],
       "workDir": "/var/lib/mysql",
       "user": "mysql",
       "health": {
