@@ -6,14 +6,14 @@
 - Model: Opus 5.5
 - Branch: feature/doc-oss-files
 - Polished: 2026-12-20
-- Refreshed: 2026-11-22
+- Refreshed: 2026-12-27
 
 ## 関連 issue
 
 - `0010`（完了 2026-11-22）: 停止の処理と `OCICOMPOSE_STOP_TIMEOUT`。README.md の `docker stop` の猶予の注意は、0010 の動作を前提にする。
 - `0011`（完了 2026-11-22）: 未対応の項目の警告と `--strict`。README.md の「制約と注意」は、この動作を前提にする。
 - `0015`（完了 2026-12-04）: 値なしの変数を起動時の環境変数から渡す。README.md の「制約と注意」で、値を焼き込まない書き方として案内する。
-- `0016`、`0017`、`0018`、`0019`、`0020`、`0027`（いずれも open）: README.md には書かない未実装の機能。完了したときに README.md の記述を変えるかは、それぞれの issue で決める。0016 は README.md の「制約と注意」の変数展開の項目を変えることになる。
+- `0016`、`0017`、`0018`、`0019`、`0020`、`0027`（いずれも open）: README.md には書かない未実装の機能を実装する。0016 は `--interpolate` と `--env-file`、0017 は `--bake-binds`、0018 は `--pull`、0019 は `OCICOMPOSE_USER`、0020 は runner イメージの検査、0027 は `--no-bake-env` である。完了したときに README.md の記述を変えるかは、それぞれの issue で決める。0016 は README.md の「制約と注意」の変数展開の項目を変えることになる。
 - `0022`（open）: 利用者向けの文書（docs/background.md、docs/compose.md、docs/runner.md、docs/run.md）。README.md の「文書」の節にそれらへの案内を加えるのは 0022 である。
 - `0001`（pending）: CI。CONTRIBUTING.md の「プルリクエスト」の節は、CI がない現状に合わせて手元の検証を求める。
 - `0023`（pending）: GitHub Releases での配布。README.md の mise でのインストールの手順と、正式対応する Docker の版の記載は 0023 で加える。
@@ -48,7 +48,7 @@ docs/design.md：
 - 「イメージ内用バイナリ」は、`exec` がデバッグ用の機能であり、テストコマンドに使わせないことを文書に明記するとしている。
 - 「停止」は、Docker Desktop の `default-stop-timeout` が 3 秒の場合に `docker stop -t 10` で猶予を明示する方法を書いている。
 - 「動作環境」は、正式対応する Docker の版を、リリースごとに README と CHANGELOG に記載するとしている。
-- 設計書であり、未実装の機能（`--pull`、`--interpolate`、`--env-file`、`--bake-binds`、`OCICOMPOSE_USER`、runner イメージの検査）も書いている。
+- 設計書であり、未実装の機能（`--interpolate`、`--env-file`、`--bake-binds`、`--pull`、`OCICOMPOSE_USER`、runner イメージの検査）も書いている。0027 の `--no-bake-env` は書いていない（0027 が完了するときに「ホスト用 CLI」の書式に加える）。
 
 ホスト用 CLI（`cmd/ocicompose/`）：
 
@@ -70,6 +70,14 @@ docs/design.md：
 - `compose.yml` の `x-ocicompose.base` は `docker-daemon:ocicompose-e2e/runner-debian:latest` である。このタグは E2E テスト（`e2e/e2e_test.go` の `runnerImage`）と共有している。
 - `examples/runner-debian/` に、runner イメージの Dockerfile と、Java と Node.js に使う場合の拡張方法を書いた README.md がある。
 - E2E テストの `TestMySQLRedis` は、`examples/mysql-redis` を `--cap-add SYS_ADMIN --security-opt apparmor=unconfined` で起動して `it.sh` を実行する。
+
+テスト：
+
+- `make check` の単体テストは、イメージ内用バイナリの Linux 固有の処理を動かさない。`internal/supervisor/supervisor_linux.go`（プロセスの起動、chroot、mount、mknod、ゾンビプロセスの回収、シグナルの受信）と `internal/runner/runner_linux.go`（ケーパビリティ、ユーザーの切り替え、chroot、exec）の関数を、`internal/supervisor` と `internal/runner` のテストは呼ばない。`cmd/ocicompose-init` の `TestRun` は、サブコマンドの振り分け、引数の誤り、統合イメージの外での `init` の失敗を確かめる。この `init` は、`services.json` がないので、`supervisor_linux.go` の `run` の最初の `spec.Load` で終わる。
+- `internal/spec` は、`services.json` の型と、統合イメージの中のパス（`Dir`、`SvcDir`、`RunDir`）を定める。パッケージのコメントによれば、`services.json` は書く側（ホスト用 CLI）と読む側（イメージ内用バイナリ）が別のバイナリなので、このパッケージを共有する。
+- ホスト用 CLI の側は、`cmd/ocicompose` の `TestBuildFull` などが、Docker とネットワークを使わずに、`docker-archive:` の入力から統合イメージの書き出しまでを行い、レイヤー、イメージの設定、`services.json` を確かめる。
+- `internal/rootfs` はイメージ内用バイナリ（`internal/supervisor` と `internal/runner`）が使うが、CODEBASE.md の「コードの配置」のとおり、rootfs の中のファイルだけを読み、Linux 固有の型を使わない。
+- E2E テスト（`e2e/`）は、`examples/runner-debian` から runner イメージを作り、`bin/ocicompose build --load` で作った統合イメージを起動する。`TestMySQLRedis`（`examples/mysql-redis` での起動、テストコマンドの終了コード、公式イメージの停止、権限を落とした結果）、`TestFallback`（代替モード）、`TestStop`（停止の処理）、`TestUnhealthy`（unhealthy による終了）、`TestRuntimeEnv`（起動時の環境変数、`exec`）がある。
 
 Apache License 2.0 の原文（2026-12-20 に `https://www.apache.org/licenses/LICENSE-2.0.txt` から取得して確かめた）：
 
@@ -95,7 +103,15 @@ Apache License 2.0 の原文（2026-12-20 に `https://www.apache.org/licenses/L
 ### README.md
 
 main で動く機能だけを書く。
-未実装の機能（`--pull`、`--interpolate`、`--env-file`、`--bake-binds`、`OCICOMPOSE_USER`、runner イメージの検査、`--no-bake-env`）は、予定としても書かない。
+次の未実装の機能は、予定としても書かない。
+
+- `--interpolate` と `--env-file`（0016）
+- `--bake-binds`（0017）
+- `--pull`（0018）
+- `OCICOMPOSE_USER`（0019）
+- runner イメージの検査（0020）
+- `--no-bake-env`（0027）
+
 README.md は利用者がまず読む文書であり、動かないオプションを書くと、利用者がそのオプションを試して失敗するためである。
 予定を知りたい読者には、docs/design.md を案内する。
 
@@ -138,6 +154,11 @@ CODEBASE.md、AGENTS.md、issues/ との役割分担は次のとおりにする�
 2. `## 開発環境`：CODEBASE.md の「開発ツールの導入」と「ビルドとテストのタスク」へのリンクだけを書く。コマンドは写さない。
 3. `## コードの規約`：コメントは日本語で、十分に書くこと。ログメッセージは英語、テストのログメッセージは日本語にすること。テストはコメントを重視すること。モックとスタブを使わないこと。終了コードとディレクトリの構成は CODEBASE.md に従うこと。これらは AGENTS.md の箇条書きのうち、人の貢献者にも当てはまるものである。AGENTS.md にはリンクしない。エージェント向けのブランチの指示などを含み、外部の貢献者には当てはまらないためである。
 4. `## テスト`：単体テストと静的解析は `make check` で行い、すべてのプルリクエストで通すこと。`cmd/ocicompose-init`、`internal/supervisor`、`internal/runner`、`internal/spec`、`examples/`、`e2e/` を変える場合は、Docker の動く手元で `make e2e` も通すこと。E2E テストの前提は CODEBASE.md の「E2E テストの実行」へリンクする。
+   - `make e2e` を求めるのは、変えた結果を `make check` では確かめられないディレクトリである（「現状」のテスト）。
+   - `cmd/ocicompose-init`、`internal/supervisor`、`internal/runner` はイメージ内用バイナリである。Linux 固有の処理（プロセスの起動、chroot、mount、ケーパビリティ、ユーザーの切り替えなど）は単体テストでは動かず、E2E テストだけが統合イメージの中で動かす。
+   - `internal/spec` は、ホスト用 CLI が書いた `services.json` をイメージ内用バイナリが統合イメージの中で読むための型とパスを定める。両者の受け渡しを統合イメージの中で確かめるのは、E2E テストだけである。
+   - `examples/` は E2E テストの入力である。runner イメージを `examples/runner-debian` から作り、`TestMySQLRedis` が `examples/mysql-redis` を使う。`e2e/` は E2E テストそのものである。
+   - ホスト用 CLI の側（`cmd/ocicompose`、`internal/compose`、`internal/image` など）は、`TestBuildFull` などが Docker なしで統合イメージの書き出しまでを確かめるので、`make check` だけでよい。`internal/rootfs` は、イメージ内用バイナリが使うが、Linux 固有の処理を持たず rootfs の中のファイルだけを読むので、単体テストで確かめられる。
 5. `## 変更履歴`：利用者から見える変更は、CHANGELOG.md の `## develop` に、`ADD`、`UPDATE`、`CHANGE`、`FIX` のどれかで書くこと。分類の定義は CODEBASE.md の「変更履歴」へリンクする。
 6. `## プルリクエスト`：`main` に向けて作ること。1 つのプルリクエストには 1 つの変更だけを入れること。説明には、変更の理由と、`make check` と（必要なら）`make e2e` を実行した環境（ホストの OS とアーキテクチャ、Docker の種類と版）を書くこと。現時点では CI がないので、検証は手元の結果で判断すること（0001 で CI を加えたら、0001 がこの記述を変える）。マージは squash merge で行うこと。マージ後のコミットメッセージは保守者が付けるので、個々のコミットメッセージの形式は問わないこと。
 7. `## issues ディレクトリ`：issues/ は保守者の課題管理であり、1 課題 1 ファイルで、状態をディレクトリ（`issues/`、`closed/`、`pending/`）で表すこと。外部の貢献者がここにファイルを作る必要はないこと。GitHub の issue から保守者が転記し、報告者を `Reporter:` に記録すること。issues-workflow スキルはリポジトリにないので、名前を出さずに要点だけを書く。
@@ -238,7 +259,7 @@ docs/design.md で決めたのはリポジトリの文書の言語であり、�
 
 - LICENSE、README.md、CONTRIBUTING.md、SECURITY.md、`.github/ISSUE_TEMPLATE/` の 3 つのファイルが、設計方針のとおりにある。
 - LICENSE の SHA-256 が `cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30` である。
-- README.md に、未実装の機能（`--pull`、`--interpolate`、`--env-file`、`--bake-binds`、`OCICOMPOSE_USER`、`--no-bake-env`）が書かれていない。
+- README.md に、設計方針の「README.md」の節に挙げた未実装の機能（`--interpolate`、`--env-file`、`--bake-binds`、`--pull`、`OCICOMPOSE_USER`、runner イメージの検査、`--no-bake-env`）が書かれていない。
 - README.md の「使い方」のコマンドが、`examples/mysql-redis/README.md` のコマンドと一字一句同じである。
 - README.md に、Docker Desktop の `default-stop-timeout` が 3 秒の場合の `docker stop` の挙動と、`docker stop -t 10` で猶予を明示する方法を書いている。
 - SECURITY.md の報告の方法と `config.yml` の `contact_links` が、Q1 の回答に従っている。
