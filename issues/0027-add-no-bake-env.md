@@ -15,7 +15,7 @@
 
 ## 関連 issue
 
-- `0016`（open）: 変数展開。このオプションを付けると `environment` と `env_file` の値を捨てるので、それらの値の展開と、変数の記法の警告が要らなくなる。組み合わせたときの動作は、この issue の「`--interpolate` との組み合わせ」で定める。0016 もこれを採ると決めた（0016 の「関連 issue」）。0016 と 0027 のうち後に実装するほうが、この節のとおりに実装する。
+- `0016`（open）: 変数展開。このオプションを付けると `environment` と `env_file` の値を捨てるので、それらの値の展開と、変数の記法の警告が要らなくなる。組み合わせたときの動作と、0016 と 0027 のどちらで実装するかは、設計方針の「`--interpolate` との組み合わせ」で定める。
 - `0017`（open）: `--bake-binds`。このオプションの名前は `--bake-binds` と対にした（設計方針の「`--no-bake-env` の名前と書式」）。どちらも `build` のオプションと `servicesOf` の引数を変えるので、後に実装するほうが先の変更に合わせる。
 - `0022`（open）: 利用者向けの文書。このオプションの使い方と、起動時に渡すべき変数の確かめ方を書く。
 
@@ -67,7 +67,10 @@ compose の解析（`internal/compose/`）：
 - `spec.Service.RuntimeEnv`（`internal/spec/spec.go`）は JSON の `runtimeEnv` で、空なら書き出さない。`Marshal` と `Decode` は、空の名前、`=` を含む名前、同じサービスの中での重複をエラーにする。コメントは「compose に値なしで書いた変数の名前である」としている。
 - init の `applyRuntimeEnv`（`internal/supervisor/supervisor.go`）は、`RuntimeEnv` の名前のうちコンテナの環境変数で定義されているものを、`Env` の同じ名前の位置で置き換えるか末尾に加える。定義されていないものは加えず、`Env` に同じ名前があればその値が残る。
 - `exec` の `execEnv`（`internal/runner/runner.go`）は、init が環境変数のファイルを書く前に呼ばれた場合、`RuntimeEnv` が空でないサービスでは終了コード 126 で終わる。
-- init が読むコンテナの環境変数は、統合イメージの `ENV`（runner イメージの `ENV` を引き継いだもの）、Docker が加える変数、`docker run -e` の値である。moby v28.5.2 の `Container.CreateDaemonEnvironment` は `PATH`（イメージの `ENV` になければ）と `HOSTNAME` を、tty なら `TERM` を加える。runc v1.3.0 の `prepareEnv` は、`HOME` がなければ `/etc/passwd` から加える。どちらもソースで確かめた。
+- init が読むコンテナの環境変数は、統合イメージの `ENV`（runner イメージの `ENV` を引き継いだもの）、`docker run -e` の値、Docker と runc が加える変数である。
+  - moby v28.5.2 の `Container.CreateDaemonEnvironment` は、`PATH`（既定のパス）と `HOSTNAME`（コンテナのホスト名）を、tty を割り当てた場合（`docker run -t`）は `TERM=xterm` も並べ、統合イメージの `ENV` と `-e` の値で同じ名前の値を置き換える（`ReplaceOrAppendEnvValues`）。そのため、`PATH` と `HOSTNAME` は必ず定義され、統合イメージの `ENV` か `-e` にあればその値、なければ Docker の値になる。`TERM` も、tty を割り当てた場合は同じである。
+  - runc v1.3.0 の `prepareEnv` は、`HOME` がないか空なら、プロセスのユーザーのホームディレクトリを `/etc/passwd` から加える（エントリがなければ `/`）。そのため、`HOME` は必ず定義される。
+  - どちらもソースで確かめた。2026-12-20 に `docker run --rm busybox env`（tty なし）を実行し、`PATH`、`HOSTNAME`、`HOME` が入ることを確かめた。
 
 文書と E2E テスト：
 
@@ -106,7 +109,7 @@ compose の解析（`internal/compose/`）：
 
 - サービスのイメージの `ENV` は焼き込む。compose ファイルではなくサービスのイメージの設定であり、`PATH` など起動に要る値を含むためである。
 - compose に書いた変数と同じ名前の変数がイメージの `ENV` にあれば、0015 の規則のとおりに扱う。名前は `RuntimeEnv` に入り、`Env` にはイメージの値が残る。起動時に定義されていればその値で置き換え、定義されていなければイメージの値をサービスに渡す。compose に書いた値は使わない。
-- 起動時のコンテナの環境変数には、runner イメージの `ENV`、Docker が加える `PATH`、`HOSTNAME`、runc が加える `HOME` が必ず含まれる（「現状」）。そのため、compose に `PATH` や `HOME` を書いたサービスは、このオプションを付けると、`-e` で渡さなくてもコンテナの値（runner イメージの `PATH` など）を受け取る。この動作は 0015 で値なしに書いた変数と同じであり、このオプションでは変えない。docs/design.md にこの動作を書く（「文書とコメントの更新」）。
+- 起動時のコンテナの環境変数には、runner イメージの `ENV` と、`PATH`、`HOSTNAME`、`HOME` が必ず含まれ、tty を割り当てた場合は `TERM` も含まれる（「現状」）。`-e` で渡さなければ、`PATH`、`HOSTNAME`、`HOME`、`TERM` の値は、統合イメージの `ENV`（runner イメージの `ENV` を引き継いだもの）にあればその値、なければ Docker と runc が加える値である。そのため、compose に `PATH` や `HOME` を書いたサービスは、このオプションを付けると、`-e` で渡さなくてもコンテナの値（runner イメージの `PATH` など）を受け取る。この動作は 0015 で値なしに書いた変数と同じであり、このオプションでは変えない。docs/design.md にこの動作を書く（「文書とコメントの更新」）。
 
 ### ビルドのログとラベル
 
@@ -121,9 +124,8 @@ compose の解析（`internal/compose/`）：
 
 ### `--interpolate` との組み合わせ
 
-組み合わせたときの動作をこの節で定める。0016 もこれを採ると決めた（0016 の「関連 issue」）。
-0027 を先に実装する場合は、`--interpolate` がないので、ここに書くことは実装しない。
-0016 と 0027 のうち後に実装するほうが、次のとおりに実装する。
+組み合わせたときの動作をこの節で定める。0016 もこれを採ると決めた（0016 の「関連 issue」の 0027 の項目）。
+0016 と 0027 のうち後に実装するほうが、次のとおりに実装する。0027 を先に実装する場合は、`--interpolate` がないので、0027 ではここに書くことを実装しない。
 
 - `compose.LoadOptions` に `DiscardEnvValues bool` を加える。build は `--no-bake-env` の値を渡す。`DiscardEnvValues` が true でも、`Project` の `Environment` と `EnvFileVars` には、これまでどおり書かれた値を入れる。値を捨てるのは build である。`DiscardEnvValues` が true のとき、`compose` パッケージは次のとおりに扱う。
   - `environment` のマップ形式の値と、リスト形式の要素の最初の `=` より後ろを、展開しない。`--interpolate` なしの変数の記法の警告もしない。値を捨てるので、記法が結果に影響しないためである。`${VAR:?message}` のエラーも出さない。パスワードを `${PASSWORD:?...}` で必須にした compose.yml を、ビルドする環境にパスワードを置かずにビルドできるようにするためである。
@@ -141,7 +143,7 @@ compose の解析（`internal/compose/`）：
 - docs/design.md の「起動時の環境変数」に、次を書く。
   - `--no-bake-env` を付けると、`environment` と `env_file` のすべての変数を値なしとして扱い、空文字列を含めて値を焼き込まないこと。
   - イメージの `ENV` は焼き込み、同じ名前の変数は起動時に定義されていなければイメージの値が残ること。
-  - runner イメージの `ENV` にある変数と、Docker と runc が加える `PATH`、`HOSTNAME`、`HOME` は、`-e` で渡さなくても起動時に定義されているので、その値がサービスに渡ること。
+  - runner イメージの `ENV` にある変数と、`PATH`、`HOSTNAME`、`HOME`（tty を割り当てた場合は `TERM` も）は、`-e` で渡さなくても起動時に定義されているので、その値がサービスに渡ること。値は、runner イメージの `ENV` になければ Docker と runc が加える値であること。
   - `required: false` で存在しなかった `env_file` の変数は、起動時に渡してもサービスに渡らないこと。
 - `spec.Service` の `Env` と `RuntimeEnv` のコメントに、`--no-bake-env` を付けた場合を加える。`serviceSpec` のコメントに、`noBakeEnv` の扱いを書く。
 - CODEBASE.md の `e2e/` の説明の `e2e/testdata/` の一覧に、`--no-bake-env`（`no-bake-env/`）を加える。CODEBASE.md の `cmd/ocicompose/` の説明は、未実装のオプションを挙げる括弧書きなので、変えない。
@@ -186,7 +188,7 @@ compose の解析（`internal/compose/`）：
 ## 完了条件
 
 - 上記の設計方針のとおりに実装され、単体テストと結合テストが `make check` で、E2E テストが `make e2e` で通る。
-- 0016 を先に実装していた場合は、「`--interpolate` との組み合わせ」も実装され、テストで確かめている。0016 が未実装の場合は、`## 解決方法` に「`--interpolate` との組み合わせ」を実装していないことを書き、0016 の「関連 issue」の記述と矛盾しないことを確かめている。
+- 0016 を先に実装していた場合は、「`--interpolate` との組み合わせ」も実装され、テストで確かめている。0016 が未実装の場合は、`## 解決方法` に「`--interpolate` との組み合わせ」を実装していないことを書き、0016 の「関連 issue」の 0027 の項目が、0016 を後に実装する場合は 0016 でその節のとおりに実装すると書いたままであることを確かめている。
 - docs/design.md の「ホスト用 CLI」の書式とオプションの説明、「起動時の環境変数」、CODEBASE.md の `e2e/` の説明が、設計方針のとおりに更新されている。
 - `spec.Service` の `Env` と `RuntimeEnv`、`serviceSpec` のコメントが、実装と一致している。
 - `make check` と `make e2e` を実行した環境（ホストの OS とアーキテクチャ、Docker の種類と版）を `## 解決方法` に書いている。
