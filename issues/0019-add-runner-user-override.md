@@ -63,7 +63,7 @@ build（`cmd/ocicompose/build.go`）：
 run（`internal/runner/runner.go`、`runner_linux.go`）：
 
 - `Run` は、`parseRunArgs`、`spec.Load(spec.SpecPath)`、`--no-wait` でなければ `waitReady`、`runCommand(s.Runner, opts.cmd)` の順に進む。
-- `runCommand` は、`rootfs.LookupUser("/", r.User)` でユーザーを解決し、`Privileged` でなければ `dropBoundingSet`、`clearAmbientSet`、`PR_SET_NO_NEW_PRIVS` を行い、`switchUser`（`Setgroups`、`Setgid`、`Setuid`）のあと、`Privileged` でなければ `clearCapabilities` を行う。環境変数は `replaceHome(os.Environ(), u.UID, u.Home)` で、uid が 0 でなくホームディレクトリが空でなければ `HOME` を置き換える。
+- `runCommand` は、`rootfs.LookupUser("/", r.User)` でユーザーを解決する。次に、`Privileged` でなければ `dropBoundingSet`、`clearAmbientSet`、`PR_SET_NO_NEW_PRIVS` を行い、`switchUser`（`Setgroups`、`Setgid`、`Setuid`）のあと、`Privileged` でなければ `clearCapabilities` を行う。環境変数は `replaceHome(os.Environ(), u.UID, u.Home)` で、uid が 0 でなくホームディレクトリが空でなければ `HOME` を置き換える。
 - `ExitCannotExecute`（126）のコメントは、ユーザーの解決の失敗を含めている。
 - `runner_other.go` の `runCommand(spec.Runner, []string)` は、Linux 以外で `errUnsupported` を返す。
 - ケーパビリティを持たないプロセスが `run` を呼ぶと、`dropBoundingSet` の `PR_CAPBSET_DROP` が `EPERM`（`CAP_SETPCAP` がない）になり、終了コード 126 で終わる。権限を落としたテストコマンドが `run` を呼び直した場合がこれにあたる。
@@ -84,7 +84,14 @@ E2E（`e2e/`）：
 
 文書：
 
-- docs/design.md の「実行時にユーザーを変える」は、決める順序（`OCICOMPOSE_USER`、`x-ocicompose.user`、runner イメージの `USER`、root）、`OCICOMPOSE_USER` を読むのは init だけであること、`/run/ocicompose/runner.json`（root 所有、0644）、`/etc/passwd` への `ocicompose` のエントリーの追加、`/run/ocicompose/home` と `HOME`、`x-ocicompose.privileged` を上書きできないことを定めている。`runner.json` の形式、エントリーの各フィールド、書き込めない場合、`docker exec` で `run` を呼ぶ場合、不正な値の終了コードは定めていない。
+- docs/design.md の「実行時にユーザーを変える」は、次のことを定めている。
+  - 決める順序（`OCICOMPOSE_USER`、`x-ocicompose.user`、runner イメージの `USER`、root）
+  - `OCICOMPOSE_USER` を読むのは init だけであること
+  - `/run/ocicompose/runner.json`（root 所有、0644）
+  - `/etc/passwd` への `ocicompose` のエントリーの追加
+  - `/run/ocicompose/home` と `HOME`
+  - `x-ocicompose.privileged` を上書きできないこと
+- docs/design.md の「実行時にユーザーを変える」は、`runner.json` の形式、エントリーの各フィールド、書き込めない場合、`docker exec` で `run` を呼ぶ場合、不正な値の終了コードを定めていない。
 - docs/design.md の「終了コード」の表は、2 の行に `OCICOMPOSE_USER` を含めていない。
 - docs/design.md の「テストコマンドの権限を落とす機能」は、この機能が安全性を保証しないこと、`docker exec` で `run` を通さずに特権で動けることを定めている。
 - `examples/runner-debian/README.md` の「bind mount したファイルの所有者と uid」は、uid を揃える方法として、`useradd --uid` で runner イメージを作り直すことだけを挙げている。
@@ -100,28 +107,28 @@ E2E（`e2e/`）：
 - `OCICOMPOSE_USER` の空文字列（`-e OCICOMPOSE_USER=`）は、指定しなかったものとして扱う。前後の空白は取り除かない。` 1000` は名前として扱い、見つからなければエラーになる。
 - 書式は `x-ocicompose.user` と同じく、`rootfs.ParseUser` が受け付ける `uid`、`uid:gid`、`名前`、`名前:グループ`（グループも名前か数値）である。`uid` だけを指定して `/etc/passwd` にない場合は、Docker の `--user` と同じく gid を 0 にする。文書では `"$(id -u):$(id -g)"` の形を案内する。
 
-### 解決とエラー
+### ユーザーの解決と失敗時の終了コード
 
-- init は、`run` の中で `spec.Load` と `checkDeps` のあと、`runtimeEnvs` の前にユーザーを解決する。サービスを 1 つも起動する前に誤りを知らせるためである。テストコマンドを指定しない起動でも解決する。`docker exec` で `run` を使う場合に備えるためである。
+- init は、`supervisor_linux.go` の `run` の中で `spec.Load` と `checkDeps` のあと、`runtimeEnvs` の前にユーザーを解決する。サービスを 1 つも起動する前に誤りを知らせるためである。テストコマンドを指定しない起動でも解決する。`docker exec` で `run` を使う場合に備えるためである。
 - 解決には、runner の rootfs（コンテナの `/`）の `/etc/passwd` と `/etc/group` を読み、後述の init が追加したエントリーを除いた内容で `rootfs.ParseUser` を呼ぶ。ファイルがなければ空として扱う（`LookupUser` と同じ）。
 - 出所が `OCICOMPOSE_USER` の解決の失敗は、利用者が `docker run` に渡した値の誤りなので、終了コード 2 で終わる。ログは `[ocicompose] OCICOMPOSE_USER: <ParseUser のエラー>` とする。例：`[ocicompose] OCICOMPOSE_USER: user "nosuch" not found in /etc/passwd`、`[ocicompose] OCICOMPOSE_USER: invalid user spec "a:b:c": want user or user:group`。
 - 出所が `image` の解決の失敗は、統合イメージの設定の誤りなので、終了コード 1 で終わる。ログは `[ocicompose] runner user: <ParseUser のエラー>` とする。
 - `/etc/passwd` と `/etc/group` を読めない場合（存在しない場合を除く）は、出所によらず終了コード 1 で終わる。
-- 解決できたら、`[ocicompose] runner user "<指定>" from <出所の説明>: uid <uid>, gid <gid>` を 1 行出す。出所の説明は `OCICOMPOSE_USER`、`the image`（`x-ocicompose.user` か runner イメージの `USER`）、`default` とし、`default` のときは `"<指定>"` を `root` に置き換える（`runner user root from default: uid 0, gid 0`）。
+- 解決できたら、`[ocicompose] runner user "<指定>" from <出所の説明>: uid <uid>, gid <gid>` を 1 行出す。出所の説明は `OCICOMPOSE_USER`、`the image`（`x-ocicompose.user` か runner イメージの `USER`）、`default` とする。`default` のときは `"<指定>"` を `root` に置き換える（`runner user root from default: uid 0, gid 0`）。
 - `OCICOMPOSE_USER` の解析は、`OCICOMPOSE_READY_TIMEOUT` のように `Run` の先頭（`supported` の判定より前）では行わない。名前の解決に runner の rootfs が要り、書式だけを先に検査しても終了コードは変わらないためである。
 
 ### `/etc/passwd` のエントリーと `HOME`
 
-- 解決した uid が `/etc/passwd` になく（`User.Name` が空）、uid が 0 でない場合に、init は次の 2 つを行う。出所によらず行う。`x-ocicompose.user: "1000:1000"` で uid が runner イメージにない場合も、ユーザー名を引けず `HOME` に書き込めないという理由は同じだからである。
+- 解決した uid が `/etc/passwd` になく（`User.Name` が空）、uid が 0 でない場合に、init は出所によらず次の 2 つを行う。出所によらないのは、`x-ocicompose.user: "1000:1000"` で uid が runner イメージにない場合も、`OCICOMPOSE_USER` の場合と同じく、ユーザー名を引けず `HOME` に書き込めないからである。
   - `/etc/passwd` に `ocicompose:x:<uid>:<gid>:ocicompose runtime user:/run/ocicompose/home:/bin/sh` を加える。ホームディレクトリのフィールドを `HOME` と同じにするのは、ssh などが `HOME` ではなく `getpwuid` のホームディレクトリを使うためである。シェルを `/bin/sh` にするのは、`nologin` にすると、ユーザーのシェルでコマンドを実行するツールが失敗するためである。
   - `/run/ocicompose/home` を用意し、`HOME` にする。
 - uid 0 が `/etc/passwd` にない場合（`/etc/passwd` を持たない runner イメージなど）は、どちらも行わず、`HOME` は runner イメージの環境変数のままにする。uid 0 に `ocicompose` という名前を付けると、root を前提とするツールを混乱させるためである。
-- 4 番目のフィールド（GECOS）の `ocicompose runtime user` は、init が追加したエントリーの目印である。init は起動のたびに、名前が `ocicompose` で GECOS がこの目印の行を `/etc/passwd` から除いてから解決し、必要なら加え直す。初期状態を `docker commit` で焼き込むと前回の起動で加えた行がイメージに残り、次の起動で別の uid を指定したときに同じ名前の行が並ぶためである。
+- 4 番目のフィールド（GECOS）の `ocicompose runtime user` は、init が追加したエントリーの目印である。init は起動のたびに、名前が `ocicompose` で GECOS がこの目印の行を `/etc/passwd` から除いてから解決し、必要なら加え直す。除くのは、初期状態を `docker commit` で焼き込むと前回の起動で加えた行がイメージに残るためである。残った行を除かないと、次の起動で別の uid を指定したときに同じ名前の行が並ぶ。
 - `/etc/passwd` の書き換えは、同じディレクトリの一時ファイル `/etc/.passwd.ocicompose` に書いてから `rename` で置き換える。一時ファイルのパーミッションと所有者は元のファイルに合わせる（元のファイルがなければ 0644、root 所有）。書き換えるのは内容が変わる場合だけである。置き換えに失敗したら一時ファイルを消す。
   - その場で書き換えない理由：`docker run -v /etc/passwd:/etc/passwd` でホストのファイルを bind mount している場合に、ホストの `/etc/passwd` を書き換えないためである。bind mount したファイルへの `rename` は `EBUSY` になる（この環境で、`mount --bind` したファイルへの `mv` と Python の `os.rename` が `Device or resource busy` になることを確かめた）。
   - `/etc/passwd` がシンボリックリンクなら、書き換えない。リンクを通常のファイルに置き換えると、runner イメージの構成を変えるためである。
   - `/etc` がなければ 0755 で作る。
-- 次の場合は、エントリーを加えずに警告して続ける。`HOME` は `/run/ocicompose/home` にする。テストコマンドはユーザー名なしで動くが、生成物の所有者を揃えるという目的は果たせるためである。
+- 次の場合は、エントリーを加えずに警告して続け、`HOME` は `/run/ocicompose/home` にする。続けるのは、テストコマンドはユーザー名なしで動くが、生成物の所有者を揃えるという目的は果たせるためである。
   - 書き換えに失敗した（読み込み専用の root ファイルシステム、bind mount、シンボリックリンクなど）。警告は `[ocicompose] runner user: cannot add uid <uid> to /etc/passwd: <理由>; the test command runs without a user name` とする。シンボリックリンクの理由は `/etc/passwd is a symbolic link` とする。
   - 目印のない `ocicompose` という名前の行がすでにある。理由は `user name "ocicompose" is already used by uid <その行の uid>` とする。
 - エントリーを加えたら、`[ocicompose] runner user: added /etc/passwd entry ocicompose for uid <uid> with home /run/ocicompose/home` を出す。
@@ -156,33 +163,36 @@ func LoadRunnerUser(path string) (RunnerUser, error)
 - init は `prepare` の中で、`RunDir` を作って `ReadyPath` を消したあと、`writeServiceEnvs` の前に、`/etc/passwd` のエントリー、ホームディレクトリ、`runner.json` の順に用意する。`runner.json` は起動のたびに書き直し、テストコマンドを指定しない起動でも書く。失敗は、既存の `prepare` の失敗と同じく終了コード 1 である。
 - `x-ocicompose.privileged` は `runner.json` に含めない。run は引き続き `services.json` の `runner.privileged` を読む。ビルド時に決める設定であり、init が実行時に決める値ではないためである。
 
-### run
+### run による `runner.json` の読み込みと `OCICOMPOSE_USER` の警告
 
 - `Run` は、`spec.Load` と `waitReady` のあとに `spec.LoadRunnerUser(spec.RunnerUserPath)` を読み、`runCommand` に `RunnerUser` と `s.Runner.Privileged` を渡す。`runCommand` は `rootfs.LookupUser` を呼ばない。`services.json` の `runner.user` は、run では使わなくなる。
 - `runner.json` がなければ、終了コード 126 で終わる。メッセージは `ocicompose run: test command user is not prepared by init (/run/ocicompose/runner.json not found)` とする。`services.json` の `runner.user` に戻らないのは、`OCICOMPOSE_USER` を指定した起動で、init が書く前の `run --no-wait` が別のユーザーでコマンドを実行しないようにするためである。`--no-wait` なしの `run` は準備完了を待つので、`runner.json` は必ず書かれている（init は準備完了のファイルより前に書く）。
-- `run` は `OCICOMPOSE_USER` でユーザーを変えない。ただし、環境変数の `OCICOMPOSE_USER` が空でなく、`runner.json` の出所が `OCICOMPOSE_USER` でないか、`spec` と文字列として異なる場合は、標準エラー出力に `ocicompose run: OCICOMPOSE_USER=<値> is ignored: the test command user is decided by init at startup (uid <uid>, gid <gid>)` を出して続ける。`docker exec -e OCICOMPOSE_USER=...` で効くと誤解した利用者に知らせるためである。init が渡した環境変数をそのまま受け継いだ場合は値が一致するので、警告しない。
+- `run` は `OCICOMPOSE_USER` でユーザーを変えない。ただし、環境変数の `OCICOMPOSE_USER` が空でなく、次のどちらかにあたる場合は、標準エラー出力に `ocicompose run: OCICOMPOSE_USER=<値> is ignored: the test command user is decided by init at startup (uid <uid>, gid <gid>)` を出して続ける。
+  - `runner.json` の出所が `OCICOMPOSE_USER` でない。
+  - 環境変数の値が `runner.json` の `spec` と文字列として異なる。
+- この警告は、`docker exec -e OCICOMPOSE_USER=...` で効くと誤解した利用者に知らせるためのものである。init が渡した環境変数をそのまま受け継いだ場合は値が一致するので、警告しない。
 - `ExitCannotExecute` のコメントの「ユーザーの解決」を「`runner.json` の読み込み」に改める。`runner_other.go` の `runCommand` のシグネチャも合わせる。
 
 ### `docker exec` から `run` を呼ぶ場合
 
 - `docker exec <コンテナ> /.ocicompose/ocicompose run -- <cmd>` は、root でケーパビリティを持って動くので、`runner.json` のユーザーに切り替えてコマンドを実行する。テストコマンドと同じユーザーになる。
-- `docker exec -e OCICOMPOSE_USER=0 ...` の値は使わず、前節の警告を出す。
+- `docker exec -e OCICOMPOSE_USER=0 ...` の値は使わず、`OCICOMPOSE_USER=<値> is ignored` の警告を出す。
 - `docker exec -u <uid> ...` で root 以外として呼ぶと、現状と同じく権限を落とす処理が `EPERM` になり、終了コード 126 で終わる。この issue では変えない。
-- 権限を落としたテストコマンドが `OCICOMPOSE_USER` を書き換えて `run` を呼び直した場合は、前節の警告のあと `dropBoundingSet` が `EPERM` になって終了コード 126 で終わる（「現状」を参照）。`x-ocicompose.privileged` が true で uid 0 のテストコマンドは `run` を呼び直せるが、ユーザーは `runner.json` から読むので変わらない。
+- 権限を落としたテストコマンドが `OCICOMPOSE_USER` を書き換えて `run` を呼び直した場合は、`OCICOMPOSE_USER=<値> is ignored` の警告のあと `dropBoundingSet` が `EPERM` になって終了コード 126 で終わる（「現状」を参照）。`x-ocicompose.privileged` が true で uid 0 のテストコマンドは `run` を呼び直せるが、ユーザーは `runner.json` から読むので変わらない。
 
 ### `x-ocicompose.privileged` との組み合わせ
 
 - `OCICOMPOSE_USER` は `x-ocicompose.privileged` を変えない。実行時に `privileged` を変える環境変数は設けない。docs/design.md のとおり、ビルド時の設定を実行時に緩められるようにしないためである。
 - `x-ocicompose.privileged` が false なら、`OCICOMPOSE_USER=0` でもテストコマンドはケーパビリティを持たず、`no_new_privs` が立つ。
-- `x-ocicompose.privileged` が true なら、run は現状どおりケーパビリティを落とさず、`no_new_privs` を立てない。uid が 0 でなければカーネルが `setuid` でケーパビリティを消すので、残る違いは `no_new_privs` が立たないこと（setuid のプログラムが動くこと）である（capabilities(7)。この環境で、root のプロセスが `setuid(4242)` したあとの `CapEff` と `CapPrm` が 0 になることを確かめた）。`OCICOMPOSE_USER=0` なら、テストコマンドは root でケーパビリティを持って動く。`docker run` を実行できる利用者は `docker exec` で同じことができるので、これを禁じない。
+- `x-ocicompose.privileged` が true なら、run は現状どおりケーパビリティを落とさず、`no_new_privs` を立てない。uid が 0 でなければ、カーネルが `setuid` でケーパビリティを消す（capabilities(7)。この環境で、root のプロセスが `setuid(4242)` したあとの `CapEff` と `CapPrm` が 0 になることを確かめた）。そのため、残る違いは `no_new_privs` が立たないこと（setuid のプログラムが動くこと）である。`OCICOMPOSE_USER=0` なら、テストコマンドは root でケーパビリティを持って動く。`docker run` を実行できる利用者は `docker exec` で同じことができるので、`OCICOMPOSE_USER=0` で root にすることを禁じない。
 - `x-ocicompose.privileged` が true のとき、init は解決の行に続けて `[ocicompose] runner user: x-ocicompose.privileged is set; capabilities are not dropped and no_new_privs is not set` を出す。`OCICOMPOSE_USER` で root にしたときに、ケーパビリティを持つことをログから分かるようにするためである。
 
-### 置き場所
+### 処理を置くファイル
 
 - 指定の選択、目印の行の除去、エントリーの行の生成、`/etc/passwd` の新しい内容の生成、ログと警告の文言の生成は、`internal/supervisor` のビルドタグのないファイルに置き、macOS でも単体テストする。一時ファイルと `rename` による `/etc/passwd` の置き換えも、パスを引数に取る関数としてビルドタグのないファイルに置く。`Lchown` を使うホームディレクトリの用意と、`/` を対象にした呼び出しは `supervisor_linux.go` に置く。
 - run の警告の判定は、`internal/runner/runner.go` の関数にする。
 
-### 文書
+### 更新する文書とコメント
 
 - docs/design.md の「実行時にユーザーを変える」に、出所に `image` を含めた決定の順序、`runner.json` の形式、エントリーの形式と目印、書き換えの方法と書き込めない場合、`HOME` の決め方、エントリーの追加が出所によらないこと、`docker exec` で `run` を呼ぶ場合の警告、不正な値の終了コード、`privileged` と組み合わせた場合を書き足す。
 - docs/design.md の「終了コード」の表の 2 の行に `OCICOMPOSE_USER` の誤りを、126 の行に `run` が `/run/ocicompose/runner.json` を読めなかった場合を加える。
