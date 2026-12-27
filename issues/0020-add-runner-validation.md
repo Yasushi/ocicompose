@@ -6,7 +6,7 @@
 - Model: Opus 5.5
 - Branch: feature/add-runner-validation
 - Polished: 2026-12-20
-- Refreshed: 2026-11-20
+- Refreshed: 2026-12-27
 
 ## 前提となる issue
 
@@ -18,7 +18,7 @@
 ## 関連 issue
 
 - `0008`（完了 2026-11-20）: `run` は、テストコマンドのユーザーを実行時に `rootfs.LookupUser("/", ...)` で解決する。この issue のユーザーの検査は、`run` と同じ解決をビルド時に行う。
-- `0018`（open）: `--pull`。アーキテクチャが一致しない場合のメッセージに `--pull always` の案内を加える。アーキテクチャの検査は `Fetcher.checkPlatform` にあり、この issue では変えない。
+- `0018`（open）: `--pull`。0018 が加えるローカルの Docker のイメージの判定で、対象のプラットフォームのイメージがない場合のメッセージに `--pull always` の案内を入れる（`--pull never` では入れない）。`Fetcher.checkPlatform` のメッセージは 0018 でも変えない。アーキテクチャの検査は `Fetcher.checkPlatform` にあり、この issue でも変えない。
 - `0019`（open）: `OCICOMPOSE_USER` で実行時にテストコマンドのユーザーを上書きする。この issue はビルド時に決まるユーザー（`x-ocicompose.user`、なければ runner イメージの `USER`）だけを検査し、`OCICOMPOSE_USER` の値は検査できない。`OCICOMPOSE_USER` の値の検査と、`/etc/passwd` にない uid の扱いは 0019 で行う。
 - `0022`（open）: 利用者向けの文書。runner イメージの要件と、この issue の検査のエラーと警告を書く。
 
@@ -38,7 +38,7 @@ docs/design.md の「runner イメージ」の「要件」の表のうち、ビ�
 
 docs/design.md の「要件」の表の各行について、現行のコードの状況は次のとおりである。
 
-| 条件 | 設計書の検査 | 現行のコード |
+| 条件 | docs/design.md の検査 | 現行のコード |
 |---|---|---|
 | アーキテクチャが `--platform` と一致する | する（エラー） | 実装済み（`Fetcher.checkPlatform`） |
 | `/svc` と `/.ocicompose` を持たない | する（エラー） | 検査しない |
@@ -151,11 +151,11 @@ docs/design.md のとおりに `CMD` も警告すると、同梱のサンプル�
 
 - 検査は、runner イメージを取得した直後、サービスのイメージを取得する前に行う。runner イメージが使えない場合に、サービスのイメージの取得と平坦化の時間を無駄にしないためである。
 - `x-ocicompose.base` があれば、検査の前に `checking runner image <参照>` をログに書く。runner イメージのレイヤーをすべて読むので、大きなイメージでは時間がかかるためである。
-- 検査は次の順に行い、最初のエラーで止まる。
+- 検査は次の順に行う。エラーになった検査でビルドを終え、後の検査は行わない。1 は警告を書くだけで、ビルドを止めない。
   1. `ENTRYPOINT` の警告。設定ファイルだけで判定できる。
   2. `/svc` と `/.ocicompose` の有無。
   3. テストコマンドのユーザーの解決。
-- 2 で失敗した runner イメージは runner イメージとして使えないので、3 の結果を出しても意味がない。そのため 2 で止める。
+- 2 を 3 より先に行うのは、2 でエラーになる runner イメージは runner イメージとして使えず、3 の結果を出しても意味がないためである。
 - 検査のあと、`ctx.Err()` を確かめる。レイヤーの読み出しは `ctx` を受け取らないので、`servicesOf` と同じく、区切りで中断を確かめる。
 - 検査は `cmd/ocicompose/runner.go` の `checkRunner` に置き、`build` から呼ぶ。`spec.Runner.User` を決めるための runner イメージの設定ファイルの読み出しも `checkRunner` の前に移し、`checkRunner` と `spec.Runner.User` の決定で同じ設定ファイルの値を使う。
 
@@ -189,7 +189,7 @@ func (m *MergedFS) ReadFile(p string) ([]byte, error)
   - `ReadFile` は、通常のファイルなら中身を返し、ハードリンクなら `linkSource` でたどった通常のファイルの中身を返す。項目がなければ `fs.ErrNotExist` を包んだエラーを返す。ディレクトリ、シンボリックリンク、それ以外の種類の項目なら `read <p>: not a regular file` を返す。シンボリックリンクはたどらず、呼び出し側が `rootfs.ResolveLinks` で先に解決する。
   - `ReadFile` は、その項目のあるレイヤーを `walkLayer` で読み、`entry.index` の項目の中身を取り出す。`walkLayer` はレイヤーを最後まで読むので、ダイジェストも確かめる。
 - 祖先にシンボリックリンクがある項目（例：下のレイヤーの `etc -> usr/etc` と、上のレイヤーの `etc/passwd`）は、名前のまま扱う。Docker は書き込み時にシンボリックリンクをたどるが、`MergedFS` はたどらない。Docker が作るレイヤーにはこの形の項目が現れないので、対応しない。
-- `ReadMergedFS` は、runner イメージのレイヤーをすべて 1 回伸張して読む。ユーザーを解決する場合は、`/etc/passwd` と `/etc/group` のあるレイヤーをもう 1 回ずつ読む。ビルドの時間は、この読み出しの分だけ増える。runner イメージの最終的なファイルシステムの項目の有無を whiteout を適用して判定するには、全レイヤーのヘッダーを読むほかないためである。
+- `ReadMergedFS` は、runner イメージのレイヤーをすべて 1 回伸張して読む。ユーザーを解決する場合は、`/etc/passwd` と `/etc/group` のあるレイヤーをもう 1 回ずつ読む。ビルドの時間は、この読み出しの分だけ増える。`/svc` と `/.ocicompose` は、どのレイヤーでも置かれるか whiteout で消されうる。そのため、whiteout を適用したあとにこれらがないこと（通常の runner イメージ）を確かめるには、全レイヤーのヘッダーを読むほかない。
 
 ### シンボリックリンクの解決（`internal/rootfs`）
 
@@ -275,7 +275,7 @@ runner image "<参照>" sets ENTRYPOINT <値>, which the integrated image does n
 
 - サービスの `user` を、サービスの rootfs の `/etc/passwd` で検査すること。要件の表は runner イメージの条件であり、サービスの `user` は init が起動時に `rootfs.LookupUser` で解決する。必要なら別の issue で扱う。
 - `OCICOMPOSE_USER` の値の検査。値はビルド時に分からない。0019 で扱う。
-- アーキテクチャの不一致のメッセージに `--pull always` の案内を加えること。0018 で扱う。
+- ローカルの Docker のイメージのプラットフォームが合わない場合のメッセージに `--pull always` の案内を入れること。0018 で扱う。`Fetcher.checkPlatform` のメッセージはどちらの issue でも変えない。
 - `x-ocicompose.user` の書式を、compose ファイルの解析で位置つきのエラーにすること。書式の誤りはこの issue の検査で `invalid user spec` として分かる。位置を付けるには `XOcicompose` に位置を持たせる必要があり、この issue の目的から外れる。
 
 ## テスト方針
