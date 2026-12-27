@@ -6,7 +6,7 @@
 - Model: Opus 5.5
 - Branch: feature/add-bake-binds
 - Polished: 2026-12-20
-- Refreshed: 2026-11-22
+- Refreshed: 2026-12-27
 
 ## 前提となる issue
 
@@ -266,7 +266,7 @@ build の `servicesOf` は、`Flatten` のあとに、焼き込む bind があ�
   - 長い書式の bind の `source: ${PWD}/initdb` は、相対パスとして解決して、存在しないソースのエラーになる。このとき、書いたソースが `$` を含めば、メッセージの末尾に `; the source contains "$" but --interpolate is not set` を加える。0017 が先に実装された場合、この案内は 0016 が加える。
 - 0016 の「`--interpolate` なしの警告」は、`decoder` が読む値を対象にする。この issue で `volumes` を読むようになるので、`volumes` の値も対象に含める。後に実装するほうが、この組み合わせを確かめる。
 - `Parse` と `Load` の引数：
-  - 0016 が先に実装された場合、0017 は 0016 の `LoadOptions` に `BakeBinds` を加え、`Parse` の第 3 引数（`Variables`）を `ParseOptions` の `Vars` フィールドに移し、`ParseOptions` に `BakeBinds` を加える。
+  - 0016 が先に実装された場合、0016 が `Load(path string, opts LoadOptions)` と `Parse(data []byte, filename string, opts ParseOptions)`（`ParseOptions.Vars`）を導入している（0016 の「compose パッケージの API」）。0017 は `LoadOptions` と `ParseOptions` に `BakeBinds` を加える。
   - 0017 が先に実装された場合、0017 は `Load(path string, opts LoadOptions)` と `Parse(data []byte, filename string, opts ParseOptions)` を導入し、0016 はそれぞれにフィールドを加える。
   - どちらでも、オプションを構造体で渡し、位置引数を増やさない。
 
