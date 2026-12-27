@@ -16,7 +16,7 @@
 ## 関連 issue
 
 - `0016`（open）: 変数展開。このオプションを付けると `environment` と `env_file` の値を捨てるので、それらの値の展開と、変数の記法の警告が要らなくなる。組み合わせたときの動作は、この issue の「`--interpolate` との組み合わせ」で定める。0016 もこれを採ると決めた（0016 の「関連 issue」）。0016 と 0027 のうち後に実装するほうが、この節のとおりに実装する。
-- `0017`（open）: `--bake-binds`。このオプションの名前は `--bake-binds` と対にした。どちらも `build` のオプションと `servicesOf` の引数を変えるので、後に実装するほうが先の変更に合わせる。
+- `0017`（open）: `--bake-binds`。このオプションの名前は `--bake-binds` と対にした（設計方針の「`--no-bake-env` の名前と書式」）。どちらも `build` のオプションと `servicesOf` の引数を変えるので、後に実装するほうが先の変更に合わせる。
 - `0022`（open）: 利用者向けの文書。このオプションの使い方と、起動時に渡すべき変数の確かめ方を書く。
 
 ## 目的
@@ -53,7 +53,7 @@ build の引数（`cmd/ocicompose/build.go`）：
 ビルドのログとラベル：
 
 - `reportRuntimeEnv`（`cmd/ocicompose/build.go`）は、`RuntimeEnv` が空でないサービスごとに `service <サービス名>: environment variables taken from the container at startup: <名前>, <名前>` を 1 行書く。
-- `servicesOf` は `spec.Service` の `RuntimeEnv` を `image.AssembledService` の `RuntimeEnv` に渡す。`image.Assemble`（`internal/image/assemble.go`）は、`RuntimeEnv` が空でないサービスごとに、ラベル `io.ocicompose.runtime-env.<サービス名>`（`LabelRuntimeEnvPrefix`、値は名前をカンマでつないだ文字列）を付ける。runner イメージのラベルのうち、この接頭辞で始まるものは消す。
+- `servicesOf` は `spec.Service` の `RuntimeEnv` を `image.AssembledService` の `RuntimeEnv` に渡す。`image.Assemble`（`internal/image/assemble.go`）は、`RuntimeEnv` が空でないサービスごとに、ラベル `io.ocicompose.runtime-env.<サービス名>` を付ける。ラベルの名前の接頭辞は `LabelRuntimeEnvPrefix`、値は名前をカンマでつないだ文字列である。runner イメージのラベルのうち、`LabelRuntimeEnvPrefix` で始まるものは消す。
 
 compose の解析（`internal/compose/`）：
 
@@ -78,7 +78,7 @@ compose の解析（`internal/compose/`）：
 
 ## 設計方針
 
-### オプション
+### `--no-bake-env` の名前と書式
 
 - `build` に `--no-bake-env`（真偽値）を加える。既定では付けない。`buildOptions` に `noBakeEnv bool` を加える。
 - `buildUsage` の書式の行は `ocicompose build [-f compose.yml] -t <tag> (--load | -o <file.tar>) [--platform linux/<arch>] [--no-bake-env] [--strict]` にする。説明の行は `--no-bake-env         do not bake the values of environment and env_file; take them from the container at startup` とし、`--strict` の行の前に置く。
@@ -89,24 +89,24 @@ compose の解析（`internal/compose/`）：
 
 - 値を捨てるのは `cmd/ocicompose` であり、`internal/compose` は変えない。CODEBASE.md の約束どおり、`compose.Project` は compose ファイルと `env_file` のファイルに書かれた値だけを表すためである。
 - `servicesOf` と `serviceSpec` に引数 `noBakeEnv bool` を加える。`serviceSpec` は、`noBakeEnv` が true なら、`svc.EnvFileVars` と `svc.Environment` の写しを作り、すべての要素の `Value` を nil にしてから `serviceEnv` に渡す。`svc` は書き換えない。
-- `serviceEnv` は変えない。合成の規則（同じ名前の重複の除去、順序、イメージの `ENV` との重ね方）を 0015 と同じにするためである。結果は次のとおりになる。
+- `serviceEnv` は変えない。合成の規則（同じ名前の重複の除去、順序、イメージの `ENV` との重ね方）を 0015 と同じにするためである。`noBakeEnv` が true のときの結果は次のとおりになる。
   - `RuntimeEnv` は、`env_file` の変数を読んだ順、続いて `environment` の変数を書いた順に並べ、同じ名前は最初に現れた位置に 1 回だけ置く。たとえば `env_file` が `A`、`B`、`environment` が `B`、`C` なら、`RuntimeEnv` は `A`、`B`、`C` である。
   - 空文字列の値（`environment` の `- A=` と `A: ""`、`env_file` の `A=`）も捨てる。起動時に `docker run -e A=` で渡さなければ、サービスに `A` は渡らない。
   - `Env` は、イメージの `ENV` だけになる。
 - 捨てる範囲は、`environment` と `env_file` の値だけである。`image`、`command`、`entrypoint`、`user`、`working_dir`、`healthcheck`、`x-ocicompose` は変えない。
 
-### `env_file` のファイル
+### `env_file` のファイルの読み込み
 
 - `env_file` のファイルは、変数名を得るためにこれまでどおり読む。`Load` を変えないので、次の動作も変わらない。
   - `required: true`（既定）のファイルがなければエラーにする。
   - 存在しないこと以外の理由で読めないファイルと、中身の誤りは、`required` によらずエラーにする。
-  - `required: false` のファイルがなければ、警告せずに読み飛ばす。そのファイルに書くはずだった変数は `RuntimeEnv` に入らないので、起動時に `-e` で渡してもサービスに渡らない。ビルドのログの一覧と一覧のラベルに出ないことで、利用者が確かめられる。
+  - `required: false` のファイルがなければ、警告せずに読み飛ばす。そのファイルに書くはずだった変数は `RuntimeEnv` に入らないので、起動時に `-e` で渡してもサービスに渡らない。利用者は、その変数がビルドのログの一覧と一覧のラベルに出ないことで、サービスに渡らないことを確かめられる。
 
-### イメージの `ENV`
+### サービスのイメージの `ENV` と起動時に定義済みの変数
 
 - サービスのイメージの `ENV` は焼き込む。compose ファイルではなくサービスのイメージの設定であり、`PATH` など起動に要る値を含むためである。
 - compose に書いた変数と同じ名前の変数がイメージの `ENV` にあれば、0015 の規則のとおりに扱う。名前は `RuntimeEnv` に入り、`Env` にはイメージの値が残る。起動時に定義されていればその値で置き換え、定義されていなければイメージの値をサービスに渡す。compose に書いた値は使わない。
-- 起動時のコンテナの環境変数には、runner イメージの `ENV`、Docker が加える `PATH`、`HOSTNAME`、runc が加える `HOME` が必ず含まれる（「現状」）。そのため、compose に `PATH` や `HOME` を書いたサービスは、このオプションを付けると、`-e` で渡さなくてもコンテナの値（runner イメージの `PATH` など）を受け取る。この動作は 0015 で値なしに書いた変数と同じであり、このオプションでは変えない。docs/design.md にこの点を書く（「文書」）。
+- 起動時のコンテナの環境変数には、runner イメージの `ENV`、Docker が加える `PATH`、`HOSTNAME`、runc が加える `HOME` が必ず含まれる（「現状」）。そのため、compose に `PATH` や `HOME` を書いたサービスは、このオプションを付けると、`-e` で渡さなくてもコンテナの値（runner イメージの `PATH` など）を受け取る。この動作は 0015 で値なしに書いた変数と同じであり、このオプションでは変えない。docs/design.md にこの動作を書く（「文書とコメントの更新」）。
 
 ### ビルドのログとラベル
 
@@ -114,7 +114,7 @@ compose の解析（`internal/compose/`）：
 - 一覧のラベル `io.ocicompose.runtime-env.<サービス名>` も変えない。同じ名前の一覧が付く。
 - このオプションを付けたことを示す行やラベルは加えない。起動時に渡すべき変数は、既存の行とラベルで確かめられるためである。
 
-### 起動時
+### init、`exec`、`services.json` の動作
 
 - init、`exec`、`services.json` の形式は変えない。`SchemaVersion` も上げない。
 - `RuntimeEnv` が空でないサービスが増えるので、init が環境変数のファイルを書く前に `exec` を実行すると、終了コード 126 で終わるサービスが増える。0015 で決めた動作のままである。
@@ -125,17 +125,17 @@ compose の解析（`internal/compose/`）：
 0027 を先に実装する場合は、`--interpolate` がないので、ここに書くことは実装しない。
 0016 と 0027 のうち後に実装するほうが、次のとおりに実装する。
 
-- `compose.LoadOptions` に `DiscardEnvValues bool` を加える。build は `--no-bake-env` の値を渡す。true のとき、`compose` パッケージは次のとおりに扱う。`Project` の `Environment` と `EnvFileVars` には、これまでどおり書かれた値を入れる。値を捨てるのは build である。
+- `compose.LoadOptions` に `DiscardEnvValues bool` を加える。build は `--no-bake-env` の値を渡す。`DiscardEnvValues` が true でも、`Project` の `Environment` と `EnvFileVars` には、これまでどおり書かれた値を入れる。値を捨てるのは build である。`DiscardEnvValues` が true のとき、`compose` パッケージは次のとおりに扱う。
   - `environment` のマップ形式の値と、リスト形式の要素の最初の `=` より後ろを、展開しない。`--interpolate` なしの変数の記法の警告もしない。値を捨てるので、記法が結果に影響しないためである。`${VAR:?message}` のエラーも出さない。パスワードを `${PASSWORD:?...}` で必須にした compose.yml を、ビルドする環境にパスワードを置かずにビルドできるようにするためである。
   - `env_file` の値を展開せず、変数の記法の警告もしない。
-  - リスト形式の要素の名前の部分（最初の `=` より前、`=` がなければ要素全体）は、`--interpolate` を付けたときに `$` を含めばエラーにする。docker compose はリスト形式の要素を展開してから名前と値に分けるので（docker compose v5.8.1 の `docker compose config` で、`- ${P}_HOST=x` が `DB_HOST` になることを確かめた）、展開しないと名前が docker compose と一致しないためである。エラーの位置は要素、理由は `variable name "<名前>" contains "$", but environment is not interpolated with --no-bake-env` とし、build は終了コード 2 で終わる。`--interpolate` なしでは、0016 の変数の記法の警告を、名前の部分にだけ適用する。
+  - リスト形式の要素の名前の部分（最初の `=` より前、`=` がなければ要素全体）は、`--interpolate` を付けたときに `$` を含めばエラーにする。展開しないと、名前が docker compose と一致しないためである。docker compose はリスト形式の要素を展開してから名前と値に分ける（docker compose v5.8.1 の `docker compose config` で、`- ${P}_HOST=x` が `DB_HOST` になることを確かめた）。エラーの位置は要素、理由は `variable name "<名前>" contains "$", but environment is not interpolated with --no-bake-env` とし、build は終了コード 2 で終わる。`--interpolate` なしでは、0016 の変数の記法の警告を、名前の部分にだけ適用する。
   - マップ形式のキーは、0016 のとおり展開しない。docker compose もキーを展開しない（同じく `docker compose config` で確かめた）。
   - アンカーで共有したノードは、`environment` 以外の位置からたどった場合は 0016 のとおり展開する。展開した値は、`environment` の位置では捨てる。
 - `image`、`command` など、ほかの項目の展開と警告は変えない。
 - `Project.InterpolatedVars` には、捨てた値だけに現れた変数の名前を含めない。展開していないためである。
 - docs/design.md の「変数展開」と「起動時の環境変数」に、この組み合わせを書く。「起動時の環境変数」の「`--interpolate` による変数展開とは、互いに独立している」の段落は、`--no-bake-env` を付けた場合は `${MYSQL_ROOT_PASSWORD}` と書いても値を焼き込まないことを加えて書き直す。
 
-### 文書とコメント
+### 文書とコメントの更新
 
 - docs/design.md の「ホスト用 CLI」の書式に `[--no-bake-env]` を加え、オプションの説明に `--no-bake-env` を加える。
 - docs/design.md の「起動時の環境変数」に、次を書く。
@@ -165,10 +165,10 @@ compose の解析（`internal/compose/`）：
   - `svc` の `Environment` と `EnvFileVars` の値を書き換えないこと。
   - `noBakeEnv` が false の場合の結果が変わらないこと。既存の `TestServiceEnv` と build のテストは、`serviceSpec` と `servicesOf` の呼び出しに false を渡す以外は変えずに通す。
 - 結合テスト（`cmd/ocicompose/build_test.go` に `TestBuildNoBakeEnv` を加える）：`TestBuildEnvFile` と同じ構成の compose ファイルとイメージを `--no-bake-env` でビルドし、次を確かめる。値には、ほかの文字列と重ならない値（`secret-from-environment` など）を使う。
-  - `services.json` の `Env` がイメージの `ENV` だけであり、`RuntimeEnv` が設計方針の順であること。
+  - `services.json` の `Env` がイメージの `ENV` だけであり、`RuntimeEnv` が設計方針の「値を捨てる処理」の順であること。
   - 統合イメージのラベル `io.ocicompose.runtime-env.<サービス名>` が同じ順の一覧であること。
   - ビルドのログに `environment variables taken from the container at startup:` の行が出ること。
-  - compose ファイルと `env_file` に書いた値が、`spec.Marshal` で書き出した `services.json` と、統合イメージの設定ファイル（`RawConfigFile`）のどちらにも含まれないこと。tar の中のレイヤーは圧縮されているので、tar のバイト列を探しても確かめられないためである。
+  - compose ファイルと `env_file` に書いた値が、`spec.Marshal` で書き出した `services.json` と、統合イメージの設定ファイル（`RawConfigFile`）のどちらにも含まれないこと。tar のバイト列ではなくこの 2 つを調べるのは、tar の中のレイヤーが圧縮されていて、バイト列を探しても確かめられないためである。
   - `required: false` で存在しないファイルを書いても成功し、`required: true` で存在しないファイルは終了コード 2 になること。
 - 0027 を 0016 より後に実装する場合は、`--interpolate` との組み合わせを、`internal/compose` の単体テストと `cmd/ocicompose` の結合テストで確かめる。
   - `environment` の `${VAR:?message}` がエラーにならないこと、未定義の変数を警告しないこと、`env_file` の値を展開せず警告しないこと。
@@ -186,7 +186,7 @@ compose の解析（`internal/compose/`）：
 ## 完了条件
 
 - 上記の設計方針のとおりに実装され、単体テストと結合テストが `make check` で、E2E テストが `make e2e` で通る。
-- 0016 を先に実装していた場合は、「`--interpolate` との組み合わせ」も実装され、テストで確かめている。0016 が未実装の場合は、`## 解決方法` にその旨を書き、0016 の「関連 issue」の記述と矛盾しないことを確かめている。
+- 0016 を先に実装していた場合は、「`--interpolate` との組み合わせ」も実装され、テストで確かめている。0016 が未実装の場合は、`## 解決方法` に「`--interpolate` との組み合わせ」を実装していないことを書き、0016 の「関連 issue」の記述と矛盾しないことを確かめている。
 - docs/design.md の「ホスト用 CLI」の書式とオプションの説明、「起動時の環境変数」、CODEBASE.md の `e2e/` の説明が、設計方針のとおりに更新されている。
 - `spec.Service` の `Env` と `RuntimeEnv`、`serviceSpec` のコメントが、実装と一致している。
 - `make check` と `make e2e` を実行した環境（ホストの OS とアーキテクチャ、Docker の種類と版）を `## 解決方法` に書いている。
