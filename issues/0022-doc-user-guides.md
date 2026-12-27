@@ -6,7 +6,7 @@
 - Model: Opus 5.5
 - Branch: feature/doc-user-guides
 - Polished: 2026-12-20
-- Refreshed: 2026-12-04
+- Refreshed: 2026-12-27
 
 ## 前提となる issue
 
@@ -39,7 +39,11 @@ docs/design.md が「文書に明記する」「文書で案内する」とし�
 
 ## 優先度根拠
 
-利用者向けの文書は公開の前提だが、機能の実装がそろってから書くほうが正確になる。
+利用者向けの文書は、リポジトリを OSS として公開するのに要る（公開の前提である）。
+ここでいう公開は、リリース（0023）ではなくリポジトリの公開を指す。
+0021 は、リポジトリを公開したときに利用者がリポジトリの中の文書だけで使い方を知れるようにすることを目的としている。
+0023 は優先度根拠で「公開の前提だが、機能がそろうまでリリースはしない」として、公開とリリースを分けている。
+ただし、機能の実装がそろってから書くほうが正確になる。
 前提の issue がすべて完了するまで着手しない。
 
 ## 現状
@@ -68,12 +72,12 @@ examples：
 
 実装（2026-12-20 時点）：
 
-- `cmd/ocicompose/build.go` の `buildUsage` が示す `build` のオプションは、`-f`、`-t`、`--load`、`-o`、`--platform`、`--strict` である。`--pull`（0018）、`--interpolate` と `--env-file`（0016）、`--bake-binds`（0017）、`--no-bake-env`（0027）は未実装である。`buildUsage` は、開発者向けの `OCICOMPOSE_INIT_BINARY` も表示する。
+- `cmd/ocicompose/build.go` の `buildUsage` が示す `build` のオプションは、`-f`、`-t`、`--load`、`-o`、`--platform`、`--strict` である。`--pull`（0018）、`--interpolate` と `--env-file`（0016）、`--bake-binds`（0017）、`--no-bake-env`（0027）は未実装である。`buildUsage` は、オプションとは別の `Environment:` の欄に、環境変数 `OCICOMPOSE_INIT_BINARY`（埋め込んだイメージ内用バイナリの代わりに使うファイル）を表示する。イメージ内用バイナリを埋め込まずにビルドした ocicompose で `build` を実行すると、`loadInitBinary` のエラーも、`make build` でビルドするか `OCICOMPOSE_INIT_BINARY` を設定するよう案内する。docs/design.md の「ホスト用 CLI」と `envInitBinary` のコメントは、この変数を開発者向けの「隠しオプション」と呼んでいるが、使い方の表示から隠れてはいない。
 - `internal/compose/compose.go` は、未対応のキーを警告して無視し、`version`、`ports`、`networks`、`build` の警告には代わりの方法か削除してよいことを添える。たとえば `ports` には `the integrated image inherits EXPOSE from each image, so publish ports with "docker run -P" or "-p"` を添える。`profiles` も警告して無視するので、`profiles` を書いたサービスも統合イメージに入る。
 - `cmd/ocicompose-init/main.go` の `usage` は、`init`、`wait`、`run`、`exec`、`version` を示し、`exec` に `debug only; do not use for test commands` と添えている。
 - `OCICOMPOSE_USER`（0019）と runner イメージの検査（0020）は未実装である。
 - `internal/supervisor/supervisor_linux.go` の `prepare` は、起動のたびに `/run/ocicompose/ready` を消し、`writeServiceEnvs` が `/run/ocicompose/env/` を作り直す。どちらも、`docker commit` で焼き込んだイメージに前回の実行のファイルが残っている場合に備えたものである。
-- `internal/supervisor/supervisor_linux.go` の `killRemaining` は、停止の処理の期限を過ぎると `stop timeout <時間> exceeded` と、SIGKILL を送ったテストコマンドとサービスごとに `<名前>: SIGKILL` をログに出す。
+- `internal/supervisor/supervisor_linux.go` の `killRemaining` は、停止の処理の待ち時間（`OCICOMPOSE_STOP_TIMEOUT`、既定 8 秒）を過ぎると `stop timeout <時間> exceeded` と、SIGKILL を送ったテストコマンドとサービスごとに `<名前>: SIGKILL` をログに出す。
 - `internal/image/assemble.go` の `Assemble` は、runner イメージの設定を複製して統合イメージの設定を作る。サービスのイメージの `VOLUME` は統合イメージに引き継がない。runner イメージの `VOLUME` は残る。
 
 `docker commit` の挙動（moby v28.5.2 の `daemon/commit.go` のソースで確かめた）：
@@ -116,12 +120,13 @@ docs/design.md の「リポジトリの構成」にある 3 つに、統合イ�
 3. この方式の制約：全サービスがネットワーク名前空間を共有するので同じポートで待ち受けるサービスを置けないこと、`CAP_SYS_ADMIN` が要ること、テストコマンドの権限を落とす機能は隔離を保証しないこと。詳細は docs/run.md と docs/compose.md の該当の節へリンクする。
 
 - 数値（準備完了までの時間など）を載せる場合は、測った条件（イメージ、ホスト、Docker）を添える。条件が分からない数値は載せない。
+- docs/design.md の「初期状態の焼き込み」にある試作の数値（準備完了までの時間が約 8.2 秒から 1.2〜2.5 秒に縮んだ）も、docs/run.md と同じく載せない。試作が使った自作のイメージは再現できず（docs/design.md の「リポジトリの構成」）、測った条件を添えられないためである。
 
 ### docs/compose.md
 
 章立てを次のとおりにする。
 
-1. `build` の書式とオプション：`buildUsage` と同じ書式を示し、オプションを表にする（`-f`、`-t`、`--load`、`-o`、`--platform`、`--pull`、`--interpolate`、`--env-file`、`--bake-binds`、`--strict`、0027 が完了していれば `--no-bake-env`）。各オプションは、詳しく書いた節へリンクする。`OCICOMPOSE_INIT_BINARY` は書かない。開発者が手元でビルドしたイメージ内用バイナリを試すための隠しオプションであり（docs/design.md の「ホスト用 CLI」）、利用者が使うものではないためである。
+1. `build` の書式とオプション：`buildUsage` と同じ書式を示し、オプションを表にする（`-f`、`-t`、`--load`、`-o`、`--platform`、`--pull`、`--interpolate`、`--env-file`、`--bake-binds`、`--strict`、0027 が完了していれば `--no-bake-env`）。各オプションは、詳しく書いた節へリンクする。`buildUsage` の `Environment:` の欄にある環境変数 `OCICOMPOSE_INIT_BINARY` は書かない。開発者が手元でビルドしたイメージ内用バイナリを試すための変数であり（docs/design.md の「ホスト用 CLI」）、利用者が使うものではないためである。
 2. 対応する項目：キーごとに、扱いと docker compose との違いを表にする。次の違いは必ず書く。
    - `healthcheck` の `interval`、`timeout`、`start_period` を compose にもイメージの `HEALTHCHECK` にも書かない場合の値（2 秒、5 秒、0）が、Docker の既定（`interval` と `timeout` は 30 秒）と違うこと。
    - `healthcheck.retries` を compose にもイメージの `HEALTHCHECK` にも書かない場合に、Docker（3 回）と違って回数の上限を設けず、準備完了を待つ時間（`OCICOMPOSE_READY_TIMEOUT`、既定 180 秒）まで試し続けること。`retries` に引用符で囲んだ `"3"` を書くとエラーになること。
@@ -136,7 +141,7 @@ docs/design.md の「リポジトリの構成」にある 3 つに、統合イ�
    - トップレベルの `version`：削除してよい。
 4. イメージの参照と取得：`image` と `x-ocicompose.base` に書ける 3 種類の参照（`docker-daemon:`、`docker-archive:`、接頭辞なし）と、`--pull` の `missing`、`always`、`never`。アーキテクチャが一致しない場合のエラーと案内（`docker pull --platform` か `--pull always`）。
 5. `x-ocicompose`：`base`、`user`、`privileged`。`base` と `user` の詳細は docs/runner.md へリンクする。
-6. 環境変数：`environment` と `env_file` の書き方と優先順位（イメージの `ENV`、`env_file`、`environment` の順に強い）、`env_file` の書式（`format` の省略と `raw`、`required`）。値なしの変数（3 つの書き方）について、起動時のコンテナの環境変数から値を取ること、ビルドのログの行、ラベル `io.ocicompose.runtime-env.<サービス名>`。公式の mysql の `MYSQL_ROOT_PASSWORD` を値なしにして `docker run -e` で渡す例を載せる（0015 が 0022 で扱うとした例）。公式の mysql は `MYSQL_ROOT_PASSWORD` などを初回の初期化でだけ使うので、初期状態を焼き込んだイメージでは起動時に値を変えても効果がないことを書き、docs/run.md の「初期状態の焼き込み」へリンクする。0027 が完了していれば `--no-bake-env` も書く。
+6. 環境変数：`environment` と `env_file` の書き方と優先順位（イメージの `ENV`、`env_file`、`environment` の順に強い）、`env_file` の書式（`format` の省略と `raw`、`required`）。値なしの変数（`environment` のリスト形式で `=` を含まない要素、`environment` のマップ形式で値が null の要素、`env_file` のファイル中で `=` を含まない行の 3 つの書き方）について、起動時のコンテナの環境変数から値を取ること、ビルドのログの行、ラベル `io.ocicompose.runtime-env.<サービス名>`。公式の mysql の `MYSQL_ROOT_PASSWORD` を値なしにして `docker run -e` で渡す例を載せる（0015 が 0022 で扱うとした例）。公式の mysql は `MYSQL_ROOT_PASSWORD` などを初回の初期化でだけ使うので、初期状態を焼き込んだイメージでは起動時に値を変えても効果がないことを書き、docs/run.md の「初期状態の焼き込み」へリンクする。0027 が完了していれば `--no-bake-env` も書く。
 7. 変数展開：`--interpolate` と `--env-file`、書き方の表、変数を探す順序（`env_file` の値の展開の順序を含む）、未定義の変数の警告、`--interpolate` なしで変数の記法を書いた場合の警告、ビルドのログの `interpolated variables:` の行。既定で無効にした理由と、展開した値が統合イメージに平文で残ることを書く。`--interpolate` と値なしの変数が互いに独立していること（`${VAR}` はビルド時の値を焼き込み、値なしは起動時の値を使う）を書く。
 8. bind の焼き込み：`--bake-binds` の対象（短い書式でソースが `.`、`/`、`~` で始まるものと、`type: bind`）、焼き込みの規則（ソースがなければエラー、ディレクトリはイメージの中身を隠す、所有者は root、`:ro` は無視、ソケットなどは複製しない）、ビルドのログに出るソースとターゲットの組。ホストの認証情報（`~/.aws`、`~/.ssh` など）を bind した compose ファイルに `--bake-binds` を付けると、認証情報もイメージに入ることを書く。
 9. 統合イメージに残る値：利用者が意図せず値をイメージに残す経路を 1 つの表にまとめる。行は、`environment` と `env_file` に書いた値、`--interpolate` で展開した値、`--bake-binds` で焼き込んだファイル、初期状態の焼き込みで `docker run -e` に渡した値（docs/run.md へリンク）とする。列は、残る場所、ログやラベルでの確かめ方、残さない方法（値なしの変数、0027 が完了していれば `--no-bake-env`）とする。統合イメージをレジストリに push する前に確かめるよう書く。
@@ -164,7 +169,7 @@ docs/design.md の「リポジトリの構成」にある 3 つに、統合イ�
 2. テストコマンドと終了コード：`docker run` の引数がテストコマンドになること、全サービスが準備完了になってから実行すること、docs/design.md の「終了コード」の表のうち起動時に関わる行。
 3. 起動時の環境変数：`OCICOMPOSE_READY_TIMEOUT`、`OCICOMPOSE_STOP_TIMEOUT`、`OCICOMPOSE_USER` を表にする（書式、既定値、誤りのときの終了コード 2）。`OCICOMPOSE_USER` の詳細は docs/runner.md へリンクする。値なしの変数を `-e` で渡すこと、渡すべき変数を `docker image inspect` でラベルから確かめる方法、init のログ（変数の名前だけを出す）を書く。
 4. 常駐させて使う：テストコマンドを指定せずに `docker run -d` で起動し、ホストのテストから公開ポートで接続する使い方、`docker exec <コンテナ> /.ocicompose/ocicompose wait` で準備完了を待つ方法、`docker exec <コンテナ> /.ocicompose/ocicompose run -- <コマンド>` でテストコマンドと同じく権限を落としてコマンドを実行する方法。`exec` はサービスの rootfs の中で root のままケーパビリティを保って実行するデバッグ用の機能であり、テストコマンドに使わないこと。
-5. 停止：停止の処理の順序（テストコマンド、依存する側のサービスから順にサービス、待ち時間を過ぎたら SIGKILL）、`OCICOMPOSE_STOP_TIMEOUT` は `docker stop` の猶予より短くすること、Docker Desktop がデーモンの `default-stop-timeout` を 3 秒にしている場合の挙動と `docker stop -t 10`。README.md（0021）の注意は要点だけにし、詳細を docs/run.md のこの節に書く。
+5. 停止：停止の処理の順序（テストコマンド、依存する側のサービスから順にサービス、停止の処理の待ち時間を過ぎたら SIGKILL）、停止の処理の待ち時間（`OCICOMPOSE_STOP_TIMEOUT`）は `docker stop` の猶予より短くすること、Docker Desktop がデーモンの `default-stop-timeout` を 3 秒にしている場合の挙動と `docker stop -t 10`。README.md（0021）の注意は要点だけにし、詳細を docs/run.md のこの節に書く。
 6. テストコマンドの権限：`run` がケーパビリティを落とし、`no_new_privs` を立て、ユーザーを切り替えること。`x-ocicompose.privileged`。この機能はテストコマンドがサービスに意図せず干渉するのを防ぐための補助機能であり、`docker exec` で特権のままコマンドを実行できるので、悪意のあるコードを閉じ込める用途には使えないこと。
 7. 初期状態の焼き込み：次の小節で定める。
 
@@ -186,7 +191,7 @@ docker run --rm --cap-add SYS_ADMIN --security-opt apparmor=unconfined \
 ```
 
 - 動いているコンテナではなく、テストコマンドが終わって init が止まったコンテナを焼き込む。init はテストコマンドが終わるとサービスを SIGTERM で順に止めるので、DB がデータを書き終えた状態で焼き込める。動いているコンテナを `docker commit` すると、DB のファイルが書きかけの状態で入りうる。
-- 焼き込む前に、`docker run` の終了コードが 0 であることと、`docker logs seed` に `SIGKILL` の行がないことを確かめるよう書く。停止の処理の期限を過ぎてサービスを SIGKILL で止めた場合は、DB が正しく終了していないためである。
+- 焼き込む前に、`docker run` の終了コードが 0 であることと、`docker logs seed` に `SIGKILL` の行がないことを確かめるよう書く。停止の処理の待ち時間（`OCICOMPOSE_STOP_TIMEOUT`）を過ぎてサービスを SIGKILL で止めた場合は、DB が正しく終了していないためである。
 - `--change 'CMD []'` を付ける。付けないと、seed のテストコマンドが焼き込んだイメージの `CMD` になり、テストコマンドを指定せずに起動したときに seed を流し直すためである。`--change 'CMD []'` で `CMD` が空にならない場合は、確かめた別の書き方に改め、理由を `## 解決方法` に書く。
 - `-v` で bind mount したディレクトリと、runner イメージの `VOLUME` のパスは焼き込まれないこと、サービスのデータ（`/svc/<サービス名>/` の下）は焼き込まれることを書く。
 - `docker run -e` で渡した値（値なしの変数の値と `OCICOMPOSE_*` を含む）は、焼き込んだイメージの `Env` と `/run/ocicompose/env/` のファイルに平文で残り、焼き込んだイメージを起動すると `-e` を付けなくても定義されることを書く。焼き込んだイメージをレジストリに push する場合は注意が要ることも書く。
