@@ -6,11 +6,11 @@
 - Model: Opus 5.5
 - Branch: feature/investigate-compose-reuse
 - Polished: 2026-12-20
-- Refreshed: 2026-11-22
+- Refreshed: 2026-12-27
 
 ## 関連 issue
 
-- `0011`（完了 2026-11-22）: 未対応の compose 項目を警告し、`--strict` でエラーにする。検討対象 A（警告せずに無視する動作）は、0011 の警告と `--strict` の上に加える仕組みになる。
+- `0011`（完了 2026-11-22）: 未対応の compose 項目を警告し、`--strict` でエラーにする。検討対象 A（警告を出さない動作）は、0011 の警告と `--strict` の上に加える仕組みになる。
 - `0016`（open）: 変数展開。`x-ocicompose` の値も展開の対象にしている。スコープ外に「`x-ocicompose` を compose ファイルの外から渡す場合の展開。0026 で検討する」とある。変数の記法と未定義の変数の警告を加えるので、検討対象 A の対象になる警告が増える。
 - `0017`（open）: `--bake-binds`。bind 以外の `volumes` と `--bake-binds` なしの bind の警告を加えるので、検討対象 A の対象になる警告の形が変わる。
 - `0019`（open）: テストコマンドのユーザーを `docker run` 時の `OCICOMPOSE_USER` で上書きする。検討対象 B で `x-ocicompose.user` を外から渡せるようにする場合、ユーザーを決める順序に段が増える。
@@ -23,7 +23,7 @@
 docker compose ですでに使っている compose ファイルを、書き換えずに ocicompose でビルドできるようにする方法を検討し、採る方式を決める。
 検討の対象は次の 2 つである。
 
-- 検討対象 A：未対応のキーを、警告を出さずに無視する動作。
+- 検討対象 A：ビルドの警告を出さない動作。主な対象は未対応のキーの警告（0011）であり、ほかの警告をどこまで含めるかは、観点の「対象にする警告の範囲」で決める。
 - 検討対象 B：`x-ocicompose` の設定を、compose ファイルの外から渡す仕組み。
 
 結論が成果物であり、実装は結論に基づいて別の issue で行う。
@@ -34,7 +34,9 @@ docker compose ですでに使っている compose ファイルを、書き換�
 docs/design.md は、警告して無視する方式を「docker compose で使っている compose.yml をそのまま流用できるようにするため」に選んでいる。
 現在の設計では、runner イメージなどの設定を compose ファイルの `x-ocicompose` に書く必要があり、流用する compose ファイルを書き換えることになる。
 compose ファイルを書き換える必要があることは、流用という目的に直接関わる。
-ただし、0011 の警告と `x-ocicompose` を書き足す運用で当面は回避できるので、Medium とする。
+ただし、`x-ocicompose` を書き足せば、ビルドは通る。未対応のキーは 0011 により警告して無視されるので、`--strict` を付けなければビルドを止めないからである。
+また、docker compose は `x-` で始まるキーを拡張として扱うので、書き足したファイルを docker compose でも使い続けられる。
+書き換えの必要は残るが、ビルドを通すことと、同じファイルを docker compose と併用することは当面できるので、Medium とする。
 
 ## 現状
 
@@ -60,12 +62,17 @@ compose ファイルを書き換える必要があることは、流用という
 - `-f` は `flag.String` であり、既定は `compose.yml` である。`-f` を 2 回指定すると、エラーにならずに後の値だけを使う（確かめた）。
 - `-f -` は標準入力として扱わない。`build: -: cannot read file: open: no such file or directory` で終了コード 2 になる（確かめた）。
 - `compose.yaml`、`docker-compose.yml` などの既定の名前の探索、`compose.override.yml` の自動読み込み、環境変数 `COMPOSE_FILE` は、どれも実装していない。
-- 0016 のスコープ外は「`include`、`extends`、複数の compose ファイルの合成。ocicompose はこれらに対応しない（docs/design.md の「対応しない項目」）」としている。docs/design.md の「対応しない項目」には、`include`、`extends`、複数の compose ファイルの合成への言及はない。現行の実装では、トップレベルの `include` とサービスの `extends` は、未対応のキーとして警告される（確かめた）。
+- 0016 のスコープ外は、`include`（トップレベル）と `extends`（サービス）を、docs/design.md の「対応しない項目」の規則で未対応のキーとして警告して無視するとしている。複数の compose ファイルの合成は、`build` の `-f` が 1 つのファイルだけを読むのでしないとし、流用の方法は 0026 で検討するとしている。
+- docs/design.md の「対応しない項目」は、`include` と `extends` を名指ししていないが、「上に挙げた以外の項目」として警告の対象に含む。現行の実装でも、トップレベルの `include` とサービスの `extends` は、未対応のキーとして警告される（確かめた）。複数の compose ファイルの合成には、docs/design.md のどの節も触れていない。
 
 ### 警告と `--strict`（0011）
 
 - 警告は `internal/compose` の `Warning`（`File`、`Line`、`Column`、`Path`、`Reason`）であり、`Project.Warnings` に入る。
 - `(*decoder).unsupportedKey` が未対応のキーを警告する。`x-` で始まるキーは警告しない。案内は `topLevelHints`（`version`）と `serviceHints`（`ports`、`networks`、`build`）にある。
+- 未対応のキーのほかに、`internal/compose` は次の 3 つを警告する（`(*decoder).warnf` を呼ぶ箇所）。どれも docs/design.md の「対応しない項目」と「対応する項目」に書かれている。
+  - `x-ocicompose` の中の未知のキー（`(*decoder).xOcicompose`。「`x-ocicompose` の読み取り」を参照）。
+  - `depends_on` の `condition: service_completed_successfully`（`(*decoder).dependencyEntry`、`condition %q is not supported by ocicompose and the dependency is ignored; ...`）。その依存は `Service.DependsOn` に入れない。
+  - `required: false` で、依存先のサービスがファイルにない依存（`(*decoder).resolveDependencies`、`optional dependency on undefined service %q is ignored`）。その依存は `Service.DependsOn` に入れない。全サービスを読んだあとに確かめるので、`Project.Warnings` ではサービスの警告の後ろに並ぶ。
 - 対応するかどうかは、解析の各関数の `switch` が読むキーかどうかで判定する。未対応のキーの一覧は持たない。パッケージのコメントに、その理由を「compose の仕様に項目が増えたときに黙って無視するため」と書いている。
 - `reportWarnings` は、`--strict` なしでは各警告を `build: warning: <警告>` の形で書いてビルドを続ける。`--strict` ありでは、すべての警告を `build: <警告>` の形で書き、`the compose file has N warning(s), which are errors with --strict` を返して終了コード 2 で終わる。
 - 警告を個別に、または一括で抑止する手段はない。
@@ -143,9 +150,9 @@ compose ファイルを書き換える必要があることは、流用という
 - D6 `docker compose config` の出力：既定、`--no-normalize`、`--no-interpolate`、`--no-env-resolution`、`--no-path-resolution`、`--format json` とその組み合わせ、`--profile`。各出力を ocicompose の `build -f` に渡し、警告の件数と内容、`services.json` に入る値（`environment` の値、値なしの変数、`env_file`、相対パス）が、元の compose ファイルを直接渡した場合と変わるかを比べる。`services.json` の比較には、イメージ内用バイナリを埋め込んだ CLI（`make build`）と `docker-archive:` の入力を使う。Docker デーモンなしでビルドできるからである。
 - D7 確かめた環境：`docker compose version`、`go version -m` で読んだ compose-go の版、ホストの OS とアーキテクチャ。macOS の Docker Desktop で確かめられる場合は、D1 と D6 だけでも確かめ、結果が一致するかを書く。
 
-### 検討対象 A：未対応のキーを警告せずに無視する動作
+### 検討対象 A：ビルドの警告を出さない動作
 
-案を比べる前に、警告を出さずに無視する動作の必要性を、次の手順で確かめる。
+案を比べる前に、警告を出さない動作の必要性を、次の手順で確かめる。
 
 - 代表的な compose ファイルで、警告の件数と種類を数える。対象は、`examples/mysql-redis/compose.yml`、「現状」の 11 件の警告が出たファイル、D6 の `docker compose config` の出力の 3 種類とする。調査の時点で 0016 か 0017 が完了していれば、変数の記法を含むファイルと名前付きボリュームを含むファイルも加える。
 - 警告を次の 3 つに分類する。分類ごとに、警告を出さないことの是非を判断する。
@@ -169,7 +176,7 @@ compose ファイルを書き換える必要があることは、流用という
 - `--strict` との関係。抑止した警告を `--strict` でもエラーにしないのか。`--strict` と同時に指定できるのか。
 - 分類 2 の警告を抑止した場合に、docker compose との動作の差に利用者が気付けるか。
 - compose の仕様に項目が増えたときの動作。0011 が未対応のキーの一覧を持たない理由と矛盾しないか（特に A4）。
-- 対象にする警告の範囲。compose ファイルの警告だけか、0016 の変数の記法と未定義の変数の警告、0017 の `volumes` の警告、0020 の runner イメージの検査の警告を含むか。
+- 対象にする警告の範囲。未対応のキーの警告だけか、`internal/compose` のほかの警告（`x-ocicompose` の中の未知のキー、未対応の `condition`、依存先がない `required: false` の依存）、0016 の変数の記法と未定義の変数の警告、0017 の `volumes` の警告、0020 の runner イメージの検査の警告を含むか。
 - 0027 との整合。0027 は、`--no-bake-env` を付けたときに `environment` と `env_file` の値の変数の記法を警告しない方針である。値を捨てるので記法が結果に影響しないためである。結果に影響しない警告を出さないという考え方を、検討対象 A でも使うか。
 - 実装の大きさ。`Warning` に分類を持たせる必要があるか、`reportWarnings` の変更だけで済むか。
 
@@ -199,7 +206,7 @@ compose ファイルを書き換える必要があることは、流用という
 - 0027 と、ほかの build のオプションとの一貫性。「書き換えずに流用する」ための手段を、build のオプションとファイルのどちらに置くかの線引き。
 - `x-ocicompose` に項目が増えたときの拡張のしやすさ（B1 は項目ごとにオプションが増える）。
 - docker compose の利用者にとっての分かりやすさ。docker compose の `-f`、`COMPOSE_FILE`、上書き用のファイルの慣習、docker buildx bake の `-f` と `--set` との近さ。
-- B2 と B5 では、0016 のスコープ外にある、複数の compose ファイルの合成に対応しないという記述との関係。この記述が根拠にしている docs/design.md には明記がない。そのため、B2 か B5 を採る場合は、0016 のスコープ外を直し、docs/design.md に合成の規則を書く必要がある。合成を自前で実装するか、compose-go の `override` パッケージを使うかと、その依存の大きさ（compose-go は 0016 で `go.mod` に入る）。
+- B2 と B5 では、合成の実装。0016 は、`build` の `-f` が 1 つのファイルだけを読むことを理由に複数の compose ファイルの合成をしないとしているので、B2 か B5 を採る場合はその前提が変わり、0016 のスコープ外と docs/design.md の書き直しが要る（「結論の反映」を参照）。合成を自前で実装するか、compose-go の `override` パッケージを使うかと、その依存の大きさ（compose-go は 0016 で `go.mod` に入る）。
 - B6 では、D6 で確かめた `config` の出力の変化が、ocicompose の設計の前提を崩さないか。特に、既定の出力は変数を展開し、`env_file` の値を `environment` に入れる。そのため、`--interpolate` を既定で無効にした理由（ビルドを実行したシェルの環境変数を意図せず焼き込まない）と、`env_file` の値なしの行を起動時の環境変数から取る規則（0015）が、そのままでは成り立たない。
 - 実装の大きさと、テストのしやすさ。
 
@@ -220,7 +227,7 @@ compose ファイルを書き換える必要があることは、流用という
   - 検討対象 A：「対応しない項目」。オプションを加えるなら「ホスト用 CLI」の書式とオプションの説明。
   - 検討対象 B：「x-ocicompose」。外から渡す手段と優先順位を書く。オプションを加えるなら「ホスト用 CLI」。`user` を外から渡すなら「実行時にユーザーを変える」の順序。`privileged` の扱いを決めたら同じ節の理由の段落。
   - どちらか一方でも方式を変える場合は、「決定事項」の表に行を加え、「試作から変える点」に作業単位を加える。
-  - 複数の compose ファイルの合成は、B2 か B5 を採るかどうかによらず、扱いを「対応しない項目」か「x-ocicompose」に書く。0016 のスコープ外が docs/design.md にない記述を根拠にしている状態を解消するためである。
+  - 複数の compose ファイルの合成は、B2 か B5 を採るかどうかによらず、扱いを「対応しない項目」か「x-ocicompose」に書く。B2 か B5 を採る場合は、合成の規則も書く。docs/design.md は合成に触れておらず、0016 のスコープ外は、合成をしない理由を `build` の `-f` が 1 つのファイルだけを読むという実装の事実に置いているだけなので、設計としての扱いを docs/design.md に置くためである。
 - 実装が要る場合は、検討対象ごとに実装の issue を起票する（category は `add` か `change`）。issue には、この issue の `## 解決方法` を根拠として参照し、`## 関連 issue` に `0026` を書く。起票は issues-workflow の G1 に従う。
 - 関連 issue は、次のとおり更新する。事実の追随だけなら refresh、設計方針が変わるなら polish とし、polish はユーザーの承認を得る。
   - `0016`：スコープ外の「0026 で検討する」と、複数の compose ファイルの合成の記述を、結論に合わせて書き換える。外から渡した値を展開する場合は、設計方針に加える。
