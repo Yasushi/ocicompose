@@ -78,12 +78,12 @@ Apache License 2.0 の原文（2026-12-20 に `https://www.apache.org/licenses/L
 
 ## 設計方針
 
-### 共通
+### 全ファイルに共通する言語、文体、リンク、重複の方針
 
 - 文書は日本語で書く。docs/design.md の「決定事項」で、文書の言語を日本語と決めているためである。英語の概要などは加えない。
 - 文体は、このリポジトリのほかの文書（CODEBASE.md、examples の README.md）と同じく、である調にし、全角と半角の間に半角スペースを入れ、絵文字を使わない。
 - 文書の中のリンクは、リポジトリの中のファイルへの相対パスで書く。GitHub の URL を書くのは、SECURITY.md の報告先など、リポジトリの外を指す場合だけにする。
-- README.md と CONTRIBUTING.md は、ほかの文書と内容を重複させず、詳しい説明はリンクで案内する。重複させると、片方だけを直して食い違うためである。例外は README.md の「使い方」のコマンドであり、理由は README.md の節で述べる。
+- README.md と CONTRIBUTING.md は、ほかの文書と内容を重複させず、詳しい説明はリンクで案内する。重複させると、片方だけを直して食い違うためである。例外は README.md の「使い方」のコマンドであり、理由は「README.md」の節の 5 で述べる。
 
 ### LICENSE
 
@@ -96,7 +96,7 @@ Apache License 2.0 の原文（2026-12-20 に `https://www.apache.org/licenses/L
 
 main で動く機能だけを書く。
 未実装の機能（`--pull`、`--interpolate`、`--env-file`、`--bake-binds`、`OCICOMPOSE_USER`、runner イメージの検査、`--no-bake-env`）は、予定としても書かない。
-README.md は利用者がまず読む文書であり、動かないオプションを書くと、利用者がそれを試して失敗するためである。
+README.md は利用者がまず読む文書であり、動かないオプションを書くと、利用者がそのオプションを試して失敗するためである。
 予定を知りたい読者には、docs/design.md を案内する。
 
 節の順序と内容は次のとおりにする。
@@ -104,20 +104,20 @@ README.md は利用者がまず読む文書であり、動かないオプショ�
 1. `# ocicompose` と概要：compose.yml に書いた複数の OCI イメージを 1 つのイメージにまとめ、`docker run` 1 回でミドルウェア群とテストコマンドを起動するツールであること。用途はローカル環境と CI での結合テストに限り、本番環境でサービスを動かす用途は想定しないこと。docs/design.md の「目的と位置づけ」の要約にとどめる。
 2. `## 現状`：最初のリリース前であり、配布物はまだないこと。CLI のオプションと統合イメージの構造は、リリースまでに変わりうること。実装済みの変更は CHANGELOG.md の `## develop` にあること。
 3. `## 動作環境`：docs/design.md の「動作環境」の表（ホスト OS、コンテナランタイム、セキュリティモジュール）を写す。`build` が docker CLI を使うのは `--load` と `docker-daemon:` の参照だけであること。macOS では Linux コンテナを動かす環境（Docker Desktop か colima）が別に要ること。正式対応する Docker の版はリリースのときに記載すること。具体的な版は書かない（0023 で加える）。
-4. `## インストール`：ソースからビルドする手順だけを書く。`git clone`、`mise trust`、`mise install`、`mise exec -- make build` で `bin/ocicompose` ができること、それを PATH の通ったディレクトリに置くこと、`go install` ではビルドできないこと（イメージ内用バイナリを先にビルドして埋め込むため）。開発ツールの版と `make` のターゲットの説明は CODEBASE.md にリンクし、写さない。
+4. `## インストール`：ソースからビルドする手順だけを書く。`git clone`、`mise trust`、`mise install`、`mise exec -- make build` で `bin/ocicompose` ができること。`bin/ocicompose` を PATH の通ったディレクトリに置くこと。`go install` ではビルドできないこと（イメージ内用バイナリを先にビルドして埋め込むため）。開発ツールの版と `make` のターゲットの説明は CODEBASE.md にリンクし、写さない。
    - mise の github バックエンドでのインストール（`mise use github:Yasushi/ocicompose`）は書かない。0023 が pending で、GitHub Releases の成果物がまだなく、書いても動かないためである。0023 の完了時に、この節へ mise の手順を加える。
-5. `## 使い方`：`examples/mysql-redis` を最初の例にし、`examples/mysql-redis/README.md` の 3 つのコマンド（runner イメージのビルド、`ocicompose build ... --load`、`docker run ...`）を同じ文字列で載せる。`it.sh` が `IT OK` を出して終了コード 0 で終わること、`docker run` の終了コードがテストコマンドの終了コードになること、詳しい説明と自分の runner イメージへの差し替えは `examples/mysql-redis/README.md` と `examples/runner-debian/README.md` にあることを書く。`build` のオプションは列挙せず、`ocicompose build -h` を案内する。
+5. `## 使い方`：`examples/mysql-redis` を最初の例にし、`examples/mysql-redis/README.md` の 3 つのコマンド（runner イメージのビルド、`ocicompose build ... --load`、`docker run ...`）を載せる。`it.sh` が `IT OK` を出して終了コード 0 で終わることと、`docker run` の終了コードがテストコマンドの終了コードになることを書く。詳しい説明と自分の runner イメージへの差し替えは `examples/mysql-redis/README.md` と `examples/runner-debian/README.md` にあることも書く。`build` のオプションは列挙せず、`ocicompose build -h` を案内する。
    - 最初の例を `examples/mysql-redis` にする理由は、公式イメージを使う例がこれだけであり、E2E テストの `TestMySQLRedis` が同じファイルで動作を確かめているためである。
    - コマンドだけは README.md にも写す。README.md を開いた利用者が、リンクをたどらずに何をするツールかを把握できるようにするためである。写したコマンドは `examples/mysql-redis/README.md` と一字一句同じにし、片方を変えるときは両方を変える。
    - runner イメージのタグ `ocicompose-e2e/runner-debian:latest` は、README.md のために変えない。E2E テストと `compose.yml` が共有しているためである。
-6. `## 必要な起動オプション`：公式イメージを動かすには `--cap-add SYS_ADMIN` が要ること（各サービスの rootfs に `/proc` を mount するため）、AppArmor が有効なホストでは `--security-opt apparmor=unconfined` も要ること、付け忘れると init がログで付けるべきオプションを案内すること、`/proc` を使わないイメージだけなら付けなくても代替モードで動くこと。docs/design.md の「コンテナに必要な権限」に基づく。
+6. `## 必要な起動オプション`：公式イメージを動かすには `--cap-add SYS_ADMIN` が要ること（各サービスの rootfs に `/proc` を mount するため）。AppArmor が有効なホストでは `--security-opt apparmor=unconfined` も要ること。付け忘れると、init がログで付けるべきオプションを案内すること。`/proc` を使わないイメージだけなら、付けなくても代替モードで動くこと。docs/design.md の「コンテナに必要な権限」に基づく。
 7. `## 制約と注意`：次の箇条書き。
    - 全サービスがコンテナのネットワーク名前空間を共有するので、同じポートで待ち受けるサービスを 2 つ置けない。サービス名は `127.0.0.1` に解決される。
    - compose の項目のうち対応するのは一部である。対応しない項目は警告して無視し、`--strict` を付けるとエラーにする。対応範囲は docs/design.md の「compose の対応範囲」を案内する（0022 で docs/compose.md ができたら、0022 が案内先を変える）。
    - compose の変数展開（`${VAR}` など）は行わず、書いたとおりの文字列を焼き込む。0016 の完了時に、この項目を書き換える。
-   - `environment` と `env_file` の値は、統合イメージの中に平文で残る。パスワードなどを焼き込みたくない場合は、`environment` に値なしで書き（例：`- MYSQL_ROOT_PASSWORD`）、`docker run -e` で渡す。統合イメージをレジストリに push する場合は、この点に注意する。
+   - `environment` と `env_file` の値は、統合イメージの中に平文で残る。パスワードなどを焼き込みたくない場合は、`environment` に値なしで書き（例：`- MYSQL_ROOT_PASSWORD`）、`docker run -e` で渡す。統合イメージをレジストリに push する場合は、値が平文で残ることに注意する。
    - 権限を落とす機能は安全性を保証しない。詳細は SECURITY.md を案内する。
-8. `## コンテナの停止`：Docker Desktop はデーモンの `default-stop-timeout` を 3 秒に設定することがあること。この場合、`-t` を付けない `docker stop` は、init の待ち時間（既定 8 秒、`OCICOMPOSE_STOP_TIMEOUT` で変えられる）に届く前にコンテナを強制終了し、テストコマンドとサービスが SIGTERM で終わらないことがあり、終了コードは 137 になること。init の停止の処理を最後まで動かすには `docker stop -t 10` のように猶予を明示し、`-t` で猶予を延ばすときは `OCICOMPOSE_STOP_TIMEOUT` をそれより短い範囲で延ばすこと。docs/design.md の「停止」と同じ内容である。
+8. `## コンテナの停止`：Docker Desktop はデーモンの `default-stop-timeout` を 3 秒に設定することがあること。この場合、`-t` を付けない `docker stop` は、init の待ち時間（既定 8 秒、`OCICOMPOSE_STOP_TIMEOUT` で変えられる）に届く前にコンテナを強制終了すること。このとき、テストコマンドとサービスが SIGTERM で終わらないことがあり、終了コードは 137 になること。init の停止の処理を最後まで動かすには、`docker stop -t 10` のように猶予を明示すること。`-t` で猶予を延ばすときは、`OCICOMPOSE_STOP_TIMEOUT` を `-t` の値より短い範囲で延ばすこと。docs/design.md の「停止」と同じ内容である。
 9. `## 文書`：docs/design.md（設計書。未実装の機能を含むので、実装済みかは CHANGELOG.md で確かめるよう添える）、examples の 2 つの README.md、CONTRIBUTING.md、SECURITY.md、CHANGELOG.md へのリンク。docs/background.md、docs/compose.md、docs/runner.md、docs/run.md へのリンクは 0022 で加える。
 10. `## ライセンス`：Apache License 2.0 であることと LICENSE へのリンク。
 
@@ -139,7 +139,7 @@ CODEBASE.md、AGENTS.md、issues/ との役割分担は次のとおりにする�
 3. `## コードの規約`：コメントは日本語で、十分に書くこと。ログメッセージは英語、テストのログメッセージは日本語にすること。テストはコメントを重視すること。モックとスタブを使わないこと。終了コードとディレクトリの構成は CODEBASE.md に従うこと。これらは AGENTS.md の箇条書きのうち、人の貢献者にも当てはまるものである。AGENTS.md にはリンクしない。エージェント向けのブランチの指示などを含み、外部の貢献者には当てはまらないためである。
 4. `## テスト`：単体テストと静的解析は `make check` で行い、すべてのプルリクエストで通すこと。`cmd/ocicompose-init`、`internal/supervisor`、`internal/runner`、`internal/spec`、`examples/`、`e2e/` を変える場合は、Docker の動く手元で `make e2e` も通すこと。E2E テストの前提は CODEBASE.md の「E2E テストの実行」へリンクする。
 5. `## 変更履歴`：利用者から見える変更は、CHANGELOG.md の `## develop` に、`ADD`、`UPDATE`、`CHANGE`、`FIX` のどれかで書くこと。分類の定義は CODEBASE.md の「変更履歴」へリンクする。
-6. `## プルリクエスト`：`main` に向けて作ること。1 つのプルリクエストには 1 つの変更だけを入れること。説明には、変更の理由と、`make check` と（必要なら）`make e2e` を実行した環境（ホストの OS とアーキテクチャ、Docker の種類と版）を書くこと。現時点では CI がないので、検証は手元の結果で判断すること（0001 で CI を加えたら、0001 がこの記述を変える）。マージは squash merge で行い、マージ後のコミットメッセージは保守者が付けるので、個々のコミットメッセージの形式は問わないこと。
+6. `## プルリクエスト`：`main` に向けて作ること。1 つのプルリクエストには 1 つの変更だけを入れること。説明には、変更の理由と、`make check` と（必要なら）`make e2e` を実行した環境（ホストの OS とアーキテクチャ、Docker の種類と版）を書くこと。現時点では CI がないので、検証は手元の結果で判断すること（0001 で CI を加えたら、0001 がこの記述を変える）。マージは squash merge で行うこと。マージ後のコミットメッセージは保守者が付けるので、個々のコミットメッセージの形式は問わないこと。
 7. `## issues ディレクトリ`：issues/ は保守者の課題管理であり、1 課題 1 ファイルで、状態をディレクトリ（`issues/`、`closed/`、`pending/`）で表すこと。外部の貢献者がここにファイルを作る必要はないこと。GitHub の issue から保守者が転記し、報告者を `Reporter:` に記録すること。issues-workflow スキルはリポジトリにないので、名前を出さずに要点だけを書く。
 8. `## ライセンス`：貢献したものは、Apache License 2.0 の第 5 条により同じライセンスで提供されること。CLA と DCO の署名は求めない。第 5 条で受け入れの条件が定まっており、署名の確認の手間を貢献者に課す理由がないためである。
 
@@ -158,7 +158,7 @@ docs/design.md で決めたのはリポジトリの文書の言語であり、�
    - 信頼できないイメージや、信頼できないコードを含むテストを、統合イメージで動かさない。
    - `environment` と `env_file` の値は統合イメージに平文で残る。
 2. `## 通常の不具合として扱うもの`：権限を落とす処理が仕様どおりに働かない不具合は、脆弱性ではなく通常の不具合として、公開の issue で受け付けること。
-3. `## 脆弱性として扱うもの`：1 の範囲の外で、ocicompose の利用者に想定外の影響を与えるものを対象にする。例として、ホストで動く `build` が、イメージや compose ファイルの内容によって作業ディレクトリの外に書き込む、または compose ファイルが指していないホストのファイルを読み込む、という問題を挙げる。
+3. `## 脆弱性として扱うもの`：「安全性を保証しない範囲」の外で、ocicompose の利用者に想定外の影響を与えるものを対象にする。例として、ホストで動く `build` が、イメージや compose ファイルの内容によって作業ディレクトリの外に書き込む、または compose ファイルが指していないホストのファイルを読み込む、という問題を挙げる。
 4. `## 報告の方法`：Q1 の回答に従う。
 5. `## 対象の版`：最新のリリースだけを対象にし、古いリリースへの修正の適用はしないこと。リリース前は `main` を対象にすること。リリース用のブランチを持たない（CODEBASE.md の「ブランチと issue」）ためである。
 
@@ -202,7 +202,7 @@ docs/design.md で決めたのはリポジトリの文書の言語であり、�
 
 - CHANGELOG.md の `## develop` の `ADD` に 1 項目を加える（文言は完了条件）。ライセンスの付与は利用者に関わる変更であり、最初のリリースの変更点に含めるためである。
 - CODEBASE.md の「コードの配置」の表に、`.github/ISSUE_TEMPLATE/` の行（issue forms の不具合報告と機能要望）を加える。表がディレクトリの一覧であるためである。ルートの文書（LICENSE など）は表に加えない。
-- docs/design.md は変えない。「OSS としての付帯ファイル」の表の内容と一致させて作るためである。インストールの節に mise の手順がないことは 0023 の完了までの一時的な状態であり、設計は変わらない。
+- docs/design.md は変えない。付帯ファイルを「OSS としての付帯ファイル」の表の内容と一致させて作るためである。README.md のインストールの節に mise の手順がないことは 0023 の完了までの一時的な状態であり、設計は変わらない。
 
 ## 変更対象
 
