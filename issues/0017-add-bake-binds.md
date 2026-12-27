@@ -14,7 +14,7 @@
 - `0005`（完了 2026-11-18）: build にオプションを加えるため。
 - `0006`（完了 2026-11-20）: `rootfs.Resolve` のシンボリックリンクの解決の規則を、イメージの中でターゲットを解決するのに使うため。
 - `0009`（完了 2026-11-22）: 焼き込んだ初期化スクリプトの実行を E2E テストで確かめるため。
-- `0011`（完了 2026-11-22）: `volumes` の警告を、bind 以外のもの、`--bake-binds` なしの bind、焼き込みで無視する指定に分けるため。
+- `0011`（完了 2026-11-22）: 0011 が加えた警告の仕組みを使うため。要素ごとの警告は `decoder.warnf` で作り、長い書式の未知のキーは `unsupportedKey` で警告する。警告の位置は `compose.Warning` の `File`、`Line`、`Column`、`Path` で表す。ソースの走査の警告も `compose.Warning` として `reportWarnings` に渡すので、`--strict` では、0011 が定めたとおりイメージを取得する前に終了コード 2 で終わる。0011 は `volumes` をほかの未対応のキーと同じく 1 つの警告にしており、それを要素ごとの警告に分けるのはこの issue である。
 
 ## 関連 issue
 
@@ -25,7 +25,8 @@
 
 ## 目的
 
-docs/design.md の「bind の焼き込み」に従い、`--bake-binds` を付けたときに、ホストのファイルやディレクトリを bind する `volumes` をサービスの rootfs に複製する。
+docs/design.md の「bind の焼き込み」に従い、`--bake-binds` を付けたときに、ホストのファイルやディレクトリを bind する `volumes` を、ビルド時にサービスの rootfs へ複製する。
+この issue では、docs/design.md にならい、この処理を「焼き込み」と呼ぶ。
 公式の mysql の `/docker-entrypoint-initdb.d` のような bind を、compose.yml を書き換えずに使えるようにする。
 あわせて、0011 が `volumes` を 1 つの未対応のキーとして警告している箇所を、要素ごとの警告に分ける。
 
@@ -112,7 +113,7 @@ compose-go v2.16.2 の実装（ソースで確かめた）：
   - `target` は必須の空でない文字列である。なければ `target is required` のエラーにする。
   - `type: bind` で `source` がないか空文字列なら、`source is required for a bind mount` のエラーにする。docker compose もエラーにするためである。
   - `read_only` は `optionalBool` で読む。`"true"` のような文字列は、`healthcheck.disable` などと同じくエラーにする。
-  - `type: bind` の `bind` のマップは、`propagation`、`create_host_path`、`selinux`、`recursive` を読んで捨てる。いずれも mount のふるまいの指定で、複製には意味を持たないためである。`create_host_path` が true でも、ソースがなければエラーにする（docs/design.md のとおり）。`consistency` も同じ理由で読んで捨てる。
+  - `type: bind` の `bind` のマップは、`propagation`、`create_host_path`、`selinux`、`recursive` を読んで捨てる。いずれも mount のふるまいの指定で、焼き込みには意味を持たないためである。`create_host_path` が true でも、ソースがなければエラーにする（docs/design.md のとおり）。`consistency` も同じ理由で読んで捨てる。
   - `type: bind` の `volume`、`tmpfs`、`image` のマップは、bind では意味がないので `unsupportedKey` で警告する。
   - そのほかのキーは `unsupportedKey` で警告する。`x-` で始まるキーは警告しない。
 - 同じターゲットの要素が複数あれば、docker compose と同じく最後の要素だけを残し、前の要素を捨てる。ターゲットは `/` で始まる場合だけ `path.Clean` してから比べる。
@@ -141,7 +142,7 @@ compose-go v2.16.2 の実装（ソースで確かめた）：
 | `--bake-binds` でターゲットが `/etc/hosts` か `/etc/resolv.conf` | `bind target %q is rewritten by ocicompose at startup, so the bind is ignored` |
 
 - 警告の位置は、短い書式では要素の値、長い書式では要素のマップ、`read_only` の警告では `read_only` のキーである。キーの位置は `services.<名前>.volumes[<添字>]` か、その下のキーである。
-- 短い書式の指定のうち、`rw`、`nocopy`、伝播（`shared`、`rshared`、`slave`、`rslave`、`private`、`rprivate`）、SELinux（`z`、`Z`）、整合性（`cached`、`delegated`、`consistent`）は警告しない。複製には意味を持たず、効かないことを知らせる必要がないためである。docker compose が黙って捨てるそれ以外の指定は、書き損じとみなして警告する。
+- 短い書式の指定のうち、`rw`、`nocopy`、伝播（`shared`、`rshared`、`slave`、`rslave`、`private`、`rprivate`）、SELinux（`z`、`Z`）、整合性（`cached`、`delegated`、`consistent`）は警告しない。焼き込みには意味を持たず、効かないことを知らせる必要がないためである。docker compose が黙って捨てるそれ以外の指定は、書き損じとみなして警告する。
 - `/proc` などと `/etc/hosts` などの判定は、compose ファイルに書いたターゲットを `path.Clean` したもので行う。イメージの中でシンボリックリンクを解決した結果では判定しない。
 - 警告した bind は `Service.Binds` に入れない。
 - トップレベルの `volumes` は、これまでどおり未対応のキーとして警告する。
@@ -181,7 +182,9 @@ compose パッケージの API：
 - 種類の名前は `socket`、`named pipe`、`device`、`irregular file` とする。
 - これらの警告は、build が `compose.Warning`（`File` は compose ファイルのパス、位置は要素の位置、`Path` は `KeyPath`）として作る。`Project.Warnings` のあとに、サービス名の昇順、`Binds` の順、走査の順に並べて `reportWarnings` に渡す。
   - `--strict` ではエラーになり、イメージを取得する前に終了コード 2 で終わる。走査をイメージの取得の前に行うのは、`--strict` の判定をイメージの取得の前に行うという docs/design.md の規則を、これらの警告にも当てはめるためである。
-- 走査の途中でディレクトリを読めない場合は、`service %s: read bind source %s: %v` のエラーにして終了コード 1 で終える。compose ファイルの誤りではなく、ホストの状態による失敗だからである。
+- 走査が失敗した場合は、`service %s: read bind source %s: %v` のエラーにして終了コード 1 で終える。走査の `os.Stat` と `filepath.EvalSymlinks` の失敗、`WalkDir` がたどる途中のディレクトリの読み込みと項目の情報の取得の失敗がこれに当たる。
+  - 「ソースのパスの解決」の `os.Stat` の失敗（存在しない、調べられない）との境界は、失敗した処理で決まる。`Load` の `os.Stat` はソースのパスそのもの（シンボリックリンクならリンクの先）を調べるだけで、その失敗は `Load` の `*Error` として終了コード 2 になる。`env_file` を読めない場合と同じである。走査は `Load` の `os.Stat` が成功したあとに行うので、走査の失敗は、ソースのパスではなくディレクトリの中身を読めないことによる。たとえば、読み取りの権限のないディレクトリは、`Load` の `os.Stat` は通り、走査で終了コード 1 になる。
+  - 走査の失敗を終了コード 1 にするのは、compose ファイルに書いたソースのパスは `Load` で確かめ終えており、失敗の原因が compose ファイルの誤りではなく、ホストのファイルの状態にあるためである。
 
 ### 焼き込みのレイヤー（internal/image）
 
@@ -209,7 +212,8 @@ build の `servicesOf` は、`Flatten` のあとに、焼き込む bind があ�
 | ターゲットがサービスの rootfs の `/` に解決される | `service %s: cannot bake %s into %s: the target resolves to "/"` |
 | たどるリンクが 40 個を超えた | `service %s: cannot bake %s into %s: too many levels of symbolic links` |
 
-- 2 つ目の `%s` はホストのパス、3 つ目は compose ファイルに書いたターゲットである。解決したターゲットが書いたものと異なれば、ターゲットのあとに ` (resolved to %s)` を加える。衝突の相手が先に処理した bind の項目なら、メッセージの末尾に `; it comes from bind source %s` を加える。
+- 1 つ目の `%s` はサービス名、2 つ目はホストのパス、3 つ目は compose ファイルに書いたターゲットである。解決したターゲットが書いたものと異なれば、3 つ目の `%s` の直後（`: ` の前）に ` (resolved to %s)` を加える。衝突の相手が先に処理した bind の項目なら、メッセージの末尾に `; it comes from bind source %s` を加える。
+- 1 行目の 4 つ目の `%s` は、ディレクトリでない祖先の、サービスの rootfs の中のパスである。「ターゲットの解決」は、要素ごとにシンボリックリンクかどうかだけを見て、ファイルの下の要素は存在しない要素として続けるので、祖先がディレクトリでなくてもターゲットは最後まで解決される。判定は解決したターゲットの祖先について行うので、4 つ目の `%s` は解決したターゲットの途中までと一致する。` (resolved to %s)` を加えない場合は、書いたターゲットの途中までと一致する。たとえば、イメージの `/var/run` が `/run` へのリンクで `/run/x` がファイルなら、ターゲット `/var/run/x/y` のエラーは `service probe: cannot bake /home/u/app/y into /var/run/x/y (resolved to /run/x/y): /run/x is not a directory` になる。
 
 重なるターゲット：
 
@@ -257,7 +261,7 @@ build の `servicesOf` は、`Flatten` のあとに、焼き込む bind があ�
 ### エラーごとの終了コード
 
 - 2：`Parse` のエラー（書き方の誤り、`--bake-binds` でのターゲットと Windows のパスのエラー）、`Load` のソースのエラー（存在しない、調べられない、`~` を展開できない）、`--strict` で警告がある場合。いずれもイメージを取得する前に起きる。
-- 1：ソースの走査の読み込みの失敗、イメージや先の bind との衝突、焼き込みの途中でソースが変わった場合、レイヤーを書けない場合。
+- 1：ソースの走査の失敗（ソースのパスを `Load` で確かめたあとの、ディレクトリの中身の読み込みの失敗）、イメージや先の bind との衝突、焼き込みの途中でソースが変わった場合、レイヤーを書けない場合。
 
 ### `--interpolate` との関係
 
@@ -283,7 +287,7 @@ build の `servicesOf` は、`Flatten` のあとに、焼き込む bind があ�
   - `/proc`、`/dev`、`/sys` の下と、`/etc/hosts`、`/etc/resolv.conf` へのターゲットを警告して無視すること。
   - 特殊なファイルの警告が `--strict` でエラーになること。
   - ビルドのログの形式。
-- docs/design.md の「対応しない項目」に、短い書式の指定のうち複製に意味を持たないもの（`rw`、伝播、SELinux、整合性、`nocopy`）は警告しないことを書く。
+- docs/design.md の「対応しない項目」に、短い書式の指定のうち焼き込みに意味を持たないもの（`rw`、伝播、SELinux、整合性、`nocopy`）は警告しないことを書く。
 - CODEBASE.md の `cmd/ocicompose/` の説明で、`--bake-binds` を未実装の一覧から除く。`internal/compose/` の説明に bind のソースのパスの解決を、`internal/image/` の説明に bind のソースの走査と焼き込みのレイヤーを、`e2e/` の説明に `bake-binds/` を加える。
 - `internal/compose` のパッケージのコメントに、`Load` が bind のソースのパスを解決することを書き足す。
 
@@ -356,7 +360,7 @@ E2E テスト（`make e2e`）：
 - docs/design.md の「bind の焼き込み」と「対応しない項目」、CODEBASE.md、`internal/compose` のパッケージのコメント、`image.Assemble` のコメントが、設計方針のとおりに更新されている。
 - `make check` と `make e2e` を実行した環境（ホストの OS とアーキテクチャ、Docker の種類と版）を `## 解決方法` に書いている。
 - CHANGELOG.md の `## develop` に次を記載している。
-  - `ADD`：`build` に `--bake-binds` を加えた。ホストのファイルやディレクトリを bind する `volumes`（短い書式でソースが `.`、`/`、`~` で始まるものと、長い書式の `type: bind`）を、サービスごとに 1 枚のレイヤーにしてサービスの rootfs に複製する。ターゲットはイメージの中でシンボリックリンクを解決して決め、ディレクトリには opaque whiteout を置く。所有者は root、更新時刻は固定値にする。存在しないソースはエラーにし、ソケットなどは警告して複製しない。焼き込んだソースとターゲットをビルドのログに出す。
+  - `ADD`：`build` に `--bake-binds` を加えた。ホストのファイルやディレクトリを bind する `volumes`（短い書式でソースが `.`、`/`、`~` で始まるものと、長い書式の `type: bind`）を、サービスごとに 1 枚のレイヤーにしてサービスの rootfs に焼き込む。ターゲットはイメージの中でシンボリックリンクを解決して決め、ディレクトリには opaque whiteout を置く。所有者は root、更新時刻は固定値にする。存在しないソースはエラーにし、ソケットなどは警告して焼き込まない。焼き込んだソースとターゲットをビルドのログに出す。
   - `UPDATE`：サービスの `volumes` の警告を、名前付きボリュームなどの bind 以外のもの、`--bake-binds` なしの bind、焼き込みで無視する `:ro` と `read_only` に分けた。
 
 ## 解決方法
