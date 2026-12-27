@@ -33,7 +33,8 @@ docker compose ですでに使っている compose ファイルを、書き換�
 
 docs/design.md は、警告して無視する方式を「docker compose で使っている compose.yml をそのまま流用できるようにするため」に選んでいる。
 現在の設計では、runner イメージなどの設定を compose ファイルの `x-ocicompose` に書く必要があり、流用する compose ファイルを書き換えることになる。
-この点は流用という目的に直接関わるが、0011 の警告と `x-ocicompose` を書き足す運用で当面は回避できるので、Medium とする。
+compose ファイルを書き換える必要があることは、流用という目的に直接関わる。
+ただし、0011 の警告と `x-ocicompose` を書き足す運用で当面は回避できるので、Medium とする。
 
 ## 現状
 
@@ -41,7 +42,7 @@ docs/design.md は、警告して無視する方式を「docker compose で使�
 
 - `x-ocicompose` は compose ファイルのトップレベルからだけ読む。`(*decoder).project` が `services` と `x-ocicompose` の 2 つのキーを読み、`x-ocicompose` を `(*decoder).xOcicompose` に渡す。
 - 解析の結果は `Project.X`（`XOcicompose` 型）に入る。フィールドは `Base`、`User`、`Privileged` の 3 つである。
-- `base` と `user` は `(*decoder).optionalString` で読む。null は空文字列になる。`optionalString` は書いたかどうかを `ok` で返すが、`xOcicompose` はそれを捨てる。そのため、`base` を書かない場合、`base: null` と書いた場合、`base: ""` と書いた場合を区別しない。
+- `base` と `user` は `(*decoder).optionalString` で読む。null は空文字列になる。`optionalString` は書いたかどうかを `ok` で返すが、`xOcicompose` はその `ok` を捨てる。そのため、`base` を書かない場合、`base: null` と書いた場合、`base: ""` と書いた場合を区別しない。
 - `privileged` は `(*decoder).optionalBool` で読む。引用符なしの `true` と `false`（大文字と小文字の変化を含む）だけを受け付け、null は false になる。
 - `x-ocicompose` の中の未知のキーは、`x-` で始まるものも含めて、`unknown key %q in x-ocicompose is ignored` で警告する。
 - `compose.Load(path string)` と `compose.Parse(data []byte, filename string)` は、1 つの compose ファイルだけを扱う。ほかのファイルや環境変数から `x-ocicompose` の値を受け取る口はない。
@@ -74,11 +75,12 @@ docs/design.md は、警告して無視する方式を「docker compose で使�
 
 - docs/design.md の「bind の焼き込み」は、`--bake-binds` を `x-ocicompose` の設定にせずコマンドラインのオプションにした理由を、「`--interpolate` と同じく、ホストのものをイメージに取り込むかどうかをビルドのたびに明示させるため」としている。
 - 0027 の `--no-bake-env` も build のオプションであり、名前を `--bake-binds` と対にしている。
-- docs/design.md の「実行時にユーザーを変える」は、ユーザーを `OCICOMPOSE_USER`、`x-ocicompose.user`、runner イメージの `USER`、root の順で決める（0019）。`x-ocicompose.privileged` は `OCICOMPOSE_USER` で上書きできない。理由は「ケーパビリティを残すかどうかはビルド時に決める設定であり、実行時の環境変数で緩められるようにすると、ビルド時の設定の意味がなくなるから」である。この理由が対象にしているのは `docker run` 時の上書きであり、ビルド時に compose ファイル以外から渡すことには触れていない。
+- docs/design.md の「実行時にユーザーを変える」は、ユーザーを `OCICOMPOSE_USER`、`x-ocicompose.user`、runner イメージの `USER`、root の順で決める（0019）。
+  同じ節で、`x-ocicompose.privileged` は `OCICOMPOSE_USER` で上書きできないとしている。理由は「ケーパビリティを残すかどうかはビルド時に決める設定であり、実行時の環境変数で緩められるようにすると、ビルド時の設定の意味がなくなるから」である。この理由が対象にしているのは `docker run` 時の上書きであり、ビルド時に compose ファイル以外から渡すことには触れていない。
 - `privileged` の値は `services.json` の `runner.privileged` にだけ残る。統合イメージのラベル（`io.ocicompose.services`、`io.ocicompose.version`、`io.ocicompose.runtime-env.<サービス名>`）には含まれない。
 - docs/design.md の「変数展開」と 0016 は、`x-ocicompose` の値も展開の対象にする。0016 は `x-ocicompose.privileged` を展開後に真偽値へ変換しない。
 
-### docker compose の挙動（この環境で確かめた事実）
+### この環境での docker compose の挙動
 
 確かめた環境は次のとおりである。
 
@@ -92,7 +94,7 @@ docs/design.md は、警告して無視する方式を「docker compose で使�
 - 複数の `-f` で `x-ocicompose` を書いた場合、マップはキーごとに合成される。`base` と `user` を書いたファイルに、`privileged: true` だけを書いたファイルを重ねると、3 つのキーがすべて残る。同じキーは後のファイルの値になる。
 - 後のファイルに `base: null` と書いても、前のファイルの値が残る。キーを消すには `!reset` を、マップ全体を置き換えるには `!override` を使う。
 - `x-` で始まるキーのリストは、重複を除いて連結される（`[a, b]` に `[b, c]` を重ねると `[a, b, c]`）。
-- compose-go v2.17.0 の `override/merge.go` の `MergeYaml` は、`x-` で始まるキーに特別な規則を持たない。マップは再帰的に合成し、リストは `appendWithoutDuplicates` で連結し、スカラーは後の値で置き換え、後の値が nil なら前の値を残す。上の観察と一致する。
+- compose-go v2.17.0 の `override/merge.go` の `MergeYaml` は、`x-` で始まるキーに特別な規則を持たない。マップは再帰的に合成し、リストは `appendWithoutDuplicates` で連結し、スカラーは後の値で置き換え、後の値が nil なら前の値を残す。この規則は、上の 3 項目の観察と一致する。
 - `x-ocicompose` だけを書いたファイル（`services` なし）も、`-f` で単独でも重ねても受け付ける。単独で渡すと `services: {}` として出力する。
 - 別のディレクトリに置いた上書き用のファイルの中の相対パス（`env_file`）は、そのファイルのディレクトリではなく、最初の `-f` のファイルのディレクトリを起点に解決された。
 - `-f` を指定しなければ、環境変数 `COMPOSE_FILE` のファイルを読む。区切りは既定で `:`（`os.PathListSeparator`）であり、`COMPOSE_PATH_SEPARATOR` で変えられる。`COMPOSE_FILE` は `.env` に書いても効く。`-f` を指定すると `COMPOSE_FILE` は使わない。
@@ -120,7 +122,7 @@ docs/design.md は、警告して無視する方式を「docker compose で使�
 
 調査は次の 4 段で進める。
 
-1. docker compose の挙動を確かめる。「現状」で確かめた事実も、`## 解決方法` に再現できる形（ファイル、コマンド、出力）で残すために、調査の時点の環境で実行し直す。
+1. docker compose の挙動を確かめる。「現状」で確かめた事実も、調査の時点の環境で実行し直す。`## 解決方法` に再現できる形（ファイル、コマンド、出力）で残すためである。
 2. 検討対象 A と B のそれぞれについて、下に挙げる案を、下に挙げる観点で比べる。比べた結果は案と観点の表にし、各欄に評価と一行の理由を書く。
 3. 検討対象ごとに採る方式を 1 つ決め、採らなかった案とその理由を書く。複数の案を組み合わせてもよい。結論は「現状のまま変えない」でもよく、その場合も比べた結果と理由を書く。
 4. 結論をユーザーに示して承認を得たあと、docs/design.md と後続の issue に反映する（「結論の反映」を参照）。
@@ -143,9 +145,7 @@ docs/design.md は、警告して無視する方式を「docker compose で使�
 
 ### 検討対象 A：未対応のキーを警告せずに無視する動作
 
-最初に必要性を確かめ、そのあとで案を比べる。
-
-必要性は、次の手順で確かめる。
+案を比べる前に、警告を出さずに無視する動作の必要性を、次の手順で確かめる。
 
 - 代表的な compose ファイルで、警告の件数と種類を数える。対象は、`examples/mysql-redis/compose.yml`、「現状」の 11 件の警告が出たファイル、D6 の `docker compose config` の出力の 3 種類とする。調査の時点で 0016 か 0017 が完了していれば、変数の記法を含むファイルと名前付きボリュームを含むファイルも加える。
 - 警告を次の 3 つに分類する。分類ごとに、警告を出さないことの是非を判断する。
@@ -199,11 +199,11 @@ docs/design.md は、警告して無視する方式を「docker compose で使�
 - 0027 と、ほかの build のオプションとの一貫性。「書き換えずに流用する」ための手段を、build のオプションとファイルのどちらに置くかの線引き。
 - `x-ocicompose` に項目が増えたときの拡張のしやすさ（B1 は項目ごとにオプションが増える）。
 - docker compose の利用者にとっての分かりやすさ。docker compose の `-f`、`COMPOSE_FILE`、上書き用のファイルの慣習、docker buildx bake の `-f` と `--set` との近さ。
-- B2 と B5 では、0016 のスコープ外にある「複数の compose ファイルの合成に対応しない」との関係。docs/design.md には明記がないので、採る場合は 0016 のスコープ外を直し、docs/design.md に合成の規則を書く必要がある。合成を自前で実装するか、compose-go の `override` パッケージを使うかと、その依存の大きさ（compose-go は 0016 で `go.mod` に入る）。
+- B2 と B5 では、0016 のスコープ外にある、複数の compose ファイルの合成に対応しないという記述との関係。この記述が根拠にしている docs/design.md には明記がない。そのため、B2 か B5 を採る場合は、0016 のスコープ外を直し、docs/design.md に合成の規則を書く必要がある。合成を自前で実装するか、compose-go の `override` パッケージを使うかと、その依存の大きさ（compose-go は 0016 で `go.mod` に入る）。
 - B6 では、D6 で確かめた `config` の出力の変化が、ocicompose の設計の前提を崩さないか。特に、既定の出力は変数を展開し、`env_file` の値を `environment` に入れる。そのため、`--interpolate` を既定で無効にした理由（ビルドを実行したシェルの環境変数を意図せず焼き込まない）と、`env_file` の値なしの行を起動時の環境変数から取る規則（0015）が、そのままでは成り立たない。
 - 実装の大きさと、テストのしやすさ。
 
-### 結論の書き方
+### `## 解決方法` の構成
 
 `## 解決方法` は次の構成にする。
 
