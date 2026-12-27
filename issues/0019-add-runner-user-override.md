@@ -6,7 +6,7 @@
 - Model: Opus 5.5
 - Branch: feature/add-runner-user-override
 - Polished: 2026-12-20
-- Refreshed: 2026-11-20
+- Refreshed: 2026-12-27
 
 ## 前提となる issue
 
@@ -18,8 +18,8 @@
 
 ## 関連 issue
 
-- `0016`（open）: `--interpolate`。`x-ocicompose.user` に `${UID}` などと書けば、ビルド時の値を焼き込める。`OCICOMPOSE_USER` は起動時の値であり、両者は互いに独立している。
-- `0020`（open）: runner イメージの要件の検査。`x-ocicompose.user` の名前はビルド時に検査するが、`OCICOMPOSE_USER` は起動時の値なので検査の対象にならない。
+- `0016`（open）: `--interpolate`。`x-ocicompose.user` に `${UID}` などと書けば、ビルド時の値を焼き込める。展開はビルド時に終わり、結果は `services.json` の `runner.user` に入る（0016 の「compose ファイルの値の展開」と「テスト方針」）。`OCICOMPOSE_USER` は init が起動時に読むコンテナの環境変数であり、展開の対象にならない。init は `runner.user` が展開した値かどうかを区別しないので、0016 の `--interpolate` による `x-ocicompose.user` の展開と、この issue の `OCICOMPOSE_USER` による上書きは互いに独立しており、どちらの issue も他方の実装を前提にしない。
+- `0020`（open）: runner イメージの要件の検査。現状の build はユーザーを検査しない（「現状」を参照）。0020 を実装すると、build はビルド時に決まるユーザー（`x-ocicompose.user`、なければ runner イメージの `USER`）を runner イメージの `/etc/passwd` と `/etc/group` で解決できるかを検査する。`OCICOMPOSE_USER` は起動時の値なので 0020 の検査の対象にならず、この issue の init が起動時に解決して検査する。
 - `0022`（open）: 利用者向けの文書。docs/runner.md に `OCICOMPOSE_USER` の使い方を書く。
 - `0026`（open）: compose ファイルの流用方法の検討。`x-ocicompose.user` を compose ファイルの外から渡す仕組みと、役割が重なる。
 
@@ -41,14 +41,14 @@ macOS の Docker Desktop と colima では、ファイル共有の仕組みが�
 build（`cmd/ocicompose/build.go`）：
 
 - `build` は、`services.json` の `runner` を `spec.Runner{User: cmp.Or(project.X.User, runnerCfg.Config.User), Privileged: project.X.Privileged}` とする。`x-ocicompose.user` があればそれを、なければ runner イメージの `USER` を使う。どちらから来た値かは記録しない。
-- `x-ocicompose.user` は、`internal/compose/compose.go` の `decoder` が `optionalString` で文字列として読むだけで、書式も名前の有無も検査しない（名前の検査は 0020）。
+- `x-ocicompose.user` は、`internal/compose/compose.go` の `decoder` が `optionalString` で文字列として読むだけで、書式も名前の有無も検査しない（ビルド時の検査は 0020 で入る）。
 - `internal/image/assemble.go` は、統合イメージの `USER` を空にし、`services.json` を 0644 で置く。そのため `docker exec` のプロセスは、`-u` を付けなければ root で、コンテナのケーパビリティを持って動く。
 
 `internal/spec`：
 
 - `spec.Runner` は `User`（`json:"user,omitempty"`。コメントは「空なら root で、ケーパビリティは落とす」）と `Privileged` を持つ。
 - 実行時のパスは `RunDir`（`/run/ocicompose`）、`ReadyPath`、`EnvDir`（`/run/ocicompose/env`）を定義している。
-- `internal/spec/env.go` の `ServiceEnv`、`WriteServiceEnv`、`LoadServiceEnv` が、init が書いて `exec` が読む実行時のファイルの先例である。書き出しは `O_EXCL` で新しく作り、読み込みは `json.RejectUnknownMembers(true)` で未知のキーを拒否し、ファイルがなければ `fs.ErrNotExist` を包んだエラーを返す。
+- `internal/spec/env.go` の `ServiceEnv`、`WriteServiceEnv`、`LoadServiceEnv` が、init が書いてイメージ内用バイナリのサブコマンドが読む実行時のファイルの先例である。init は `prepare`（`supervisor_linux.go`）から呼ぶ `writeServiceEnvs` で書き、`exec` サブコマンド（`internal/runner/runner.go` の `Exec`）が `LoadServiceEnv` で読む。`run` サブコマンドはこのファイルを読まない。書き出しは `O_EXCL` で新しく作り、読み込みは `json.RejectUnknownMembers(true)` で未知のキーを拒否し、ファイルがなければ `fs.ErrNotExist` を包んだエラーを返す。
 
 `internal/rootfs/user.go`：
 
@@ -139,7 +139,7 @@ E2E（`e2e/`）：
 ### `/run/ocicompose/runner.json`
 
 - `internal/spec` に `RunnerUserPath = RunDir + "/runner.json"`、`RunnerHomePath = RunDir + "/home"`、環境変数名の定数 `RunnerUserEnv = "OCICOMPOSE_USER"` を加える。環境変数名を `spec` に置くのは、init と run の両方が使うためである。
-- 型は `internal/spec/runner.go` に置く。`ServiceEnv` と同じく、init が書いて run が読む実行時のファイルの型だからである。
+- 型は `internal/spec/runner.go` に置く。`ServiceEnv`（init が書き、`exec` が読む）と同じく、init が書いてイメージ内用バイナリのサブコマンドが読む実行時のファイルの型だからである。
 
 ```go
 // RunnerUser は、init が決めたテストコマンドのユーザー（RunnerUserPath）である。
@@ -294,7 +294,7 @@ echo "NoNewPrivs: $(sed -n 's/^NoNewPrivs:[[:space:]]*//p' /proc/self/status)"
 
 - 設計方針のとおりに実装され、単体テストが `make check` で、E2E テストが `make e2e` で通る。
 - run が `rootfs.LookupUser` を呼ばず、`/run/ocicompose/runner.json` からユーザーを読む。
-- docs/design.md の「実行時にユーザーを変える」「終了コード」「テストと CI」、CODEBASE.md、`examples/runner-debian/README.md`、「設計方針」に挙げたコメントが、実装と一致している。
+- docs/design.md の「要件」「実行時にユーザーを変える」「終了コード」「テストと CI」、CODEBASE.md、`examples/runner-debian/README.md`、「設計方針」に挙げたコメントが、実装と一致している。
 - `make check` と `make e2e` を実行した環境（ホストの OS とアーキテクチャ、Docker の種類と版）を `## 解決方法` に書いている。macOS のホストで実行した場合は、bind mount の所有者の照合を Linux のホストで確かめていないことを書く。
 - CHANGELOG.md の `## develop` の `ADD` に、次の趣旨のエントリーを加えている。「`docker run` 時の環境変数 `OCICOMPOSE_USER`（`x-ocicompose.user` と同じ書式）で、テストコマンドのユーザーを上書きできるようにした。init が起動時にユーザーを決めて `/run/ocicompose/runner.json` に書き、`run` はこのファイルからユーザーを読む。uid が runner イメージの `/etc/passwd` になければ、`ocicompose` のエントリーを加え、`HOME` を `/run/ocicompose/home` にする。値の誤りは終了コード 2 で終わる。`x-ocicompose.privileged` は上書きできない」
 
