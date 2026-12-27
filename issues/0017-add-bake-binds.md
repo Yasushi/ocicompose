@@ -39,7 +39,7 @@ compose の解析（`internal/compose/`）：
 
 - `decoder.service`（`compose.go`）の `switch` に `volumes` の `case` はない。`default` の `unsupportedKey` が、書き方によらず `"volumes" is not supported by ocicompose and is ignored` を 1 つ警告する。値の中身は確かめない。トップレベルの `volumes` も、`decoder.project` の `unsupportedKey` が警告する。
 - `internal/compose/compose_test.go` の `TestParseWarnings` の「サービスの未対応のキー」は、`volumes: [./d:/d]` を未対応のキーの例として使い、`c.yml:8:5: services.a.volumes: "volumes" is not supported by ocicompose and is ignored` を期待している。「トップレベルの未対応のキー」は、トップレベルの `volumes` の警告を期待している。`testdata/` の compose ファイルに `volumes` はない。
-- `Parse(data []byte, filename string)` は compose ファイルの中身だけを扱い、ほかのファイルを読まない。`Load(path string)` は、`Parse` のあとに `loadEnvFiles` で `env_file` のファイルを読む。`Load` が返すエラーはすべて `*Error` であり、build は `usageError` で包んで終了コード 2 で終える。
+- `Parse(data []byte, filename string)` は compose ファイルの中身だけを扱い、ほかのファイルを読まない。`Load(path string)` は、`Parse` のあとに `loadEnvFiles` で `env_file` のファイルを読む。`Load` が返すエラーはすべて `*Error` である。build は `Load` のエラーを `usageError` で包み、終了コード 2 で終える。
 - `env_file` の相対パスは、`readEnvFile` が `filepath.Join(filepath.Dir(composePath), ...)` で解決する。絶対パスにはしない。`~` は展開しない。
 - 真偽値は `optionalBool` が `!!bool` だけを受け付ける。未対応のキーの警告は `unsupportedKey`、エラーは `decoder.errorf`、警告は `decoder.warnf` で作る。
 
@@ -59,8 +59,8 @@ build（`cmd/ocicompose/build.go`）：
 
 init（`internal/rootfs/`、`internal/supervisor/`）：
 
-- `rootfs.Resolve(root, p)` は、ホストのファイルシステムを `os.Lstat` で調べながら、`root` を `/` とみなしてシンボリックリンクを解決する。絶対パスのリンク先は `root` の `/` から、相対パスのリンク先はリンクのあるディレクトリからたどり直し、`..` は `/` より上へ出ない。たどるリンクは 40 個まで（`maxSymlinks`）であり、途中または最後の要素が存在しなければエラーを返す。
-- `prepareRootfs`（`supervisor_linux.go`）は、サービスの rootfs に `/proc`、`/dev`、`/sys`、`/tmp`、`/etc`、`/run` を用意し、`/tmp` を 1777 にし、`/etc/hosts` と `/etc/resolv.conf` を `replaceFile` で作り直す。`/proc`、`/dev`、`/sys` には mount し、代替モードでは `/dev` にデバイスを作る。
+- `rootfs.Resolve(root, p)` は、ホストのファイルシステムを `os.Lstat` で調べながら、`root` を `/` とみなしてシンボリックリンクを解決する。絶対パスのリンク先は `root` の `/` から、相対パスのリンク先はリンクのあるディレクトリからたどり直し、`..` は `/` より上へ出ない。たどるリンクは 40 個まで（`maxSymlinks`）である。途中または最後の要素が存在しなければエラーを返す。
+- `prepareRootfs`（`supervisor_linux.go`）は、サービスの rootfs に `/proc`、`/dev`、`/sys`、`/tmp`、`/etc`、`/run` を用意する。`/tmp` は 1777 にし、`/etc/hosts` と `/etc/resolv.conf` は `replaceFile` で作り直す。`/proc`、`/dev`、`/sys` には mount し、代替モードでは `/dev` にデバイスを作る。
 
 E2E とサンプル：
 
@@ -70,7 +70,7 @@ E2E とサンプル：
 文書：
 
 - docs/design.md の「ホスト用 CLI」の書式と説明、「対応する項目」「対応しない項目」「統合イメージの構造」は、`--bake-binds` をすでに書いている。
-- 「bind の焼き込み」は、対象の判定、パスの解決、存在しないソースのエラー、レイヤーの置き方、opaque whiteout、所有者と更新時刻、シンボリックリンク、特殊なファイル、`:ro` と `read_only`、ビルドのログに組を出すことを定めている。ターゲットの祖先や本体がイメージの中でシンボリックリンクである場合、同じサービスでターゲットが重なる場合、ソースとターゲットの種類が食い違う場合、親ディレクトリの扱い、ログの形式は定めていない。
+- docs/design.md の「bind の焼き込み」は、対象の判定、パスの解決、存在しないソースのエラー、レイヤーの置き方、opaque whiteout、所有者と更新時刻、シンボリックリンク、特殊なファイル、`:ro` と `read_only`、ビルドのログに組を出すことを定めている。ターゲットの祖先や本体がイメージの中でシンボリックリンクである場合、同じサービスでターゲットが重なる場合、ソースとターゲットの種類が食い違う場合、親ディレクトリの扱い、ログの形式は定めていない。
 - CODEBASE.md の `cmd/ocicompose/` の説明は、`--bake-binds` を未実装としている。
 
 docker compose v5.8.1 の挙動（`docker compose config` で確かめた）：
@@ -91,10 +91,10 @@ compose-go v2.16.2 の実装（ソースで確かめた）：
 
 ## 設計方針
 
-### オプション
+### build の `--bake-binds` オプション
 
 - `build` に `--bake-binds`（真偽値）を加える。既定では付けない。`buildUsage` に `--bake-binds  copy the host files and directories of bind mounts into the image` を加える。docs/design.md の「ホスト用 CLI」の書式はすでに含んでいるので変えない。
-- `--bake-binds` を付けても焼き込む bind が 1 つもなければ、何もしない。そのことは警告しない。
+- `--bake-binds` を付けても焼き込む bind が 1 つもなければ、何もしない。焼き込む bind がないことは警告しない。
 
 ### volumes の読み方（internal/compose）
 
@@ -106,7 +106,7 @@ compose-go v2.16.2 の実装（ソースで確かめた）：
 - `volumes` は null かリストである。リスト以外は `must be a sequence` のエラーにする。
 - 要素は文字列（短い書式）かマップ（長い書式）である。それ以外は `must be a string or a mapping` のエラーにする。
 - 短い書式は、compose-go v2.16.2 の `format.ParseVolume` と同じ規則（「現状」の記述）で、ソース、ターゲット、指定に分ける。分けた結果の種類も同じ規則で決める。空文字列は `volume must not be empty`、空の区間は `invalid volume %q: empty section between colons`、余分な区間は `invalid volume %q: too many colons` のエラーにする。
-  - `format.ParseVolume` は使わず、同じ規則を `internal/compose` に実装する。`format` パッケージは `types` パッケージを通じて多くのモジュールに依存し、この関数のためだけにそれらを加えるのは見合わないためである。実装には、compose-go のどの関数に合わせたかをコメントで書く。
+  - `format.ParseVolume` は使わず、同じ規則を `internal/compose` に実装する。`format` パッケージは `types` パッケージを通じて多くのモジュールに依存し、`format.ParseVolume` のためだけにそれらのモジュールを加えるのは見合わないためである。実装には、compose-go のどの関数に合わせたかをコメントで書く。
 - 長い書式は、`type`、`source`、`target`、`read_only`、`consistency`、`bind`、`volume`、`tmpfs`、`image` を読む。
   - `type` は必須の文字列である。なければ `type is required` のエラーにする。
   - `target` は必須の空でない文字列である。なければ `target is required` のエラーにする。
@@ -117,7 +117,7 @@ compose-go v2.16.2 の実装（ソースで確かめた）：
   - そのほかのキーは `unsupportedKey` で警告する。`x-` で始まるキーは警告しない。
 - 同じターゲットの要素が複数あれば、docker compose と同じく最後の要素だけを残し、前の要素を捨てる。ターゲットは `/` で始まる場合だけ `path.Clean` してから比べる。
   - 捨てた要素も、書き方の誤りはエラーにする（要素を読む時点で返す）。
-  - 捨てた要素については、未対応のキーの警告を含めて警告を出さない。docker compose は警告せずに捨てるので、捨てた要素の書き方を利用者に直させる理由がないためである。そのために、警告を要素ごとに集め、要素を捨てるかが決まってから `Project.Warnings` に加える。
+  - 捨てた要素については、未対応のキーの警告を含めて警告を出さない。docker compose は警告せずに捨てるので、捨てた要素の書き方を利用者に直させる理由がないためである。捨てた要素の警告を出さないために、警告を要素ごとに集め、要素を捨てるかが決まってから `Project.Warnings` に加える。
 
 分類：
 
@@ -146,10 +146,10 @@ compose-go v2.16.2 の実装（ソースで確かめた）：
 - 警告した bind は `Service.Binds` に入れない。
 - トップレベルの `volumes` は、これまでどおり未対応のキーとして警告する。
 
-API：
+compose パッケージの API：
 
 - `Parse` に `opts ParseOptions` を加え、`ParseOptions` に `BakeBinds bool` を置く。`Load` に `opts LoadOptions` を加え、`LoadOptions` に `BakeBinds bool` を置く。`Load` はこの値を `Parse` に渡す。0016 との調整は「`--interpolate` との関係」に書く。
-- `Service` に `Binds []Bind` を加える。焼き込む bind を、同じターゲットの要素を捨てたあとの書いた順に並べる。`--bake-binds` なしでは nil である。
+- `Service` に `Binds []Bind` を加える。焼き込む bind を、同じターゲットの要素を捨てたあと、compose ファイルに書いた順に並べる。`--bake-binds` なしでは nil である。
 - `Bind` は次のフィールドを持つ。
   - `Source`：compose ファイルに書いたソース（`--interpolate` では展開したあとの値）。
   - `HostPath`：`Load` が解決したホストの絶対パス。`Parse` の結果では空である。
@@ -180,13 +180,13 @@ API：
 - ディレクトリの中の、通常のファイル、ディレクトリ、シンボリックリンクのどれでもない項目は、焼き込まずに警告する。理由は `%s in bind source %s is a %s and is not baked; sockets, named pipes and devices cannot be copied into an image` とする。
 - 種類の名前は `socket`、`named pipe`、`device`、`irregular file` とする。
 - これらの警告は、build が `compose.Warning`（`File` は compose ファイルのパス、位置は要素の位置、`Path` は `KeyPath`）として作る。`Project.Warnings` のあとに、サービス名の昇順、`Binds` の順、走査の順に並べて `reportWarnings` に渡す。
-  - `--strict` ではエラーになり、イメージを取得する前に終了コード 2 で終わる。走査をイメージの取得の前に行うのは、`--strict` の判定をイメージの取得の前に行うという docs/design.md の規則を、この警告にも当てはめるためである。
+  - `--strict` ではエラーになり、イメージを取得する前に終了コード 2 で終わる。走査をイメージの取得の前に行うのは、`--strict` の判定をイメージの取得の前に行うという docs/design.md の規則を、これらの警告にも当てはめるためである。
 - 走査の途中でディレクトリを読めない場合は、`service %s: read bind source %s: %v` のエラーにして終了コード 1 で終える。compose ファイルの誤りではなく、ホストの状態による失敗だからである。
 
 ### 焼き込みのレイヤー（internal/image）
 
 サービスごとに、平坦化したレイヤーと走査の結果から 1 枚のレイヤーを作る関数（例：`image.BakeLayer(flattened v1.Layer, prefix string, binds []image.Bake, workDir string)`）を加える。
-build の `servicesOf` は、`Flatten` のあとに、焼き込む bind があるサービスだけこの関数を呼ぶ。
+build の `servicesOf` は、`Flatten` のあとに、焼き込む bind があるサービスだけ焼き込みのレイヤーを作る関数を呼ぶ。
 
 ターゲットの解決：
 
@@ -197,7 +197,9 @@ build の `servicesOf` は、`Flatten` のあとに、焼き込む bind があ�
   - そのために、`internal/rootfs` の解決の処理を、要素の種類とリンク先を返す関数を受け取る形に切り出す（例：`rootfs.ResolveFunc(p string, lookup func(p string) (link string, isLink bool, err error), allowMissing bool) (string, error)`）。`rootfs.Resolve` はこれを使うように書き換え、動作を変えない。同じ規則を 2 か所に書かないためである。
 - `Flatten` は祖先のシンボリックリンクをエラーにするが、焼き込みではエラーにせずに解決する。焼き込みは、リンクを含む名前を tar に書かず、解決した名前だけを書くので、接頭辞の外に書き込むことがないためである。
 
-衝突。どれも Docker では起動時に mount が失敗する組み合わせなので、焼き込みでも先に進めない。終了コードは 1 である。
+衝突：
+
+次の表の状況は、どれも Docker では起動時に mount が失敗する組み合わせなので、焼き込みでも先に進めない。終了コードは 1 である。
 
 | 状況 | メッセージ |
 |---|---|
@@ -222,7 +224,7 @@ build の `servicesOf` は、`Flatten` のあとに、焼き込む bind があ�
 - ソースがファイルなら、whiteout は置かない。通常のファイルの項目が、下のレイヤーの同じ名前の項目を置き換えるためである。
 - 項目の属性は次のとおりにする。
   - 所有者は uid 0、gid 0 にし、`Uname` と `Gname` は空にする。
-  - ファイルとディレクトリのパーミッションは、ホストの `Mode().Perm()` に setuid、setgid、sticky のビットを加えたものにする。シンボリックリンクは 0777 にする。シンボリックリンクのパーミッションは macOS と Linux で異なり、意味も持たないので、ホストによらず同じにするためである。
+  - ファイルとディレクトリのパーミッションは、ホストの `Mode().Perm()` に setuid、setgid、sticky のビットを加えたものにする。シンボリックリンクは 0777 にする。シンボリックリンクのパーミッションは macOS と Linux で異なり、意味も持たないので、ホストによらず同じ値にする。
   - 更新時刻は Unix 時刻 0 にし、アクセス時刻と変更時刻は書かない。拡張属性、ACL、macOS のファイルフラグは書かない。
   - シンボリックリンクのリンク先は `os.Readlink` の値のまま書く。リンク先はサービスの rootfs の中で解決される（docs/design.md のとおり）。
   - ホストでハードリンクになっているファイルは、それぞれ独立した通常のファイルとして書く。ホストの inode の共有はコンテナの中で意味を持たず、出力をハードリンクの検出に依存させないためである。
@@ -236,13 +238,13 @@ build の `servicesOf` は、`Flatten` のあとに、焼き込む bind があ�
 - 同じソースの中身（名前、種類、パーミッション、中身、リンク先）と同じサービスのイメージからは、ホストの更新時刻、所有者、inode、ソースのディレクトリの場所によらず、同じダイジェストのレイヤーができる。
 - 焼き込みのレイヤーを平坦化したレイヤーと分けるので、ホストのファイルを変えても、平坦化したレイヤーのダイジェストは変わらない（docs/design.md のとおり）。
 
-### 統合イメージ
+### 統合イメージへの焼き込みのレイヤーの追加
 
 - `image.AssembledService` に `Bake v1.Layer` を加える。nil なら焼き込みのレイヤーはない。
 - `Assemble` は、各サービスのレイヤーの直後に、そのサービスの `Bake` を重ねる。`Assemble` のコメントのレイヤーの順序を書き直す。
 - `services.json` とラベルは変えない。
 
-### ビルドのログ
+### 焼き込んだ bind のビルドのログ
 
 - 焼き込みのレイヤーを作ったあと、焼き込んだ bind ごとに `Binds` の順に 1 行を出す。
   - ディレクトリ：`service db: baked directory /home/u/app/initdb into /docker-entrypoint-initdb.d (3 entries, 1530 bytes)`
@@ -252,7 +254,7 @@ build の `servicesOf` は、`Flatten` のあとに、焼き込む bind があ�
 - 警告で除いた bind は、この行を出さない。
 - `servicesOf` がサービスごとに出すので、行はサービス名の昇順に並び、`reportRuntimeEnv` の行より前に出る。
 
-### 終了コード
+### エラーごとの終了コード
 
 - 2：`Parse` のエラー（書き方の誤り、`--bake-binds` でのターゲットと Windows のパスのエラー）、`Load` のソースのエラー（存在しない、調べられない、`~` を展開できない）、`--strict` で警告がある場合。いずれもイメージを取得する前に起きる。
 - 1：ソースの走査の読み込みの失敗、イメージや先の bind との衝突、焼き込みの途中でソースが変わった場合、レイヤーを書けない場合。
@@ -264,13 +266,13 @@ build の `servicesOf` は、`Flatten` のあとに、焼き込む bind があ�
 - `--interpolate` なしでは、値を書いたとおりに分類する。
   - `${PWD}/initdb:/x` は、ソースが `.`、`/`、`~` で始まらないので、名前付きボリュームとして警告する。0016 の「変数の記法を含む」警告も同じ値に出る。
   - 長い書式の bind の `source: ${PWD}/initdb` は、相対パスとして解決して、存在しないソースのエラーになる。このとき、書いたソースが `$` を含めば、メッセージの末尾に `; the source contains "$" but --interpolate is not set` を加える。0017 が先に実装された場合、この案内は 0016 が加える。
-- 0016 の「`--interpolate` なしの警告」は、`decoder` が読む値を対象にする。この issue で `volumes` を読むようになるので、`volumes` の値も対象に含める。後に実装するほうが、この組み合わせを確かめる。
+- 0016 の「`--interpolate` なしの警告」は、`decoder` が読む値を対象にする。この issue で `volumes` を読むようになるので、`volumes` の値も対象に含める。0016 と 0017 のうち後に実装するほうが、`volumes` の値と「`--interpolate` なしの警告」の組み合わせを確かめる。
 - `Parse` と `Load` の引数：
   - 0016 が先に実装された場合、0016 が `Load(path string, opts LoadOptions)` と `Parse(data []byte, filename string, opts ParseOptions)`（`ParseOptions.Vars`）を導入している（0016 の「compose パッケージの API」）。0017 は `LoadOptions` と `ParseOptions` に `BakeBinds` を加える。
   - 0017 が先に実装された場合、0017 は `Load(path string, opts LoadOptions)` と `Parse(data []byte, filename string, opts ParseOptions)` を導入し、0016 はそれぞれにフィールドを加える。
   - どちらでも、オプションを構造体で渡し、位置引数を増やさない。
 
-### コメントと文書
+### 更新するコメントと文書
 
 - docs/design.md の「bind の焼き込み」に、次を書き足す。
   - 長い書式の `./` で始まらない相対パスも bind であること。Windows のパスはエラーにすること。
