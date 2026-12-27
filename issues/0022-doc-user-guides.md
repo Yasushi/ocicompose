@@ -5,7 +5,7 @@
 - Completed: {YYYY-MM-DD}
 - Model: Opus 5.5
 - Branch: feature/doc-user-guides
-- Polished: 2026-12-20
+- Polished: 2026-12-27
 - Refreshed: 2026-12-27
 
 ## 前提となる issue
@@ -126,7 +126,9 @@ docs/design.md の「リポジトリの構成」にある 3 つに、統合イ�
 
 章立てを次のとおりにする。
 
-1. `build` の書式とオプション：`buildUsage` と同じ書式を示し、オプションを表にする（`-f`、`-t`、`--load`、`-o`、`--platform`、`--pull`、`--interpolate`、`--env-file`、`--bake-binds`、`--strict`、0027 が完了していれば `--no-bake-env`）。各オプションは、詳しく書いた節へリンクする。`buildUsage` の `Environment:` の欄にある環境変数 `OCICOMPOSE_INIT_BINARY` は書かない。開発者が手元でビルドしたイメージ内用バイナリを試すための変数であり（docs/design.md の「ホスト用 CLI」）、利用者が使うものではないためである。
+1. `build` の書式とオプション：`buildUsage` と同じ書式を示し、オプションを表にする（`-f`、`-t`、`--load`、`-o`、`--platform`、`--pull`、`--interpolate`、`--env-file`、`--bake-binds`、`--strict`、0027 が完了していれば `--no-bake-env`）。各オプションは、詳しく書いた節へリンクする。`buildUsage` の `Environment:` の欄にある環境変数 `OCICOMPOSE_INIT_BINARY` は、オプションの表には書かない。開発者が手元でビルドしたイメージ内用バイナリを試すための変数であり（docs/design.md の「ホスト用 CLI」）、利用者が使うものではないためである。代わりに、表の下に次の 2 点を一言で書く。この変数は `-h` の表示と、イメージ内用バイナリを埋め込まずにビルドした ocicompose のエラーで利用者の目に触れるためである。
+   - `Environment:` の欄の `OCICOMPOSE_INIT_BINARY` は開発者向けの変数であること。
+   - `build` がイメージ内用バイナリを埋め込んでいないというエラー（`loadInitBinary` が `embedded.ErrNotEmbedded` を包んで返すもの）で終わった場合は、`make build` でビルドした ocicompose を使うこと。エラーの文言は、実際の出力から写す。
 2. 対応する項目：キーごとに、扱いと docker compose との違いを表にする。次の違いは必ず書く。
    - `healthcheck` の `interval`、`timeout`、`start_period` を compose にもイメージの `HEALTHCHECK` にも書かない場合の値（2 秒、5 秒、0）が、Docker の既定（`interval` と `timeout` は 30 秒）と違うこと。
    - `healthcheck.retries` を compose にもイメージの `HEALTHCHECK` にも書かない場合に、Docker（3 回）と違って回数の上限を設けず、準備完了を待つ時間（`OCICOMPOSE_READY_TIMEOUT`、既定 180 秒）まで試し続けること。`retries` に引用符で囲んだ `"3"` を書くとエラーになること。
@@ -209,6 +211,7 @@ docker run --rm --cap-add SYS_ADMIN --security-opt apparmor=unconfined \
 - 「リポジトリの構成」の木の `docs/` に `run.md`（統合イメージの起動と初期状態の焼き込み）を加え、`compose.md` の説明を「compose の対応範囲とビルドのオプション」に、`background.md` の説明を「背景と起動方式の比較」に変える。
 - 現状に挙げた「文書に明記する」「文書で案内する」の各箇所の文を、書いた文書の名前を含む形に改める（例：「この制約は docs/run.md に明記する」）。後の変更で、対応する利用者向けの文書を探せるようにするためである。
 - 「目的と位置づけ」の比較表の記述は、「判断待ち」の Q1 の回答に合わせて改める。
+- 「ホスト用 CLI」の、`OCICOMPOSE_INIT_BINARY` を「隠しオプション」と呼んでいる文を、「開発者向けの環境変数」と呼ぶ形に改める。`buildUsage` の `Environment:` の欄に表示され、使い方から隠れてはいないためである。`cmd/ocicompose/build.go` の `envInitBinary` のコメントも同じく改める。
 
 ### CODEBASE.md
 
@@ -230,7 +233,8 @@ docker run --rm --cap-add SYS_ADMIN --security-opt apparmor=unconfined \
 - `docs/run.md`（新規）
 - `README.md`（文書を案内する節、docs/design.md への案内の差し替え、起動オプションと停止の要点からのリンク）
 - `examples/runner-debian/README.md`（要件の参照先と、uid の節の移動）
-- `docs/design.md`（「リポジトリの構成」、文書に明記するとした各箇所、Q1 の回答に応じて「目的と位置づけ」）
+- `docs/design.md`（「リポジトリの構成」、文書に明記するとした各箇所、「ホスト用 CLI」の `OCICOMPOSE_INIT_BINARY` の呼び名、Q1 の回答に応じて「目的と位置づけ」）
+- `cmd/ocicompose/build.go`（`envInitBinary` のコメントだけ）
 - `CODEBASE.md`（`docs/` の行と「利用者向けの文書」の節）
 - `CHANGELOG.md`
 
