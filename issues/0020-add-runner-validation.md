@@ -126,7 +126,7 @@ whiteout を適用した最終的なファイルシステムを求める処理�
 
 `examples/runner-debian/Dockerfile` は `FROM debian:13-slim` であり、`CMD` と `ENTRYPOINT` を書いていない。
 Docker の継承の規則により、このサンプルから作る runner イメージ（E2E テストの `ocicompose-e2e/runner-debian:latest`）の `CMD` は `["bash"]` になる。
-docs/design.md のとおりに `CMD` も警告すると、同梱のサンプルと E2E テストのビルドで必ず警告が出る（`## 判断待ち` の Q1）。
+docs/design.md のとおりに `CMD` も警告すると、同梱のサンプルと E2E テストのビルドで必ず警告が出る。この issue では `CMD` を警告しない（2026-12-27 のユーザーの判断）。
 
 ### 既存のテストの補助関数
 
@@ -144,7 +144,7 @@ docs/design.md のとおりに `CMD` も警告すると、同梱のサンプル�
 | `/svc` と `/.ocicompose` を空のディレクトリ以外の形で持たない | エラー（終了コード 1）。空のディレクトリは許す | 統合イメージがサービスの rootfs とイメージ内用バイナリを置く場所である。中身のあるディレクトリは中身が混ざり、ファイルとシンボリックリンクはサービスのレイヤーを書けないか別の場所に書く。空のディレクトリは上のレイヤーのディレクトリの項目で属性が置き換わるだけである |
 | テストコマンドのユーザーを runner イメージで解決できる | エラー（終了コード 2） | `run` が実行時に同じ解決をして、失敗すると終了コード 126 になる |
 | テストコマンドに必要なコマンドとライブラリが入っている | しない | テストコマンドはビルド時に分からない |
-| `ENTRYPOINT` と `CMD` に頼らない | `ENTRYPOINT` が空でなければ警告する（Q1 の推奨。回答で変わる） | 統合イメージでは init に置き換わり、runner イメージの値は使われない |
+| `ENTRYPOINT` と `CMD` に頼らない | `ENTRYPOINT` が空でなければ警告する。`CMD` は警告しない | 統合イメージでは init に置き換わり、runner イメージの値は使われない |
 | `/run/ocicompose` を持たない | しない | 要件の表にない。init が起動時に作り直す |
 
 ### 検査の時点と順序
@@ -245,7 +245,7 @@ runner image "<参照>" contains <paths>, which ocicompose reserves for the serv
 
 ### `ENTRYPOINT` と `CMD` の警告
 
-この節は Q1 の推奨（`ENTRYPOINT` だけを警告する）に沿って書いている。回答に応じて変える。
+`ENTRYPOINT` だけを警告し、`CMD` は警告しない（2026-12-27 のユーザーの判断）。
 
 - runner イメージの設定ファイルの `Entrypoint` の長さが 0 でなければ、警告する。`nil` と空の配列は、どちらも設定されていないものとして扱う。
 - 警告は `build: warning: ` に続けて次の 1 行を書く。`<値>` は `encoding/json/v2` の `json.Marshal` で書いた JSON の配列（Dockerfile の exec 形式と同じ形）である。
@@ -263,7 +263,7 @@ runner image "<参照>" sets ENTRYPOINT <値>, which the integrated image does n
 
 ### docs/design.md と CODEBASE.md の更新
 
-- docs/design.md の「要件」の表を、設計方針の「検査する値と検査しない値」と「`/svc` と `/.ocicompose` の検査」に合わせる。`/svc` と `/.ocicompose` の行は、空のディレクトリは許すと書き、理由を「中身が混ざる」から、ファイルとシンボリックリンクと中身のあるディレクトリに分けて書き直す。ユーザーの行は「テストコマンドのユーザー（`x-ocicompose.user`、なければ runner イメージの `USER`）を、runner イメージの `/etc/passwd` と `/etc/group` で解決できる」とし、数値の uid が `/etc/passwd` にないことは許すと書く。`ENTRYPOINT` と `CMD` の行は Q1 の回答に合わせる。表の下に、検査は whiteout を適用したあとのファイルシステムで行うこと、警告は `--strict` の対象にしないことを書く。
+- docs/design.md の「要件」の表を、設計方針の「検査する値と検査しない値」と「`/svc` と `/.ocicompose` の検査」に合わせる。`/svc` と `/.ocicompose` の行は、空のディレクトリは許すと書き、理由を「中身が混ざる」から、ファイルとシンボリックリンクと中身のあるディレクトリに分けて書き直す。ユーザーの行は「テストコマンドのユーザー（`x-ocicompose.user`、なければ runner イメージの `USER`）を、runner イメージの `/etc/passwd` と `/etc/group` で解決できる」とし、数値の uid が `/etc/passwd` にないことは許すと書く。`ENTRYPOINT` と `CMD` の行は、`ENTRYPOINT` が空でなければ警告し、`CMD` は警告しないことと、その理由に改める。表の下に、検査は whiteout を適用したあとのファイルシステムで行うこと、警告は `--strict` の対象にしないことを書く。
 - docs/design.md の「テストと CI」の単体テストの対象に、runner イメージの検査を加える。
 - CODEBASE.md の「コードの配置」の `internal/image/` の説明に、レイヤーを重ねた結果の読み出し（`MergedFS`）を加える。`internal/rootfs/` の説明に、レイヤーから読んだ rootfs でもシンボリックリンクを解決できること（`ResolveLinks`）を加える。
 
@@ -303,7 +303,7 @@ runner image "<参照>" sets ENTRYPOINT <値>, which the integrated image does n
   - `/etc/passwd` が別のパスへのシンボリックリンクである場合と、ハードリンクである場合に、リンク先の中身で解決すること。
   - runner イメージの `USER` が `/etc/passwd` にない名前で、`x-ocicompose.user` がない場合に、終了コード 2 と `USER` のメッセージ。`x-ocicompose.user` があれば `USER` を検査しないこと。
   - `x-ocicompose.base` を省略し、`x-ocicompose.user` に名前を書いた場合に終了コード 2、数値を書いた場合に成功すること。
-  - runner イメージの `ENTRYPOINT` で警告を書き、ビルドに成功すること。`--strict` でも終了コード 0 であること。`CMD` だけの runner イメージで警告しないこと（Q1 の回答で変える）。
+  - runner イメージの `ENTRYPOINT` で警告を書き、ビルドに成功すること。`--strict` でも終了コード 0 であること。`CMD` だけの runner イメージで警告しないこと。
   - runner イメージのアーキテクチャが `--platform` と一致しない場合に、終了コード 1 と既存のメッセージで終わり、サービスのイメージを取得していないこと。
   - `TestBuildFull` の runner イメージに、`runner` のエントリーを持つ `etc/passwd` を加える。`ENTRYPOINT` の警告が出ることも確かめる。
 - E2E テストは加えない。検査はビルド時に終わり、統合イメージの起動時の動作を変えないためである。既存の `make e2e` が通ることで、実際の Debian の runner イメージ（`examples/runner-debian`）で誤検出しないことを確かめる。
@@ -315,15 +315,5 @@ runner image "<参照>" sets ENTRYPOINT <値>, which the integrated image does n
 - `make check` と `make e2e` を実行した環境（ホストの OS とアーキテクチャ、Docker の種類と版）を `## 解決方法` に書いている。
 - CHANGELOG.md の `## develop` に、次の内容を `ADD` として記載している。
   - `build` が、サービスのイメージを取得する前に runner イメージを検査するようにした。whiteout を適用したあとのファイルシステムに `/svc` か `/.ocicompose` があればエラーにする（終了コード 1）。テストコマンドのユーザー（`x-ocicompose.user`、なければ runner イメージの `USER`）を runner イメージの `/etc/passwd` と `/etc/group` で解決できなければエラーにする（終了コード 2）。runner イメージに `ENTRYPOINT` があれば、統合イメージでは使われないことを警告する。この警告は `--strict` でもエラーにしない。
-
-## 判断待ち
-
-- Q1: runner イメージの `ENTRYPOINT` と `CMD` の警告の範囲をどうするか。
-  - A：docs/design.md のとおり、`ENTRYPOINT` か `CMD` が設定されていれば警告する。`debian:13-slim`、`python:3.13` を含むほぼすべての公式イメージから作った runner イメージで警告が出る。同梱のサンプル（`examples/runner-debian`）と E2E テストのビルドでも必ず出るので、利用者が警告を読み飛ばす習慣がつく。
-  - B：`ENTRYPOINT` だけを警告し、`CMD` は警告しない。`node`、`eclipse-temurin`、`maven` のように `ENTRYPOINT` にスクリプトを設定したイメージでは警告が出て、統合イメージではそのスクリプトが動かないことに気づける。`CMD` は既定のコマンドであり、テストコマンドは `docker run` の引数で渡すので、使われなくても害がない。docs/design.md の表の行を変える。
-  - C：警告しない。docs/design.md の表の検査の列を「しない」にし、文書で説明するだけにする。
-  - 推奨は B。警告を、実際に影響がありうる場合（`ENTRYPOINT` のスクリプトが動かない）に絞り、同梱のサンプルで警告が出ない状態を保てるためである。
-  - 影響: 設計方針（`ENTRYPOINT` と `CMD` の警告、文書）、テスト方針、完了条件の CHANGELOG のエントリ。
-  - 回答:
 
 ## 解決方法
