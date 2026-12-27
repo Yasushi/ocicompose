@@ -5,7 +5,7 @@
 - Completed: {YYYY-MM-DD}
 - Model: Opus 5.5
 - Branch: feature/doc-oss-files
-- Polished: 2026-12-20
+- Polished: 2026-12-27
 - Refreshed: 2026-12-27
 
 ## 関連 issue
@@ -15,7 +15,6 @@
 - `0015`（完了 2026-12-04）: 値なしの変数を起動時の環境変数から渡す。README.md の「制約と注意」で、値を焼き込まない書き方として案内する。
 - `0016`、`0017`、`0018`、`0019`、`0020`、`0027`（いずれも open）: README.md には書かない未実装の機能を実装する。0016 は `--interpolate` と `--env-file`、0017 は `--bake-binds`、0018 は `--pull`、0019 は `OCICOMPOSE_USER`、0020 は runner イメージの検査、0027 は `--no-bake-env` である。完了したときに README.md の記述を変えるかは、それぞれの issue で決める。0016 は README.md の「制約と注意」の変数展開の項目を変えることになる。
 - `0022`（open）: 利用者向けの文書（docs/background.md、docs/compose.md、docs/runner.md、docs/run.md）。README.md の「文書」の節にそれらへの案内を加えるのは 0022 である。
-- `0001`（pending）: CI。CONTRIBUTING.md の「プルリクエスト」の節は、CI がない現状に合わせて手元の検証を求める。
 - `0023`（pending）: GitHub Releases での配布。README.md の mise でのインストールの手順と、正式対応する Docker の版の記載は 0023 で加える。
 - `0024`（pending）: packslip。README.md のインストールの節に packslip の方法を加えるのは 0024 である（0024 の完了条件）。
 
@@ -23,7 +22,7 @@
 
 docs/design.md の「OSS としての付帯ファイル」の表にあるファイルのうち、まだないものを用意する。
 対象は LICENSE、README.md、CONTRIBUTING.md、SECURITY.md、`.github/ISSUE_TEMPLATE` である。
-リポジトリを公開したときに、利用者がライセンス、使い方、不具合と脆弱性の報告方法、貢献の方法を、リポジトリの中の文書だけで知れるようにする。
+リポジトリを公開したときに、利用者がライセンス、使い方、不具合と脆弱性の報告方法を、リポジトリの中の文書だけで知れるようにする。あわせて、コードの提供（外部からのプルリクエスト）を受け付けないことを CONTRIBUTING.md に明記する（2026-12-27 のユーザーの判断）。
 
 ## 優先度根拠
 
@@ -70,14 +69,6 @@ docs/design.md：
 - `compose.yml` の `x-ocicompose.base` は `docker-daemon:ocicompose-e2e/runner-debian:latest` である。このタグは E2E テスト（`e2e/e2e_test.go` の `runnerImage`）と共有している。
 - `examples/runner-debian/` に、runner イメージの Dockerfile と、Java と Node.js に使う場合の拡張方法を書いた README.md がある。
 - E2E テストの `TestMySQLRedis` は、`examples/mysql-redis` を `--cap-add SYS_ADMIN --security-opt apparmor=unconfined` で起動して `it.sh` を実行する。
-
-テスト：
-
-- `make check` の単体テストは、イメージ内用バイナリの Linux 固有の処理を動かさない。`internal/supervisor/supervisor_linux.go`（プロセスの起動、chroot、mount、mknod、ゾンビプロセスの回収、シグナルの受信）と `internal/runner/runner_linux.go`（ケーパビリティ、ユーザーの切り替え、chroot、exec）の関数を、`internal/supervisor` と `internal/runner` のテストは呼ばない。`cmd/ocicompose-init` の `TestRun` は、サブコマンドの振り分け、引数の誤り、統合イメージの外での `init` の失敗を確かめる。この `init` は、`services.json` がないので、`supervisor_linux.go` の `run` の最初の `spec.Load` で終わる。
-- `internal/spec` は、`services.json` の型と、統合イメージの中のパス（`Dir`、`SvcDir`、`RunDir`）を定める。パッケージのコメントによれば、`services.json` は書く側（ホスト用 CLI）と読む側（イメージ内用バイナリ）が別のバイナリなので、このパッケージを共有する。
-- ホスト用 CLI の側は、`cmd/ocicompose` の `TestBuildFull` などが、Docker とネットワークを使わずに、`docker-archive:` の入力から統合イメージの書き出しまでを行い、レイヤー、イメージの設定、`services.json` を確かめる。
-- `internal/rootfs` はイメージ内用バイナリ（`internal/supervisor` と `internal/runner`）が使うが、CODEBASE.md の「コードの配置」のとおり、rootfs の中のファイルだけを読み、Linux 固有の型を使わない。
-- E2E テスト（`e2e/`）は、`examples/runner-debian` から runner イメージを作り、`bin/ocicompose build --load` で作った統合イメージを起動する。`TestMySQLRedis`（`examples/mysql-redis` での起動、テストコマンドの終了コード、公式イメージの停止、権限を落とした結果）、`TestFallback`（代替モード）、`TestStop`（停止の処理）、`TestUnhealthy`（unhealthy による終了）、`TestRuntimeEnv`（起動時の環境変数、`exec`）がある。
 
 Apache License 2.0 の原文（2026-12-20 に `https://www.apache.org/licenses/LICENSE-2.0.txt` から取得して確かめた）：
 
@@ -139,32 +130,26 @@ README.md は利用者がまず読む文書であり、動かないオプショ�
 
 ### CONTRIBUTING.md
 
+外部からのコードの提供は受け付けない。外部からのプルリクエストは禁止であり、作られた場合はマージせずに閉じる（2026-12-27 のユーザーの判断）。
+CONTRIBUTING.md は、このことと、受け付けるもの（issue）の出し方を書く文書にする。
+
 CODEBASE.md、AGENTS.md、issues/ との役割分担は次のとおりにする。
 
 | 文書 | 読み手 | 内容 |
 |---|---|---|
-| CONTRIBUTING.md | 外部の貢献者 | 貢献の流れ（issue、プルリクエスト）、プルリクエストに求める検証と記載、コードの規約の要点、ライセンス |
-| CODEBASE.md | 開発者全員 | 開発ツールの導入、`make` のターゲット、E2E テストの前提、コードの配置、変更履歴の書式、ブランチ |
+| CONTRIBUTING.md | 外部の利用者 | 受け付けるもの（GitHub の issue による不具合の報告と機能の要望）と受け付けないもの（コードの提供、外部からのプルリクエスト）、脆弱性の報告先、ライセンス |
+| CODEBASE.md | 保守者とコーディングエージェント | 開発ツールの導入、`make` のターゲット、E2E テストの前提、コードの配置、変更履歴の書式、ブランチ |
 | AGENTS.md | コーディングエージェント | エージェント向けの規約。CONTRIBUTING.md からは参照しない |
-| issues/ | 保守者 | 課題の管理。外部の貢献者はファイルを作らない |
+| issues/ | 保守者 | 課題の管理。外部の利用者はファイルを作らない |
 
 節の順序と内容は次のとおりにする。
 
-1. `## はじめに`：不具合と機能要望は GitHub の issue（テンプレートを使う）で受け付けること。脆弱性は SECURITY.md の方法で報告し、公開の issue に書かないこと。挙動を変える変更や大きな変更は、プルリクエストの前に issue で相談すること。誤字の修正などの小さな変更は、直接プルリクエストにしてよいこと。
-2. `## 開発環境`：CODEBASE.md の「開発ツールの導入」と「ビルドとテストのタスク」へのリンクだけを書く。コマンドは写さない。
-3. `## コードの規約`：コメントは日本語で、十分に書くこと。ログメッセージは英語、テストのログメッセージは日本語にすること。テストはコメントを重視すること。モックとスタブを使わないこと。終了コードとディレクトリの構成は CODEBASE.md に従うこと。これらは AGENTS.md の箇条書きのうち、人の貢献者にも当てはまるものである。AGENTS.md にはリンクしない。エージェント向けのブランチの指示などを含み、外部の貢献者には当てはまらないためである。
-4. `## テスト`：単体テストと静的解析は `make check` で行い、すべてのプルリクエストで通すこと。`cmd/ocicompose-init`、`internal/supervisor`、`internal/runner`、`internal/spec`、`examples/`、`e2e/` を変える場合は、Docker の動く手元で `make e2e` も通すこと。E2E テストの前提は CODEBASE.md の「E2E テストの実行」へリンクする。
-   - `make e2e` を求めるのは、変えた結果を `make check` では確かめられないディレクトリである（「現状」のテスト）。
-   - `cmd/ocicompose-init`、`internal/supervisor`、`internal/runner` はイメージ内用バイナリである。Linux 固有の処理（プロセスの起動、chroot、mount、ケーパビリティ、ユーザーの切り替えなど）は単体テストでは動かず、E2E テストだけが統合イメージの中で動かす。
-   - `internal/spec` は、ホスト用 CLI が書いた `services.json` をイメージ内用バイナリが統合イメージの中で読むための型とパスを定める。両者の受け渡しを統合イメージの中で確かめるのは、E2E テストだけである。
-   - `examples/` は E2E テストの入力である。runner イメージを `examples/runner-debian` から作り、`TestMySQLRedis` が `examples/mysql-redis` を使う。`e2e/` は E2E テストそのものである。
-   - ホスト用 CLI の側（`cmd/ocicompose`、`internal/compose`、`internal/image` など）は、`TestBuildFull` などが Docker なしで統合イメージの書き出しまでを確かめるので、`make check` だけでよい。`internal/rootfs` は、イメージ内用バイナリが使うが、Linux 固有の処理を持たず rootfs の中のファイルだけを読むので、単体テストで確かめられる。
-5. `## 変更履歴`：利用者から見える変更は、CHANGELOG.md の `## develop` に、`ADD`、`UPDATE`、`CHANGE`、`FIX` のどれかで書くこと。分類の定義は CODEBASE.md の「変更履歴」へリンクする。
-6. `## プルリクエスト`：`main` に向けて作ること。1 つのプルリクエストには 1 つの変更だけを入れること。説明には、変更の理由と、`make check` と（必要なら）`make e2e` を実行した環境（ホストの OS とアーキテクチャ、Docker の種類と版）を書くこと。現時点では CI がないので、検証は手元の結果で判断すること（0001 で CI を加えたら、0001 がこの記述を変える）。マージは squash merge で行うこと。マージ後のコミットメッセージは保守者が付けるので、個々のコミットメッセージの形式は問わないこと。
-7. `## issues ディレクトリ`：issues/ は保守者の課題管理であり、1 課題 1 ファイルで、状態をディレクトリ（`issues/`、`closed/`、`pending/`）で表すこと。外部の貢献者がここにファイルを作る必要はないこと。GitHub の issue から保守者が転記し、報告者を `Reporter:` に記録すること。issues-workflow スキルはリポジトリにないので、名前を出さずに要点だけを書く。
-8. `## ライセンス`：貢献したものは、Apache License 2.0 の第 5 条により同じライセンスで提供されること。CLA と DCO の署名は求めない。第 5 条で受け入れの条件が定まっており、署名の確認の手間を貢献者に課す理由がないためである。
+1. `## 受け付けるもの`：不具合の報告と機能の要望を、GitHub の issue（テンプレートを使う）で受け付けること。脆弱性は SECURITY.md の方法で報告し、公開の issue に書かないこと。
+2. `## 受け付けないもの`：コードの提供は受け付けないこと。外部からのプルリクエストは受け付けず、作られた場合はマージせずに閉じること。issue にも修正のコードや差分を貼らず、再現の手順と、期待する動作と実際の動作を書くこと。issue で報告された不具合と要望は、保守者が実装する。
+3. `## issue の書き方`：テンプレートの欄を埋めること（ホストの OS とアーキテクチャ、Docker の種類と版、`docker run` の起動オプション、compose.yml）。compose.yml とログに含まれるパスワードなどの値は伏せること。
+4. `## ライセンス`：ocicompose は Apache License 2.0 で提供されること。LICENSE へのリンクを置く。
 
-issue とプルリクエストを書く言語は指定しない。
+issue を書く言語は指定しない。
 docs/design.md で決めたのはリポジトリの文書の言語であり、報告者の書く言語を制限する根拠にはならないためである。
 テンプレートの見出しと説明は日本語にする。
 
@@ -180,7 +165,7 @@ docs/design.md で決めたのはリポジトリの文書の言語であり、�
    - `environment` と `env_file` の値は統合イメージに平文で残る。
 2. `## 通常の不具合として扱うもの`：権限を落とす処理が仕様どおりに働かない不具合は、脆弱性ではなく通常の不具合として、公開の issue で受け付けること。
 3. `## 脆弱性として扱うもの`：「安全性を保証しない範囲」の外で、ocicompose の利用者に想定外の影響を与えるものを対象にする。例として、ホストで動く `build` が、イメージや compose ファイルの内容によって作業ディレクトリの外に書き込む、または compose ファイルが指していないホストのファイルを読み込む、という問題を挙げる。
-4. `## 報告の方法`：Q1 の回答に従う。
+4. `## 報告の方法`：GitHub の非公開の脆弱性報告（Private vulnerability reporting）で受け付けること。報告の入口として `https://github.com/Yasushi/ocicompose/security/advisories/new` を書く。公開の issue に書かないこと。メールの報告先は設けない（2026-12-27 のユーザーの判断。メールアドレスを公開せず、報告から修正の公開までを GitHub の中で扱えるためである）。
 5. `## 対象の版`：最新のリリースだけを対象にし、古いリリースへの修正の適用はしないこと。リリース前は `main` を対象にすること。リリース用のブランチを持たない（CODEBASE.md の「ブランチと issue」）ためである。
 
 応答や修正の期限は書かない。
@@ -192,7 +177,7 @@ docs/design.md で決めたのはリポジトリの文書の言語であり、�
 - ファイルは次の 3 つにする。
   - `bug_report.yml`：`name: 不具合の報告`、`labels: ["bug"]`。
   - `feature_request.yml`：`name: 機能の要望`、`labels: ["enhancement"]`。
-  - `config.yml`：`blank_issues_enabled: true`。テンプレートが 2 つだけで、質問などをテンプレートに当てはめられないためである。`contact_links` は Q1 の回答に従い、非公開の報告先がある場合は、脆弱性の報告先へのリンクを置く。
+  - `config.yml`：`blank_issues_enabled: true`。テンプレートが 2 つだけで、質問などをテンプレートに当てはめられないためである。`contact_links` に、脆弱性の報告先として `https://github.com/Yasushi/ocicompose/security/advisories/new` へのリンクを置く。
 - ラベルの `bug` と `enhancement` は、GitHub がリポジトリの作成時に用意する既定のラベルである。新しいラベルは作らない。
 - 2 つのフォームの冒頭の `markdown` の要素で、脆弱性は SECURITY.md の方法で報告するよう案内する。
 - `bug_report.yml` の欄は次のとおりにする（`id` は英小文字の kebab-case）。
@@ -223,7 +208,7 @@ docs/design.md で決めたのはリポジトリの文書の言語であり、�
 
 - CHANGELOG.md の `## develop` の `ADD` に 1 項目を加える（文言は完了条件）。ライセンスの付与は利用者に関わる変更であり、最初のリリースの変更点に含めるためである。
 - CODEBASE.md の「コードの配置」の表に、`.github/ISSUE_TEMPLATE/` の行（issue forms の不具合報告と機能要望）を加える。表がディレクトリの一覧であるためである。ルートの文書（LICENSE など）は表に加えない。
-- docs/design.md は変えない。付帯ファイルを「OSS としての付帯ファイル」の表の内容と一致させて作るためである。README.md のインストールの節に mise の手順がないことは 0023 の完了までの一時的な状態であり、設計は変わらない。
+- docs/design.md の「OSS としての付帯ファイル」の表の CONTRIBUTING.md の行（開発環境の用意、ビルド、テストの実行方法、コミットとプルリクエストの方針）を、「受け付けるもの（issue）と受け付けないもの（コードの提供、外部からのプルリクエスト）、issue の書き方」に改める。外部からのコードの提供を受け付けないと決めたためである。ほかの行は変えず、付帯ファイルを表の内容と一致させて作る。README.md のインストールの節に mise の手順がないことは 0023 の完了までの一時的な状態であり、設計は変わらない。
 
 ## 変更対象
 
@@ -234,12 +219,14 @@ docs/design.md で決めたのはリポジトリの文書の言語であり、�
 - `.github/ISSUE_TEMPLATE/bug_report.yml`、`feature_request.yml`、`config.yml`（新規）
 - `CHANGELOG.md`
 - `CODEBASE.md`
+- `docs/design.md`（「OSS としての付帯ファイル」の表の CONTRIBUTING.md の行）
 
 ## スコープ外
 
-- CODE_OF_CONDUCT.md と、プルリクエストのテンプレート。docs/design.md の「OSS としての付帯ファイル」の表にないためである。必要になれば別の issue で起票する。
+- CODE_OF_CONDUCT.md と、プルリクエストのテンプレート。docs/design.md の「OSS としての付帯ファイル」の表にないためである。外部からのプルリクエストを受け付けないので、プルリクエストのテンプレートは作らない。
+- 外部からのプルリクエストを GitHub の設定で制限する作業。リポジトリの設定であり、ファイルの変更ではないためである。GitHub で制限できるかは確かめていない。
 - Dependabot の設定（`.github/dependabot.yml`）。CI と同じく 0001 で扱う。
-- 非公開の脆弱性報告を GitHub の設定で有効にする作業。リポジトリの設定であり、ファイルの変更ではないためである。Q1 で A を選んだ場合は、公開時に要る作業として `## 解決方法` に書き残す。
+- 非公開の脆弱性報告を GitHub の設定で有効にする作業。リポジトリの設定であり、ファイルの変更ではないためである。公開時に要る作業として `## 解決方法` に書き残す。
 - docs/background.md、docs/compose.md、docs/runner.md、docs/run.md。0022 で扱う。
 
 ## テスト方針
@@ -262,19 +249,10 @@ docs/design.md で決めたのはリポジトリの文書の言語であり、�
 - README.md に、設計方針の「README.md」の節に挙げた未実装の機能（`--interpolate`、`--env-file`、`--bake-binds`、`--pull`、`OCICOMPOSE_USER`、runner イメージの検査、`--no-bake-env`）が書かれていない。
 - README.md の「使い方」のコマンドが、`examples/mysql-redis/README.md` のコマンドと一字一句同じである。
 - README.md に、Docker Desktop の `default-stop-timeout` が 3 秒の場合の `docker stop` の挙動と、`docker stop -t 10` で猶予を明示する方法を書いている。
-- SECURITY.md の報告の方法と `config.yml` の `contact_links` が、Q1 の回答に従っている。
+- SECURITY.md の報告の方法と `config.yml` の `contact_links` が、GitHub の非公開の脆弱性報告を案内している。
+- CONTRIBUTING.md に、コードの提供を受け付けないことと、外部からのプルリクエストを受け付けずマージせずに閉じることが書かれている。
 - テスト方針の確認の結果（README.md のコマンドを実行した環境を含む）を `## 解決方法` に書いている。issue forms の表示の確認は、マージ後に追記する。
 - CODEBASE.md の「コードの配置」に `.github/ISSUE_TEMPLATE/` の行がある。
 - CHANGELOG.md の `## develop` に、`ADD` として「Apache License 2.0 の LICENSE と、README.md、CONTRIBUTING.md、SECURITY.md、issue のテンプレート（不具合の報告と機能の要望）を追加した」を記載している。
-
-## 判断待ち
-
-- Q1: SECURITY.md に書く脆弱性の報告先をどれにするか。
-  - A: GitHub の非公開の脆弱性報告（Private vulnerability reporting）。SECURITY.md には `https://github.com/Yasushi/ocicompose/security/advisories/new` を書き、`config.yml` の `contact_links` にも同じリンクを置く。メールアドレスを公開せずに済み、報告から修正の公開（GitHub Security Advisory）までを GitHub の中で扱える。リポジトリの Settings で有効にする作業が要る。公開リポジトリで有効にできる機能と理解しているが、この環境から GitHub の文書を開けず確かめていない。private の間に有効にできない場合は、公開と同時に有効にする。
-  - B: メール。SECURITY.md に報告用のアドレスを書く。GitHub のアカウントがない報告者も使えるが、アドレスを公開することになる。
-  - C: 非公開の窓口を設けず、公開の issue で受け付ける。権限を落とす機能の安全性を保証しない方針とは整合するが、「脆弱性として扱うもの」に挙げた `build` の問題も、修正の前に公開されることになる。
-  - 推奨は A である。アドレスを公開せず、報告者と保守者の両方が GitHub の中で完結できるためである。
-  - 影響: 設計方針（SECURITY.md の「報告の方法」、`config.yml` の `contact_links`）、スコープ外（有効にする作業の書き残し）、完了条件。
-  - 回答:
 
 ## 解決方法
