@@ -5,7 +5,7 @@
 - Completed: {YYYY-MM-DD}
 - Model: Opus 5.5
 - Branch: feature/add-runner-validation
-- Polished: 2026-12-20
+- Polished: 2026-12-27
 - Refreshed: 2026-12-27
 
 ## 前提となる issue
@@ -141,7 +141,7 @@ docs/design.md のとおりに `CMD` も警告すると、同梱のサンプル�
 | 条件 | 検査 | 理由 |
 |---|---|---|
 | アーキテクチャが `--platform` と一致する | エラー。既存の `Fetcher.checkPlatform` のまま変えない | 0004 で実装済みである。この issue では runner イメージでのテストを加える |
-| `/svc` と `/.ocicompose` を持たない | エラー（終了コード 1） | 統合イメージがサービスの rootfs とイメージ内用バイナリを置く場所であり、中身が混ざる |
+| `/svc` と `/.ocicompose` を空のディレクトリ以外の形で持たない | エラー（終了コード 1）。空のディレクトリは許す | 統合イメージがサービスの rootfs とイメージ内用バイナリを置く場所である。中身のあるディレクトリは中身が混ざり、ファイルとシンボリックリンクはサービスのレイヤーを書けないか別の場所に書く。空のディレクトリは上のレイヤーのディレクトリの項目で属性が置き換わるだけである |
 | テストコマンドのユーザーを runner イメージで解決できる | エラー（終了コード 2） | `run` が実行時に同じ解決をして、失敗すると終了コード 126 になる |
 | テストコマンドに必要なコマンドとライブラリが入っている | しない | テストコマンドはビルド時に分からない |
 | `ENTRYPOINT` と `CMD` に頼らない | `ENTRYPOINT` が空でなければ警告する（Q1 の推奨。回答で変わる） | 統合イメージでは init に置き換わり、runner イメージの値は使われない |
@@ -153,7 +153,7 @@ docs/design.md のとおりに `CMD` も警告すると、同梱のサンプル�
 - `x-ocicompose.base` があれば、検査の前に `checking runner image <参照>` をログに書く。runner イメージのレイヤーをすべて読むので、大きなイメージでは時間がかかるためである。
 - 検査は次の順に行う。エラーになった検査でビルドを終え、後の検査は行わない。1 は警告を書くだけで、ビルドを止めない。
   1. `ENTRYPOINT` の警告。設定ファイルだけで判定できる。
-  2. `/svc` と `/.ocicompose` の有無。
+  2. `/svc` と `/.ocicompose` の中身。
   3. テストコマンドのユーザーの解決。
 - 2 を 3 より先に行うのは、2 でエラーになる runner イメージは runner イメージとして使えず、3 の結果を出しても意味がないためである。
 - 検査のあと、`ctx.Err()` を確かめる。レイヤーの読み出しは `ctx` を受け取らないので、`servicesOf` と同じく、区切りで中断を確かめる。
@@ -170,8 +170,9 @@ type MergedFS struct{ ... }
 // ReadMergedFS は img の全レイヤーの tar のヘッダーを読み、最終的なファイルシステムの項目を求める。
 func ReadMergedFS(img v1.Image) (*MergedFS, error)
 
-// Contains は、名前 name の項目か、name の下の項目があるかを返す。
-func (m *MergedFS) Contains(name string) bool
+// Occupied は、名前 name の項目がディレクトリ以外の項目か、name の下に項目があるかを返す。
+// name が空のディレクトリだけなら false を返す。
+func (m *MergedFS) Occupied(name string) bool
 
 // Readlink は、パス p の項目がシンボリックリンクなら、そのリンク先と true を返す。
 func (m *MergedFS) Readlink(p string) (target string, isLink bool, err error)
@@ -183,13 +184,13 @@ func (m *MergedFS) ReadFile(p string) ([]byte, error)
 - `ReadMergedFS` は、`flatten.go` の `readLayerInfo` と `finalEntries` を使う。`resolve` の中の、全レイヤーに `readLayerInfo` を呼ぶ部分を `readLayerInfos(layers)` に切り出し、`resolve` と `ReadMergedFS` で共有する。whiteout の規則を平坦化と 1 箇所にまとめるためである。
 - `ReadMergedFS` は `validateAncestors` を呼ばない。runner イメージのレイヤーは平坦化せずにそのまま統合イメージに置くので、Docker が受け付けるイメージを、この検査で新たに拒否しないためである。
 - 名前とパスの扱い：
-  - `Contains` の `name` は、`svc` のような正規化済みの相対パスとする。最終的なファイルシステムに、名前が `name` の項目か、`name/` で始まる項目があれば true を返す。親のディレクトリの項目がない項目（tar の展開で暗黙に作られるディレクトリ）も数える。
+  - `Occupied` の `name` は、`svc` のような正規化済みの相対パスとする。最終的なファイルシステムに、名前が `name` でディレクトリ以外の種類（通常のファイル、シンボリックリンク、ハードリンクなど）の項目があるか、`name/` で始まる項目があれば true を返す。`name/` で始まる項目は、親のディレクトリの項目がない項目（tar の展開で暗黙に作られるディレクトリ）と、空のディレクトリの項目も数える。名前が `name` のディレクトリの項目だけがある場合と、項目がない場合は false を返す。
   - `Readlink` と `ReadFile` の `p` は、`/` で始まる rootfs の中の絶対パスとする。`rootfs.ResolveLinks`（後述）の返り値をそのまま渡せるようにするためである。
   - `Readlink` は、項目がシンボリックリンクならリンク先（tar の `Linkname`）と true を、それ以外の項目か暗黙のディレクトリなら `""` と false を返す。項目も、その下の項目もなければ `fs.ErrNotExist` を包んだエラーを返す。
   - `ReadFile` は、通常のファイルなら中身を返し、ハードリンクなら `linkSource` でたどった通常のファイルの中身を返す。項目がなければ `fs.ErrNotExist` を包んだエラーを返す。ディレクトリ、シンボリックリンク、それ以外の種類の項目なら `read <p>: not a regular file` を返す。シンボリックリンクはたどらず、呼び出し側が `rootfs.ResolveLinks` で先に解決する。
   - `ReadFile` は、その項目のあるレイヤーを `walkLayer` で読み、`entry.index` の項目の中身を取り出す。`walkLayer` はレイヤーを最後まで読むので、ダイジェストも確かめる。
 - 祖先にシンボリックリンクがある項目（例：下のレイヤーの `etc -> usr/etc` と、上のレイヤーの `etc/passwd`）は、名前のまま扱う。Docker は書き込み時にシンボリックリンクをたどるが、`MergedFS` はたどらない。Docker が作るレイヤーにはこの形の項目が現れないので、対応しない。
-- `ReadMergedFS` は、runner イメージのレイヤーをすべて 1 回伸張して読む。ユーザーを解決する場合は、`/etc/passwd` と `/etc/group` のあるレイヤーをもう 1 回ずつ読む。ビルドの時間は、この読み出しの分だけ増える。`/svc` と `/.ocicompose` は、どのレイヤーでも置かれるか whiteout で消されうる。そのため、whiteout を適用したあとにこれらがないこと（通常の runner イメージ）を確かめるには、全レイヤーのヘッダーを読むほかない。
+- `ReadMergedFS` は、runner イメージのレイヤーをすべて 1 回伸張して読む。ユーザーを解決する場合は、`/etc/passwd` と `/etc/group` のあるレイヤーをもう 1 回ずつ読む。ビルドの時間は、この読み出しの分だけ増える。`/svc` と `/.ocicompose` とその下の項目は、どのレイヤーでも置かれるか whiteout で消されうる。そのため、whiteout を適用したあとにこれらがないか空のディレクトリだけであること（通常の runner イメージではどちらもない）を確かめるには、全レイヤーのヘッダーを読むほかない。
 
 ### シンボリックリンクの解決（`internal/rootfs`）
 
@@ -210,7 +211,10 @@ func ResolveLinks(p string, read LinkReader) (string, error)
 
 ### `/svc` と `/.ocicompose` の検査
 
-- `MergedFS.Contains` で、`spec.SvcDir` と `spec.Dir` から先頭の `/` を除いた名前（`svc` と `.ocicompose`）を調べる。項目の種類（ディレクトリ、ファイル、シンボリックリンク）は問わず、空のディレクトリもエラーにする。ファイルやシンボリックリンクがあると、統合イメージを展開するときにサービスのレイヤーを書けないか、別の場所に書くためである。
+- `MergedFS.Occupied` で、`spec.SvcDir` と `spec.Dir` から先頭の `/` を除いた名前（`svc` と `.ocicompose`）を調べ、true ならエラーにする。
+  - ファイルとシンボリックリンクはエラーにする。統合イメージを展開するときに、サービスのレイヤーを書けないか、別の場所に書くためである。
+  - 中身のあるディレクトリはエラーにする。runner イメージの中身と、サービスの rootfs やイメージ内用バイナリが混ざるためである。
+  - 空のディレクトリは許す。サービスのレイヤーは `writeFlattened`（`internal/image/flatten.go`）が先頭に `svc/` と `svc/<サービス名>/` のディレクトリの項目を置き、制御用のレイヤーは `controlLayer`（`internal/image/assemble.go`）が `.ocicompose/` のディレクトリの項目を置く。`Assemble` はこれらを runner イメージのレイヤーの上に `mutate.AppendLayers` で重ねるので、空のディレクトリは上のレイヤーのディレクトリの項目で属性が置き換わるだけで、中身は混ざらない。Docker が受け付ける runner イメージを、この検査で新たに拒否しないためでもある（`ReadMergedFS` が `validateAncestors` を呼ばないのと同じ方針）。サービスが 0 個のときは空の `/svc` が残るが、init は `services.json` を読むので動作に影響しない。
 - 下のレイヤーにあっても、上のレイヤーの whiteout（`.wh.svc` や最上位の `.wh..wh..opq`）で消えていればエラーにしない。
 - 見つかったパスをすべて 1 つのエラーにまとめる。メッセージは次のとおりとする。`<paths>` は `/svc`、`/.ocicompose`、`/svc and /.ocicompose` のどれかである。
 
@@ -259,7 +263,7 @@ runner image "<参照>" sets ENTRYPOINT <値>, which the integrated image does n
 
 ### docs/design.md と CODEBASE.md の更新
 
-- docs/design.md の「要件」の表を、設計方針の「検査する値と検査しない値」に合わせる。ユーザーの行は「テストコマンドのユーザー（`x-ocicompose.user`、なければ runner イメージの `USER`）を、runner イメージの `/etc/passwd` と `/etc/group` で解決できる」とし、数値の uid が `/etc/passwd` にないことは許すと書く。`ENTRYPOINT` と `CMD` の行は Q1 の回答に合わせる。表の下に、検査は whiteout を適用したあとのファイルシステムで行うこと、警告は `--strict` の対象にしないことを書く。
+- docs/design.md の「要件」の表を、設計方針の「検査する値と検査しない値」と「`/svc` と `/.ocicompose` の検査」に合わせる。`/svc` と `/.ocicompose` の行は、空のディレクトリは許すと書き、理由を「中身が混ざる」から、ファイルとシンボリックリンクと中身のあるディレクトリに分けて書き直す。ユーザーの行は「テストコマンドのユーザー（`x-ocicompose.user`、なければ runner イメージの `USER`）を、runner イメージの `/etc/passwd` と `/etc/group` で解決できる」とし、数値の uid が `/etc/passwd` にないことは許すと書く。`ENTRYPOINT` と `CMD` の行は Q1 の回答に合わせる。表の下に、検査は whiteout を適用したあとのファイルシステムで行うこと、警告は `--strict` の対象にしないことを書く。
 - docs/design.md の「テストと CI」の単体テストの対象に、runner イメージの検査を加える。
 - CODEBASE.md の「コードの配置」の `internal/image/` の説明に、レイヤーを重ねた結果の読み出し（`MergedFS`）を加える。`internal/rootfs/` の説明に、レイヤーから読んだ rootfs でもシンボリックリンクを解決できること（`ResolveLinks`）を加える。
 
@@ -286,14 +290,15 @@ runner image "<参照>" sets ENTRYPOINT <値>, which the integrated image does n
 `rootfs.ResolveLinks` に渡す `LinkReader` は、本番と同じ `MergedFS.Readlink` か `Resolve` が作るものだけを使い、テスト用の関数を作らない。
 
 - 単体テスト（`internal/image`、`MergedFS`）：
-  - `Contains`：項目があること、下のレイヤーの項目が上のレイヤーの `.wh.<名前>` と最上位の `.wh..wh..opq` で消えること、親のディレクトリの項目がない項目（`svc/x` だけ）で親の名前が true になること、名前が前方一致するだけの項目（`svcx`）で false になること。
+  - `Occupied`：名前の通常のファイルとシンボリックリンクで true になること、名前の空のディレクトリの項目だけで false になること、名前のディレクトリの下に項目（空のディレクトリを含む）があれば true になること、下のレイヤーの項目が上のレイヤーの `.wh.<名前>` と最上位の `.wh..wh..opq` で消えること、下のレイヤーの `svc/x` が上のレイヤーの `svc/.wh.x` で消えて空のディレクトリだけが残れば false になること、親のディレクトリの項目がない項目（`svc/x` だけ）で親の名前が true になること、名前が前方一致するだけの項目（`svcx`）で false になること、項目がなければ false になること。
   - `Readlink`：シンボリックリンク、通常のファイル、暗黙のディレクトリ、存在しないパス（`fs.ErrNotExist`）。
   - `ReadFile`：上のレイヤーで置き換えたファイルの中身が上のものになること、ハードリンクの中身、ハードリンクの元の名前が上のレイヤーで消された場合の中身、存在しないパス（`fs.ErrNotExist`）、ディレクトリとシンボリックリンクのエラー。
   - 平坦化の既存のテストがそのまま通ること（`readLayerInfos` の切り出しで挙動が変わらないこと）。
 - 単体テスト（`internal/rootfs`）：既存の `Resolve` のテストがそのまま通ること。
 - 結合テスト（`cmd/ocicompose`、`run` を呼ぶ）：
-  - `/svc` を持つ、`/.ocicompose` を持つ、両方を持つ、`svc/x` だけを持つ runner イメージで、終了コード 1 とメッセージ。サービスのイメージを取得していないこと（標準エラー出力に `for service` を含む `fetching image` の行がないこと）と、書き出し先に何も残らないこと。
+  - `/svc` が通常のファイルである、`/svc` がシンボリックリンクである、`/.ocicompose` が中身のあるディレクトリである、両方が中身のあるディレクトリである、`svc/x` だけを持つ runner イメージで、終了コード 1 とメッセージ。サービスのイメージを取得していないこと（標準エラー出力に `for service` を含む `fetching image` の行がないこと）と、書き出し先に何も残らないこと。
   - 下のレイヤーの `/svc` を上のレイヤーの whiteout で消した runner イメージで、ビルドに成功すること。
+  - 空のディレクトリの `/svc` と `/.ocicompose` を持つ runner イメージで、ビルドに成功し、統合イメージの `/svc/<サービス名>/` と `/.ocicompose/` の中身が、空のディレクトリを持たない runner イメージの場合と同じであること。
   - `x-ocicompose.user` の名前が `/etc/passwd` にある場合に成功し、`services.json` の `runner.user` がその値であること。名前がない場合、名前の group が `/etc/group` にない場合、範囲を超える数値の場合に、終了コード 2 とメッセージ。数値の uid が `/etc/passwd` にない場合に成功すること。
   - `/etc/passwd` が別のパスへのシンボリックリンクである場合と、ハードリンクである場合に、リンク先の中身で解決すること。
   - runner イメージの `USER` が `/etc/passwd` にない名前で、`x-ocicompose.user` がない場合に、終了コード 2 と `USER` のメッセージ。`x-ocicompose.user` があれば `USER` を検査しないこと。
