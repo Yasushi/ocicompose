@@ -5,7 +5,7 @@
 - Completed: {YYYY-MM-DD}
 - Model: Opus 5.5
 - Branch: feature/add-pull-policy
-- Polished: 2026-12-20
+- Polished: 2026-12-27
 - Refreshed: 2026-12-27
 
 ## 前提となる issue
@@ -192,6 +192,7 @@ docker CLI を次の順で実行する。どちらも `exec.CommandContext` で�
 - 3 の標準エラー出力が空の場合は、末尾の括弧を付けない。
 - ローカルにない（`PullNever`）：`not found in the local Docker, and --pull never does not pull from the registry; build or pull the image into the local Docker, or use --pull missing`
 - ローカルになく、レジストリからの取得に失敗した（`PullMissing`）：`not found in the local Docker; pull from registry: <理由>`。ローカルのイメージを使うつもりで参照を書き損じた利用者が、ローカルを探したことを知れるようにするためである。
+- docker CLI が見つからず、レジストリからの取得に失敗した（`PullMissing`、`Fetched.DockerNotFound` が true）：`docker command not found in PATH, so the local Docker was not searched; pull from registry: <理由>`。Docker は動いているが docker CLI が PATH にない環境で、ローカルにしかないイメージを指定した利用者が、ローカルを探していないことを原因として知れるようにするためである。ビルドのログの `docker command not found in PATH` の行と合わせて、エラーの文だけでも原因が分かるようにする。
 - `docker pull --platform` の案内に参照を含めるのは、そのまま実行できるコマンドにするためである。classic の image store では、このコマンドでタグがほかのプラットフォームのイメージに付け替わる。タグの付け替えは利用者が選ぶ操作なので、案内はそのまま示す。
 
 ### docker CLI が見つからない場合とデーモンに接続できない場合
@@ -234,7 +235,7 @@ docker CLI を次の順で実行する。どちらも `exec.CommandContext` で�
   - ビルドのログに取得元を出すこと。
 - docs/design.md の「動作環境」の docker CLI の機能の段落を、`docker save --platform` に Docker Engine 28.0（API 1.48）以降が、`docker image inspect --platform` に 28.1（API 1.49）以降が要ることに直す。`docker image inspect --platform` は、ローカルのイメージの既定のプラットフォームが対象と異なる場合にだけ使うことも書く。
 - docs/design.md の「テストと CI」の E2E テストの行に、`--pull` の確認を加える。
-- CODEBASE.md の `cmd/ocicompose/` の説明で、`--pull` を未実装の一覧から除く。`e2e/` の説明に `e2e/testdata/pull/` を加える。「E2E テストの実行」には、setup が公式のイメージを `docker pull` して残すこと、ほかのアーキテクチャのイメージを `docker build --platform` で作ること、containerd image store でだけ実行するサブテストがあることを書く。同じ節の前提の Docker Hub の項にある「イメージを取得済みの 2 回目以降の所要時間は、Apple Silicon の macOS と Docker Desktop で 110 秒ほどである」も、測り直して改める。`--pull always` のビルドと `e2e/testdata/pull/registry` のビルドは 2 回目以降もレジストリから取得するので、「イメージを取得済みの 2 回目以降」という条件の書き方もそれに合わせる。
+- CODEBASE.md の `cmd/ocicompose/` の説明で、`--pull` を未実装の一覧から除く。`e2e/` の説明に `e2e/testdata/pull/` を加える。「E2E テストの実行」には、setup が公式のイメージを `docker pull` して残すこと、ほかのアーキテクチャのイメージを `docker build --platform` で作ること、containerd image store でだけ実行するサブテストがあることを書く。同じ節の前提の「対象のアーキテクチャは、ホストのアーキテクチャだけである。」は、プラットフォームの不一致のサブテストがほかのアーキテクチャのイメージを作って `--platform` で対象にすることと合わないので、「統合イメージを起動して確かめるのはホストのアーキテクチャだけである。ほかのアーキテクチャのイメージは、`--pull` のプラットフォームの不一致の確認のために作るだけで、起動しない」の趣旨に改める。同じ節の前提の Docker Hub の項にある「イメージを取得済みの 2 回目以降の所要時間は、Apple Silicon の macOS と Docker Desktop で 110 秒ほどである」も、測り直して改める。`--pull always` のビルドと `e2e/testdata/pull/registry` のビルドは 2 回目以降もレジストリから取得するので、「イメージを取得済みの 2 回目以降」という条件の書き方もそれに合わせる。
 - `examples/mysql-redis/README.md` の「自分の runner イメージへの差し替え」と `examples/runner-debian/README.md` を、手元の Docker にあるイメージは接頭辞なしでも既定の `--pull missing` で使えることに直す。`docker-daemon:` は、レジストリを探さずにローカルの Docker だけから読ませたい場合の書き方として残す。`examples/mysql-redis/compose.yml` の `docker-daemon:` は、0009 の判断どおり変えない。
 
 ## スコープ外
@@ -255,7 +256,7 @@ docker CLI とデーモンを使う経路は、単体テストでは `PATH` を�
 
 - `ParsePullPolicy`：3 つの値の解析と `String` との往復、空文字列と `Always` のような未知の値のエラー。
 - `PATH` を空のディレクトリにした `Fetch`（並列に実行しない）：
-  - `PullMissing` の接頭辞なしの参照（接続先が閉じたポートの `127.0.0.1:1/ocicompose/test:latest`）が、docker が見つからないエラーではなく `pull from registry` のエラーになること。このホストのループバックのポート 1 への接続を試み、待ち受けるプロセスがなければ接続を拒否されてすぐに失敗する。外部のレジストリに接続せずに、レジストリに切り替えたことを確かめるためである（Go の HTTP クライアントはループバックのアドレスにプロキシを使わない）。メッセージが `not found in the local Docker` を含まないこと（ローカルを探していないため）。
+  - `PullMissing` の接頭辞なしの参照（接続先が閉じたポートの `127.0.0.1:1/ocicompose/test:latest`）が、docker が見つからないエラーではなく `pull from registry` のエラーになること。このホストのループバックのポート 1 への接続を試み、待ち受けるプロセスがなければ接続を拒否されてすぐに失敗する。外部のレジストリに接続せずに、レジストリに切り替えたことを確かめるためである（Go の HTTP クライアントはループバックのアドレスにプロキシを使わない）。メッセージが `docker command not found in PATH, so the local Docker was not searched; pull from registry` を含み、`not found in the local Docker` を含まないこと（ローカルを探していないため）。
   - `PullNever` の接頭辞なしの参照が、`exec.ErrNotFound` を包んだ `--pull never needs the local Docker` のエラーになること。
   - `PullAlways` の接頭辞なしの参照が、`pull from registry` のエラーになること。
   - `PullAlways` の `docker-daemon:` の参照が、docker が見つからないエラーになること（`--pull` が `docker-daemon:` に効かないこと）。
@@ -306,6 +307,6 @@ E2E テスト：
 - `make check` と `make e2e` を実行した環境（ホストの OS とアーキテクチャ、Docker の種類と版、image store が classic か containerd か、複数のプラットフォームのサブテストを実行したか）を `## 解決方法` に書いている。
 - docs/design.md の「イメージの取得」「動作環境」「テストと CI」、CODEBASE.md、`examples/mysql-redis/README.md`、`examples/runner-debian/README.md` が、設計方針のとおりに更新されている。
 - 「書き直すコメントと文書」に挙げたコメントが、実装と一致している。
-- CHANGELOG.md の `## develop` の `ADD` に、次の趣旨のエントリがある：`build` に `--pull missing|always|never` を加えた。既定の `missing` では、接頭辞なしの参照（`image` と `x-ocicompose.base`）をローカルの Docker から先に探し、なければレジストリから取得する。`always` は常にレジストリから、`never` はローカルの Docker だけから取得する。ローカルのイメージに対象のプラットフォームがない場合と、Docker のデーモンに接続できない場合は、レジストリに切り替えずにエラーにする。docker CLI が見つからない場合は、`missing` ではレジストリから取得する。`docker-daemon:` と `docker-archive:` の参照には効かない。ビルドのログに各イメージの取得元を出す。サービスの `pull_policy` の警告に `--pull` の案内を添える。
+- CHANGELOG.md の `## develop` の `ADD` に、次の趣旨のエントリがある：`build` に `--pull missing|always|never` を加えた。既定の `missing` では、接頭辞なしの参照（`image` と `x-ocicompose.base`）をローカルの Docker から先に探し、なければレジストリから取得する。`always` は常にレジストリから、`never` はローカルの Docker だけから取得する。ローカルのイメージに対象のプラットフォームがない場合と、Docker のデーモンに接続できない場合は、レジストリに切り替えずにエラーにする。docker CLI が見つからない場合は、`missing` ではレジストリから取得し、取得に失敗したときはローカルを探していないことをエラーに含める。`docker-daemon:` と `docker-archive:` の参照には効かない。ビルドのログに各イメージの取得元を出す。サービスの `pull_policy` の警告に `--pull` の案内を添える。
 
 ## 解決方法
