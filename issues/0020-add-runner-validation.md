@@ -53,7 +53,7 @@ docs/design.md の「要件」の表の各行について、現行のコード�
 ### アーキテクチャの検査（`internal/image/fetch.go`）
 
 - `Fetcher.Fetch` は、参照の種類（`docker-daemon:`、`docker-archive:`、接頭辞なし）によらず、取得したイメージを `checkPlatform` で検査する。runner イメージとサービスのイメージの両方が対象である。接頭辞なしの参照では、`fetchRemote` がレイヤーを取得する前にも `checkPlatform` を呼ぶ。
-- `checkPlatform` は、設定ファイルの `os` と `architecture` が `Fetcher.Platform` と一致しなければ、`image platform is linux/arm64, but the target platform is linux/amd64; pull the image for the target platform with` に続けて `docker pull --platform linux/amd64` を案内するエラーを返す。`os` か `architecture` が空でもエラーにする。`variant` は比べない。
+- `checkPlatform` は、設定ファイルの `os` と `architecture` が `Fetcher.Platform` と一致しなければエラーを返す。エラーは `image platform is linux/arm64, but the target platform is linux/amd64; pull the image for the target platform with` に続けて `docker pull --platform linux/amd64` を案内する。`os` か `architecture` が空でもエラーにする。`variant` は比べない。
 - `Fetch` はエラーを `fetch image "<参照>": ` で包む。build はこのエラーを usageError で包まないので、終了コードは 1 である。
 - `cmd/ocicompose/build_test.go` の `TestBuildErrors` の「アーキテクチャの不一致」は、サービスのイメージだけで確かめている。runner イメージのアーキテクチャの不一致を確かめるテストはない。
 - `x-ocicompose.base` を省略すると、build は runner イメージに `empty.Image` を使い、`Fetch` を呼ばない。統合イメージの設定ファイルの `os`、`architecture`、`variant` は、`image.Assemble` が `--platform` の値にする。
@@ -74,7 +74,7 @@ runner イメージのファイルシステムを読む処理はない。
 runner イメージのレイヤーは、`image.Assemble` が `mutate.AppendLayers` でそのまま統合イメージの下に置く。
 `image.Assemble` は、runner イメージの `Entrypoint`、`Cmd`、`User`、`Healthcheck`、`StopSignal` を黙って置き換える（`internal/image/assemble.go` の `Assemble` のコメント）。
 
-### compose の値（`internal/compose/compose.go`）
+### `x-ocicompose` の値の読み込み（`internal/compose/compose.go`）
 
 - `XOcicompose` は `Base`、`User`、`Privileged` を持つ。`x-ocicompose.user` に空文字列を書いた場合は、書かなかった場合と同じく `User` が空になる。
 - `XOcicompose` は値の位置（ファイル名と行）を持たない。build の検査のエラーに、compose ファイルの位置は付けられない。
@@ -96,7 +96,7 @@ runner イメージのレイヤーは、`image.Assemble` が `mutate.AppendLayer
 ### レイヤーを whiteout を適用して読む処理（`internal/image/flatten.go`）
 
 whiteout を適用した最終的なファイルシステムを求める処理は、平坦化のためにすでにある。
-どれも非公開であり、`Flatten` の中でだけ使っている。
+次の関数はどれも非公開であり、`Flatten` の中でだけ使っている。
 
 - `readLayerInfo(layer, li)` は、1 枚のレイヤーの tar のヘッダーを読み、項目（`entry`）と whiteout（`whTree`、`whBelow`）を集める。AUFS のメタデータと PAX のグローバルヘッダーは読み飛ばす。項目の中身は読まない。
 - `finalEntries(infos)` は、上のレイヤーから順に、より上のレイヤーで上書きされたか隠された項目を除き、最終的なファイルシステムに残る項目を返す。
@@ -112,7 +112,7 @@ whiteout を適用した最終的なファイルシステムを求める処理�
 - `spec.SvcDir` は `/svc`、`spec.Dir` は `/.ocicompose` である。
 - `spec.RunDir`（`/run/ocicompose`）は、init が起動時に作る。init は `MkdirAll` で作り、古い `ready` を消し、`env/` を `RemoveAll` してから作り直す（`internal/supervisor/supervisor_linux.go`）。runner イメージが `/run/ocicompose` を持っていても、起動時に整えられる。
 
-### 公式イメージの ENTRYPOINT と CMD
+### 公式イメージの `ENTRYPOINT` と `CMD` の値
 
 2026-12-20 に Docker Hub から linux/amd64 の設定ファイルを読んで確かめた値である。
 
@@ -128,9 +128,9 @@ whiteout を適用した最終的なファイルシステムを求める処理�
 Docker の継承の規則により、このサンプルから作る runner イメージ（E2E テストの `ocicompose-e2e/runner-debian:latest`）の `CMD` は `["bash"]` になる。
 docs/design.md のとおりに `CMD` も警告すると、同梱のサンプルと E2E テストのビルドで必ず警告が出る（`## 判断待ち` の Q1）。
 
-### テストの補助関数
+### 既存のテストの補助関数
 
-- `cmd/ocicompose/build_test.go` は、`testLayer`（`archive/tar` で書いた tar から `tarball.LayerFromOpener` でメモリの上のレイヤーを作る）、`testFile`、`writeTestImage`（`mutate.AppendLayers(empty.Image, ...)` で重ねて `tarball.WriteToFile` で docker save 形式の tar に書き出す）を持つ。compose ファイルから `docker-archive:` で参照する。
+- `cmd/ocicompose/build_test.go` は、`testLayer`、`testFile`、`writeTestImage` を持つ。`testLayer` は、`archive/tar` で書いた tar から `tarball.LayerFromOpener` でメモリの上のレイヤーを作る。`writeTestImage` は、`mutate.AppendLayers(empty.Image, ...)` で重ねて `tarball.WriteToFile` で docker save 形式の tar に書き出す。書き出した tar は、compose ファイルから `docker-archive:` で参照する。
 - `internal/image/image_test.go` は、`file`、`dir`、`symlink`、`hardlink`、`makeLayer`、`layerFromBytes`、`makeImage` を持つ。
 - `TestBuildFull` の runner イメージ（`writeFullImages`）は、`User: "runner"`、`Entrypoint`、`Cmd` を設定し、レイヤーには `bin/runner-entry` だけを置く。`/etc/passwd` を持たない。
 
@@ -155,9 +155,9 @@ docs/design.md のとおりに `CMD` も警告すると、同梱のサンプル�
   1. `ENTRYPOINT` の警告。設定ファイルだけで判定できる。
   2. `/svc` と `/.ocicompose` の有無。
   3. テストコマンドのユーザーの解決。
-- 2 が失敗した runner イメージは、そもそも runner イメージとして使えないので、3 の結果を出しても意味がない。そのため 2 で止める。
+- 2 で失敗した runner イメージは runner イメージとして使えないので、3 の結果を出しても意味がない。そのため 2 で止める。
 - 検査のあと、`ctx.Err()` を確かめる。レイヤーの読み出しは `ctx` を受け取らないので、`servicesOf` と同じく、区切りで中断を確かめる。
-- 検査は `cmd/ocicompose/runner.go` の `checkRunner` に置き、`build` から呼ぶ。`spec.Runner.User` を決めるための runner イメージの設定ファイルの読み出しも `checkRunner` の前に移し、同じ値を使う。
+- 検査は `cmd/ocicompose/runner.go` の `checkRunner` に置き、`build` から呼ぶ。`spec.Runner.User` を決めるための runner イメージの設定ファイルの読み出しも `checkRunner` の前に移し、`checkRunner` と `spec.Runner.User` の決定で同じ設定ファイルの値を使う。
 
 ### レイヤーを重ねた結果の読み出し（`internal/image`）
 
@@ -186,10 +186,10 @@ func (m *MergedFS) ReadFile(p string) ([]byte, error)
   - `Contains` の `name` は、`svc` のような正規化済みの相対パスとする。最終的なファイルシステムに、名前が `name` の項目か、`name/` で始まる項目があれば true を返す。親のディレクトリの項目がない項目（tar の展開で暗黙に作られるディレクトリ）も数える。
   - `Readlink` と `ReadFile` の `p` は、`/` で始まる rootfs の中の絶対パスとする。`rootfs.ResolveLinks`（後述）の返り値をそのまま渡せるようにするためである。
   - `Readlink` は、項目がシンボリックリンクならリンク先（tar の `Linkname`）と true を、それ以外の項目か暗黙のディレクトリなら `""` と false を返す。項目も、その下の項目もなければ `fs.ErrNotExist` を包んだエラーを返す。
-  - `ReadFile` は、通常のファイルなら中身を、ハードリンクなら `linkSource` でたどった通常のファイルの中身を返す。項目がなければ `fs.ErrNotExist` を包んだエラーを、ディレクトリかシンボリックリンクかそれ以外の種類なら `read <p>: not a regular file` を返す。シンボリックリンクはたどらない。呼び出し側が `rootfs.ResolveLinks` で先に解決する。
-  - 中身は、その項目のあるレイヤーを `walkLayer` で読み、`entry.index` の項目の中身を読む。`walkLayer` はレイヤーを最後まで読むので、ダイジェストも確かめる。
+  - `ReadFile` は、通常のファイルなら中身を返し、ハードリンクなら `linkSource` でたどった通常のファイルの中身を返す。項目がなければ `fs.ErrNotExist` を包んだエラーを返す。ディレクトリ、シンボリックリンク、それ以外の種類の項目なら `read <p>: not a regular file` を返す。シンボリックリンクはたどらず、呼び出し側が `rootfs.ResolveLinks` で先に解決する。
+  - `ReadFile` は、その項目のあるレイヤーを `walkLayer` で読み、`entry.index` の項目の中身を取り出す。`walkLayer` はレイヤーを最後まで読むので、ダイジェストも確かめる。
 - 祖先にシンボリックリンクがある項目（例：下のレイヤーの `etc -> usr/etc` と、上のレイヤーの `etc/passwd`）は、名前のまま扱う。Docker は書き込み時にシンボリックリンクをたどるが、`MergedFS` はたどらない。Docker が作るレイヤーにはこの形の項目が現れないので、対応しない。
-- `ReadMergedFS` は、runner イメージのレイヤーをすべて 1 回伸張して読む。ユーザーを解決する場合は、`/etc/passwd` と `/etc/group` のあるレイヤーをもう 1 回ずつ読む。ビルドの時間は、この読み出しの分だけ増える。runner イメージの全レイヤーの有無を whiteout を適用して判定するには、全レイヤーのヘッダーを読むほかないためである。
+- `ReadMergedFS` は、runner イメージのレイヤーをすべて 1 回伸張して読む。ユーザーを解決する場合は、`/etc/passwd` と `/etc/group` のあるレイヤーをもう 1 回ずつ読む。ビルドの時間は、この読み出しの分だけ増える。runner イメージの最終的なファイルシステムの項目の有無を whiteout を適用して判定するには、全レイヤーのヘッダーを読むほかないためである。
 
 ### シンボリックリンクの解決（`internal/rootfs`）
 
@@ -223,11 +223,11 @@ runner image "<参照>" contains <paths>, which ocicompose reserves for the serv
 
 ### テストコマンドのユーザーの検査
 
-- 検査する値は、`services.json` の `runner.user` に書く値、つまり `x-ocicompose.user`、空なら runner イメージの `USER` である。`run` が実行時に解決するのはこの値だからである。設計書の表は `x-ocicompose.user` だけを挙げているが、runner イメージの `USER` が解決できない場合も実行時に同じく失敗するので、両方を検査する。
+- 検査する値は、`services.json` の `runner.user` に書く値、つまり `x-ocicompose.user`、空なら runner イメージの `USER` である。`run` が実行時に解決するのはこの値だからである。docs/design.md の「要件」の表は `x-ocicompose.user` だけを挙げているが、runner イメージの `USER` が解決できない場合も実行時に同じく失敗するので、両方を検査する。
 - 値が空なら検査しない。`run` は空を uid 0 として解決し、root の行が壊れていない限り失敗しないためである。また、ユーザーを指定しないビルドで、`/etc/passwd` と `/etc/group` を読む時間をかけないためである。
 - 値が空でなければ、名前か数値かによらず検査する。数値の uid でも、名前の group（`1000:staff`）、範囲を超える数値、照合した行の壊れた uid か gid で、実行時に失敗するためである。数値の uid が `/etc/passwd` にないことはエラーにしない（`ParseUser` の規則のまま）。
 - 手順：
-  1. `rootfs.ResolveLinks("/etc/passwd", m.Readlink)` で解決し、`m.ReadFile` で読む。どちらかが `fs.ErrNotExist` を返したら、内容を空とする。`rootfs.LookupUser` の `readEtc` と同じ扱いである。`/etc/group` も同じに読む。
+  1. `rootfs.ResolveLinks("/etc/passwd", m.Readlink)` で解決し、`m.ReadFile` で読む。どちらかが `fs.ErrNotExist` を返したら、内容を空とする。`rootfs.LookupUser` の `readEtc` と同じ扱いである。`/etc/group` も同じ手順で読む。
   2. `rootfs.ParseUser(値, passwd, group)` を呼ぶ。
 - `/etc/passwd` と `/etc/group` の読み出しの、`fs.ErrNotExist` 以外の失敗（シンボリックリンクの循環、通常のファイルではない、レイヤーの破損）は、`read /etc/passwd of runner image "<参照>": <理由>` として返し、終了コードは 1 とする。
 - `ParseUser` のエラーは、値の出所ごとに次のメッセージで包む。終了コードは 2 とする。`Argv` が空になるサービスと同じく、compose ファイルの記述（`x-ocicompose.user`）で直せる誤りだからである。
@@ -241,7 +241,7 @@ runner image "<参照>" contains <paths>, which ocicompose reserves for the serv
 
 ### `ENTRYPOINT` と `CMD` の警告
 
-Q1 の推奨（`ENTRYPOINT` だけを警告する）で書く。回答に応じて変える。
+この節は Q1 の推奨（`ENTRYPOINT` だけを警告する）に沿って書いている。回答に応じて変える。
 
 - runner イメージの設定ファイルの `Entrypoint` の長さが 0 でなければ、警告する。`nil` と空の配列は、どちらも設定されていないものとして扱う。
 - 警告は `build: warning: ` に続けて次の 1 行を書く。`<値>` は `encoding/json/v2` の `json.Marshal` で書いた JSON の配列（Dockerfile の exec 形式と同じ形）である。
@@ -257,7 +257,7 @@ runner image "<参照>" sets ENTRYPOINT <値>, which the integrated image does n
   - `--strict` は、イメージを取得する前に止まることで時間を無駄にしない。runner イメージの警告は取得したあとでしか分からないので、この性質を保てない。
 - `x-ocicompose.base` を省略した場合は警告しない（`empty.Image` の設定は空である）。
 
-### 文書
+### docs/design.md と CODEBASE.md の更新
 
 - docs/design.md の「要件」の表を、設計方針の「検査する値と検査しない値」に合わせる。ユーザーの行は「テストコマンドのユーザー（`x-ocicompose.user`、なければ runner イメージの `USER`）を、runner イメージの `/etc/passwd` と `/etc/group` で解決できる」とし、数値の uid が `/etc/passwd` にないことは許すと書く。`ENTRYPOINT` と `CMD` の行は Q1 の回答に合わせる。表の下に、検査は whiteout を適用したあとのファイルシステムで行うこと、警告は `--strict` の対象にしないことを書く。
 - docs/design.md の「テストと CI」の単体テストの対象に、runner イメージの検査を加える。
