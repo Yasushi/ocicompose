@@ -53,7 +53,7 @@ docs/design.md が「文書に明記する」「文書で案内する」とし�
 - docs/ には design.md だけがある。
 - README.md、LICENSE、CONTRIBUTING.md、SECURITY.md はない（0021 で作る）。
 - docs/design.md の「リポジトリの構成」は、docs/ に `background.md`（起動方式の比較）、`runner.md`（runner イメージの作り方）、`compose.md`（compose の対応範囲）を置くとしている。この 3 つに、統合イメージの起動の仕方を書く文書はない。
-- docs/design.md の「目的と位置づけ」は、ほかの方式（Docker-in-Docker、Pod 型、proot など）との比較が試作に付属する方式比較表にあるとし、その比較を docs/background.md として文書化するとしている。比較表（`poc/静的composeの起動方式比較 - 起動方式の比較.csv`）はリポジトリに含めていない。CODEBASE.md も「試作（`poc/`）はリポジトリに含めていない」としている。比較表の中身は、リポジトリ、issue、docs のどこにも転記されていない。
+- docs/design.md の「目的と位置づけ」は、ほかの方式（Docker-in-Docker、Pod 型、proot など）との比較が試作に付属する方式比較表にあるとし、その比較を docs/background.md として文書化するとしている。比較表（`poc/静的composeの起動方式比較 - 起動方式の比較.csv`）はリポジトリに含めていない。CODEBASE.md も「試作（`poc/`）はリポジトリに含めていない」としている。比較表の中身は、2026-12-27 にユーザーの回答を受けて、この issue の「起動方式の比較表の写し」に転記した。
 - docs/design.md が利用者向けの文書に書くとした事項は次のとおりである（節の名前で示す）。
   - 「イメージ内用バイナリ」：`exec` はデバッグ用の機能であり、テストコマンドに使わせないこと。
   - 「変数展開」：展開した値が統合イメージに平文で残ること。
@@ -84,6 +84,106 @@ examples：
 
 - 新しいイメージの設定は、コンテナの設定（`docker run` の引数で決まった `Cmd`、`-e` で渡した値を含む `Env`、ラベル）に `--change` を適用したものである。統合イメージは `ENTRYPOINT` を持つので、`--change` で `CMD` を変えなければ、`docker run` に渡したテストコマンドが新しいイメージの `CMD` になる。
 - 0015 の手動の確認で、`docker run -e` で渡した値が `Config.Env` と `/run/ocicompose/env/<サービス名>.json` に残ることを確かめている（issues/closed/0015-add-runtime-env.md の「解決方法」）。
+
+起動方式の比較表の写し（2026-12-27 に転記した。データであり、この issue の決定ではない）：
+
+- 出典は、ユーザーの Claude Sheet「静的composeの起動方式比較」の「起動方式の比較」シート（2026-12-27 時点の revision 6）である。試作のリポジトリでの名前は `poc/静的composeの起動方式比較 - 起動方式の比較.csv` である。表の文言は写したまま変えていない。
+- 列は、方式、コンテナに必要な特権、テストコマンド（エージェント）の権限、公式イメージ、イメージ 1 つと `docker run` 1 回で動くか、代償と注意点、向いている環境、検証の 8 つである。「検証」は、試作で確かめた行が「検証済み」、確かめていない行が「未検証（推測）」である。
+
+1. ocicompose：chroot + mount（今回の PoC）
+   - コンテナに必要な特権：--cap-add SYS_ADMIN --security-opt apparmor=unconfined
+   - テストコマンド（エージェント）の権限：なし。ocicompose run が、ケーパビリティをすべて手放し、no_new_privs を立て、x-ocicompose.user のユーザーに切り替えてから実行する。例外は素の docker exec で、root のままケーパビリティが残る
+   - 公式イメージ：○
+   - イメージ 1 つ、docker run 1 回で動くか：○
+   - 代償と注意点：起動オプションが要る。AppArmor のないホストなら SYS_ADMIN だけで足りる。SYS_ADMIN を使うのはミドルウェアの準備（/proc の mount）だけで、テストコマンドには渡さない
+   - 向いている環境：起動オプションを書ける環境（IntelliJ の Docker Run Target、GitHub Actions のジョブコンテナ）
+   - 検証：検証済み
+2. ocicompose：chroot のみ（mknod、/proc なし）
+   - コンテナに必要な特権：不要
+   - テストコマンド（エージェント）の権限：なし（同じ run で制限。このモードでは未確認）
+   - 公式イメージ：×
+   - イメージ 1 つ、docker run 1 回で動くか：○
+   - 代償と注意点：公式イメージが起動しない。mysql は、gosu が /proc/self/exe を、entrypoint が /dev/fd を参照して失敗する。redis は arm64 で COW バグの検査に失敗し、終了する
+   - 向いている環境：/proc を使わない自作イメージだけ
+   - 検証：検証済み
+3. ptrace でパスを書き換える（proot など）
+   - コンテナに必要な特権：不要（Docker の既定 seccomp は ptrace を許可）
+   - テストコマンド（エージェント）の権限：コンテナの既定のまま。run 相当の制限は足せる
+   - 公式イメージ：○（見込み）
+   - イメージ 1 つ、docker run 1 回で動くか：○
+   - 代償と注意点：syscall ごとに割り込むため遅くなる。I/O の多い DB ほど影響が大きい見込み。互換性の問題も出やすい
+   - 向いている環境：速度を問わない軽いサービス
+   - 検証：未検証（推測）
+4. 1つの rootfs に重ねる（方式A）
+   - コンテナに必要な特権：不要
+   - テストコマンド（エージェント）の権限：コンテナの既定のまま。run 相当の制限は足せる
+   - 公式イメージ：△
+   - イメージ 1 つ、docker run 1 回で動くか：○
+   - 代償と注意点：ベースイメージが違うと、glibc や /etc が衝突する。成り立つのはベースイメージがそろうときだけ
+   - 向いている環境：ベースを自分で選べるイメージ群
+   - 検証：未検証（推測）
+5. イメージ側を書き換えて /proc を使わない
+   - コンテナに必要な特権：不要
+   - テストコマンド（エージェント）の権限：コンテナの既定のまま。run 相当の制限は足せる
+   - 公式イメージ：△
+   - イメージ 1 つ、docker run 1 回で動くか：○
+   - 代償と注意点：gosu は、スーパーバイザーがユーザーを切り替えれば回避できる。bash の /dev/fd は回避できない。対応はイメージごとの個別作業になる
+   - 向いている環境：使うイメージが少なく、固定のとき
+   - 検証：未検証（推測）
+6. seccomp user notification で syscall を代行
+   - コンテナに必要な特権：不要
+   - テストコマンド（エージェント）の権限：コンテナの既定のまま。run 相当の制限は足せる
+   - 公式イメージ：○（理論上）
+   - イメージ 1 つ、docker run 1 回で動くか：○
+   - 代償と注意点：実装の難度が研究レベル
+   - 向いている環境：特になし
+   - 検証：未検証（推測）
+7. Docker-in-Docker（docker:dind）
+   - コンテナに必要な特権：--privileged
+   - テストコマンド（エージェント）の権限：DinD のコンテナ内で実行すると --privileged のまま。中の別コンテナで実行すれば分離できる
+   - 公式イメージ：○
+   - イメージ 1 つ、docker run 1 回で動くか：△
+   - 代償と注意点：ocicompose（chroot + mount）より強い権限（--privileged）が要る
+   - 向いている環境：特になし
+   - 検証：未検証（推測）
+8. Pod 型（ネットワーク名前空間を共有）
+   - コンテナに必要な特権：不要（起動側に Docker を操作する権限が必要）
+   - テストコマンド（エージェント）の権限：テスト用コンテナの権限を個別に決められる（--cap-drop ALL も可）。ただし、ランチャーは Docker を操作する権限を持つ
+   - 公式イメージ：○
+   - イメージ 1 つ、docker run 1 回で動くか：×
+   - 代償と注意点：コンテナが複数になり、起動用のランチャーが要る。固定アドレスは --network container: と --add-host db:127.0.0.1 で保つ。並列に起動しても衝突しない見込み
+   - 向いている環境：Docker を操作できる環境。「オプションなし」が絶対条件のとき
+   - 検証：未検証（推測）
+9. 参考：普通の docker compose
+   - コンテナに必要な特権：不要
+   - テストコマンド（エージェント）の権限：ホストか別コンテナで実行するので、サービスとは分離される
+   - 公式イメージ：○
+   - イメージ 1 つ、docker run 1 回で動くか：×
+   - 代償と注意点：準備完了まで 10.5〜12.7 秒かかった（ocicompose は初回で約 8.2 秒、焼き込み済みで 1.2〜2.5 秒）。固定ポートにすると、並列実行で衝突する
+   - 向いている環境：共有の E2E 環境
+   - 検証：検証済み
+
+類似ツール調査メモの要点（2026-12-20 に調べたもの。ユーザーの Claude Doc「ocicompose 類似ツール調査メモ」）：
+
+- 結論：既存の公式イメージをそのまま使い、特権なしの `docker run` 1 回で複数のサービスとテストを起動する汎用ツールは、調べた範囲では見つからなかった。方式が最も近いのは StartOS が内部で使う「1 つのコンテナの中でイメージごとに chroot する」仕組み（FOSDEM 2024 で docker compose の代替として発表）だが、StartOS 専用の機構で、compose.yml を読むツールとしては提供されていない。
+- 比べた観点は、既存の公式イメージをそのまま使えるか、起動が `docker run` 1 回で済むか、特権やホスト側の導入が要らないか、compose.yml を入力にできるか、の 4 点である。
+- 比較表の行（手法：まとめ方、起動の単位、必要な権限と前提、公式イメージ、ocicompose の用途との近さ）：
+  - ocicompose：各イメージを `/svc/<名前>/` に置き init が chroot で起動、`docker run` 1 回、特権なし（/proc が要るサービスは SYS_ADMIN）、そのまま使う、基準。
+  - StartOS の chroot 方式：1 コンテナ内でイメージごとに chroot、LXC コンテナ 1 つ、非特権 LXC で overlay の mount はホスト側、そのまま使う、方式はほぼ同じで製品内部の機構。
+  - supervisord と s6-overlay：1 つの Dockerfile に全サービスを入れて常駐を管理、`docker run` 1 回、特権なし、使えない（入れ直す）、起動形態は同じでイメージは手書き。
+  - devenv（processes コンテナ）：Nix で全プロセスを 1 イメージに、`docker run` 1 回、Nix（macOS は Linux ビルダー）、使わない（Nix パッケージ）、起動形態は同じで Nix が前提。
+  - Docker-in-Docker と Sysbox：コンテナの中で dockerd を動かす、`docker run` 1 回、DinD は `--privileged` で Sysbox はホストに導入、そのまま使う、compose をそのまま使えるが重い。
+  - `COPY --from` と includeimage：別イメージの rootfs を `/` に重ねる、起動の単位なし、BuildKit、重ねると衝突しやすい、起動の仕組みがない。
+  - docker-merge、go-docker-melt、dazzle：レイヤーやファイルを合成、起動の単位なし、前提なし、合成のみ、ビルド部分の参考。
+  - nix2container：Nix から OCI イメージを生成、起動の単位なし、Nix、`pullImage` で取り込める、ビルド部分の参考。
+  - Testcontainers（ComposeContainer）：テストコードから compose を起動、複数コンテナ、Docker デーモンへの接続、そのまま使う、目的は同じだが Docker 接続が要る。
+  - Dagger のサービス：パイプライン内でサービスをバインド、複数コンテナ、Dagger エンジン、そのまま使う、目的は同じだがエンジンが要る。
+  - GitHub Actions のサービスコンテナ：ジョブごとにサービスを起動、複数コンテナ、Linux ランナー、そのまま使う、CI だけで使える。
+  - Podman の Pod（kube play）：Pod 単位で複数コンテナ、複数コンテナ、Podman、そのまま使う、Docker 前提の環境では使えない。
+  - process-compose、services-flake、devenv：ホストでプロセスとして起動、プロセス群、Nix など、使わない、コンテナを使わず隔離がない。
+  - udocker：PRoot などでユーザー空間から実行、1 イメージずつ、root 不要、そのまま使う、束ねる機能がない。
+- メモは、手法を「1 コンテナに複数サービスを同居させる系」「イメージを合成する系」「複数コンテナを束ねる系」「コンテナを使わない系」の 4 系統に分け、各手法の仕組みと ocicompose との違いを出典つきで書いている。StartOS の方式は、非特権の LXC コンテナ 1 つに各イメージを overlay で重ね、chroot ごとに `/proc`、`/sys`、`/dev`、`/run` を bind mount し、overlay の mount はホスト側の API が行う。ocicompose との違いは、ビルド時にイメージを 1 つに焼き込まず実行時にホストが組み立てる点と、StartOS の中だけで使う機構である点である。
+- メモの ocicompose の行の「特権なし（/proc が要るサービスは SYS_ADMIN）」は、docs/design.md の「コンテナに必要な権限」と起動方式の比較表の 1 行目（`--cap-add SYS_ADMIN --security-opt apparmor=unconfined`）と食い違う。docs/design.md と比較表のほうが、現行の実装に合う。
 
 ## 設計方針
 
@@ -116,10 +216,13 @@ docs/design.md の「リポジトリの構成」にある 3 つに、統合イ�
 章立てを次のとおりにする。
 
 1. ocicompose が解く問題：起動オプションしか書けない環境（IntelliJ の Docker Run Target、GitHub Actions のジョブコンテナなど）で、イメージ 1 つと `docker run` 1 回で、ミドルウェアとテストコマンドを動かす。用途はローカル環境と CI の結合テストに限り、本番環境でサービスを動かす用途は想定しない。
-2. 起動方式の比較：試作の方式比較表をもとに、Docker-in-Docker、Pod 型、proot など、比較表にある方式と ocicompose（chroot と mount による同居）を表で比べる。比較の観点と評価は比較表のとおりにし、比較表にない評価を書き足さない。材料の扱いは「判断待ち」の Q1 で決める。
-3. この方式の制約：全サービスがネットワーク名前空間を共有するので同じポートで待ち受けるサービスを置けないこと、`CAP_SYS_ADMIN` が要ること、テストコマンドの権限を落とす機能は隔離を保証しないこと。詳細は docs/run.md と docs/compose.md の該当の節へリンクする。
+2. 方式の比較：「現状」の起動方式の比較表の写し（9 行）をもとに、ocicompose の方式（chroot と mount）と、ほかに考えられる起動方式を表で比べる。列は比較表のとおり（コンテナに必要な特権、テストコマンドの権限、公式イメージ、イメージ 1 つと `docker run` 1 回で動くか、代償と注意点、向いている環境、検証）にし、比較表にない評価を書き足さない。「未検証（推測）」の行は、推測であることを表のまま残す。
+3. 既存ツールとの比較：「現状」の類似ツール調査メモの比較表（14 行）と結論、StartOS の事例をもとに、既存のツールの中での ocicompose の位置を書く。表の列はメモのとおり（まとめ方、起動の単位、必要な権限と前提、公式イメージ、ocicompose の用途との近さ）にし、各ツールの出典の URL を添える。メモの ocicompose の行の必要な権限は、docs/design.md の「コンテナに必要な権限」に合わせて `--cap-add SYS_ADMIN --security-opt apparmor=unconfined` と書く（「現状」の最後の項目）。
+   - 2 と 3 で重なる 4 つ（Docker-in-Docker、Pod 型と Podman の Pod、1 つの rootfs に重ねる方式と `COPY --from` や includeimage、proot と udocker）は、方式としての評価を 2 にだけ書く。2 の表は、特権とテストコマンドの権限の列を持ち、方式としての評価ができるためである。3 の表では、該当するツールの行を残し、権限と代償の説明は「方式の比較」の該当する行を参照する形にして、同じ評価を 2 か所に書かない。
+   - 調査メモの「StartOS の特許」の節と「参考にできる点」の節は載せない。前者は利用者が ocicompose を使うかを決める材料ではなく、後者は ocicompose の今後の検討の案であり、どちらも利用者向けの文書の内容ではないためである。
+4. この方式の制約：全サービスがネットワーク名前空間を共有するので同じポートで待ち受けるサービスを置けないこと、`CAP_SYS_ADMIN` が要ること、テストコマンドの権限を落とす機能は隔離を保証しないこと。詳細は docs/run.md と docs/compose.md の該当の節へリンクする。
 
-- 数値（準備完了までの時間など）を載せる場合は、測った条件（イメージ、ホスト、Docker）を添える。条件が分からない数値は載せない。
+- 数値（準備完了までの時間など）を載せる場合は、測った条件（イメージ、ホスト、Docker）を添える。条件が分からない数値は載せない。起動方式の比較表の 9 行目（普通の docker compose）の「準備完了まで 10.5〜12.7 秒かかった（ocicompose は初回で約 8.2 秒、焼き込み済みで 1.2〜2.5 秒）」も、試作の自作のイメージで測った値で条件を添えられないので、そのままは載せない。普通の docker compose と ocicompose の準備完了までの時間を比べる場合は、`examples/mysql-redis` で測り直し、測った環境とともに載せる。
 - docs/design.md の「初期状態の焼き込み」にある試作の数値（準備完了までの時間が約 8.2 秒から 1.2〜2.5 秒に縮んだ）も、docs/run.md と同じく載せない。試作が使った自作のイメージは再現できず（docs/design.md の「リポジトリの構成」）、測った条件を添えられないためである。
 
 ### docs/compose.md
@@ -210,7 +313,7 @@ docker run --rm --cap-add SYS_ADMIN --security-opt apparmor=unconfined \
 
 - 「リポジトリの構成」の木の `docs/` に `run.md`（統合イメージの起動と初期状態の焼き込み）を加え、`compose.md` の説明を「compose の対応範囲とビルドのオプション」に、`background.md` の説明を「背景と起動方式の比較」に変える。
 - 現状に挙げた「文書に明記する」「文書で案内する」の各箇所の文を、書いた文書の名前を含む形に改める（例：「この制約は docs/run.md に明記する」）。後の変更で、対応する利用者向けの文書を探せるようにするためである。
-- 「目的と位置づけ」の比較表の記述は、「判断待ち」の Q1 の回答に合わせて改める。
+- 「目的と位置づけ」の、比較が試作に付属する方式比較表にあるとする記述を、比較を docs/background.md の「方式の比較」と「既存ツールとの比較」に書いたことを示す文に改める。
 - 「ホスト用 CLI」の、`OCICOMPOSE_INIT_BINARY` を「隠しオプション」と呼んでいる文を、「開発者向けの環境変数」と呼ぶ形に改める。`buildUsage` の `Environment:` の欄に表示され、使い方から隠れてはいないためである。`cmd/ocicompose/build.go` の `envInitBinary` のコメントも同じく改める。
 
 ### CODEBASE.md
@@ -233,7 +336,7 @@ docker run --rm --cap-add SYS_ADMIN --security-opt apparmor=unconfined \
 - `docs/run.md`（新規）
 - `README.md`（文書を案内する節、docs/design.md への案内の差し替え、起動オプションと停止の要点からのリンク）
 - `examples/runner-debian/README.md`（要件の参照先と、uid の節の移動）
-- `docs/design.md`（「リポジトリの構成」、文書に明記するとした各箇所、「ホスト用 CLI」の `OCICOMPOSE_INIT_BINARY` の呼び名、Q1 の回答に応じて「目的と位置づけ」）
+- `docs/design.md`（「リポジトリの構成」、文書に明記するとした各箇所、「ホスト用 CLI」の `OCICOMPOSE_INIT_BINARY` の呼び名、「目的と位置づけ」）
 - `cmd/ocicompose/build.go`（`envInitBinary` のコメントだけ）
 - `CODEBASE.md`（`docs/` の行と「利用者向けの文書」の節）
 - `CHANGELOG.md`
@@ -276,15 +379,6 @@ docker run --rm --cap-add SYS_ADMIN --security-opt apparmor=unconfined \
 - 文書中のコマンドを確かめた結果を、コマンド、確かめた環境（ホストの OS とアーキテクチャ、Docker の種類と版）、結果の表にして `## 解決方法` に書いている。`make e2e` が通っている。
 - CHANGELOG.md の `## develop` に、`ADD` として「利用者向けの文書 docs/background.md（背景と起動方式の比較）、docs/compose.md（compose の対応範囲とビルドのオプション）、docs/runner.md（runner イメージの作り方）、docs/run.md（統合イメージの起動と初期状態の焼き込み）を追加した」を記載している。
 - `## 判断待ち` が残っていない。
-
-## 判断待ち
-
-- Q1: docs/background.md の起動方式の比較表の材料をどうするか。比較表の元の CSV（`poc/静的composeの起動方式比較 - 起動方式の比較.csv`）はリポジトリにも issue にもなく、中身が分からない。
-  - A（推奨）: 着手の前に、ユーザーが CSV の中身をこの issue の「現状」に転記する（CSV のファイルはリポジトリに置かない）。docs/background.md は転記した中身をもとに書く。docs/design.md の「目的と位置づけ」は、比較を docs/background.md に書いたことを示す文に改める。設計書が約束した比較を、測った当事者の材料で書けるためである。
-  - B: 比較表を書かない。docs/background.md は「解く問題」と「この方式の制約」だけにし、docs/design.md の「目的と位置づけ」から比較表への言及を除く。比較の観点と評価を推測で書き足すことはしない。
-  - C: docs/background.md を別の issue に切り出し、材料がそろうまで pending にする。この issue は docs/compose.md、docs/runner.md、docs/run.md だけを扱う。
-  - 影響: 設計方針（docs/background.md、docs/design.md）、変更対象、完了条件、CHANGELOG.md のエントリ
-  - 回答:
 
 ## 解決方法
 
