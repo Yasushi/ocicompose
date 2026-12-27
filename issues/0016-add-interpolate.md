@@ -5,7 +5,7 @@
 - Completed: {YYYY-MM-DD}
 - Model: Opus 5.5
 - Branch: feature/add-interpolate
-- Polished: 2026-12-04
+- Polished: 2026-12-27
 - Refreshed: 2026-11-24
 
 ## 前提となる issue
@@ -20,9 +20,11 @@
 ## 関連 issue
 
 - `0014`（完了 2026-11-30）: `retries` に `!!int` だけを受け付けると決めた。展開した値の型の変換は、この決定の対象を変数の記法を含まない値に限る。
+- `0017`（open）: `--bake-binds`。`volumes` の文字列も展開の対象になる。`volumes` を `decoder` が読むようになると、「`--interpolate` なしの警告」の対象にも入る。どちらの issue も `Parse` と `Load` にオプションを加えるので、この issue で `ParseOptions` と `LoadOptions` の構造体を導入し、0017 はそれぞれに `BakeBinds` を加える（0017 の「`--interpolate` との関係」の「0017 が先に実装された場合」と同じ形）。
+- `0021`（open）: OSS の付帯ファイル。0021 が先に完了した場合、README.md の「制約と注意」にある「変数展開をしない」の項目を、この issue で書き換える。
 - `0022`（open）: 利用者向けの文書。`--interpolate`、`--env-file`、焼き込んだ値がイメージに残ることを書く。
 - `0026`（open）: compose ファイルの流用方法の検討。`x-ocicompose` を compose ファイルの外から渡す場合に、その値を展開するかが関わる。
-- `0027`（open）: `--no-bake-env`。このオプションを付けると `environment` と `env_file` の値を捨てるので、それらの値の展開と警告が要らなくなる。両方の issue のうち後に実装するほうが、組み合わせたときの動作を決める。
+- `0027`（open）: `--no-bake-env`。このオプションを付けると `environment` と `env_file` の値を捨てるので、それらの値の展開と警告が要らなくなる。組み合わせたときの動作は、0027 の「`--interpolate` との組み合わせ」に定めた。番号の順に 0016 を先に実装すれば、0027 がその節を実装する。0016 を後に実装する場合は、この issue でその節のとおりに実装する。
 
 ## 目的
 
@@ -56,9 +58,16 @@ build（`cmd/ocicompose/build.go`）：
 依存：
 
 - `go.mod` に compose-go はない。`github.com/sirupsen/logrus` は go-containerregistry 経由の間接依存（v1.9.4）であり、docker/cli の `cli/config/configfile` が認証情報の取得の失敗を logrus の標準ロガーで警告する。
-- compose-go v2.16.2 の `go.mod` は、`github.com/sirupsen/logrus` v1.10.1 と `go.yaml.in/yaml/v4` v4.0.0-rc.4 を要求する。追加すると logrus は v1.10.1 に上がり、yaml/v4 は v4.0.0 のままである。
+- compose-go v2.16.2 の `go.mod` は、`github.com/sirupsen/logrus` v1.10.1 と `go.yaml.in/yaml/v4` v4.0.0-rc.4 を要求する。追加すると logrus は v1.10.1 に上がり、yaml/v4 は v4.0.0 のままである。v2.18.0 の `go.mod` の要求も同じ（logrus v1.10.1、`go.yaml.in/yaml/v4` v4.0.0）である。
 
-compose-go v2.16.2 の `template` パッケージの挙動（ソースで確かめた）：
+compose-go の版（2026-12-27 に確かめた）：
+
+- 0012 で挙動を確かめた docker compose v5.7.1 は compose-go v2.16.2 を使う。この issue の polish（2026-12-04）は v2.16.2 のソースに基づく。
+- docker compose v5.8.1 は compose-go v2.17.0 を使う（`go version -m` でプラグインのバイナリから確かめた）。v2.16.2 と v2.17.0 の差分を読んだところ、`template` パッケージの展開（`template.go`）と `loader/interpolate.go` の型の変換に差はない。差は `template.ExtractVariables` と `dotenv/parser.go` にある。
+- v2.17.0 の `dotenv/parser.go` には 3 つの変更がある。空の変数名をエラーにする（`key cannot be empty`）。改行で終わらない最後の行の、`=` を含まない変数名を値なしの変数として扱う。値なしの行の行番号の数え方を直す。いずれも、0013 の `parseDotenv` が v2.16.2 と異なる点として `dotenvParser` のコメントに挙げた扱いと同じ向きの変更なので、ocicompose の動作を変える必要はない。`dotenvParser` のコメントの「compose-go は空の変数名を受け付け」などの記述は v2.16.2 の挙動であり、採用する版に合わせて書き直す。
+- 2026-12-27 時点の最新は v2.18.0 である。v2.18.0 は `SubstituteWithOptions` が 1 つの値の中の失敗した参照をすべて集め、2 つ以上なら `errors.Join` で返す（v2.17.0 までは最初の 1 つだけ）。また、閉じ括弧のあとの残り（`${A}${B}` の `${B}` など）を、呼び出し元の設定（`WithoutLogging` を含む）を引き継いで展開する。既定値、`+` の値、`?` のメッセージの中の参照は、v2.18.0 でも `template.Substitute` で展開する。
+
+compose-go v2.16.2 の `template` パッケージの挙動（ソースで確かめた。v2.17.0 も同じ）：
 
 - `template.SubstituteWithOptions(value, mapping, opts...)` が値を展開する。`$$` は `$` になる。
 - 未定義の変数を空文字列にするときは、logrus の標準ロガーに `The "<名前>" variable is not set. Defaulting to a blank string.` を警告として書く。`WithoutLogging` を渡すと、最上位の参照では書かない。
@@ -69,7 +78,7 @@ compose-go v2.16.2 の `template` パッケージの挙動（ソースで確か�
 
 ## 設計方針
 
-### オプション
+### build のオプション
 
 - `build` に `--interpolate`（真偽値）と `--env-file <path>`（複数回指定できる）を加える。`buildUsage` と docs/design.md の「ホスト用 CLI」の書式をそろえる。
 - `--interpolate` なしで `--env-file` を指定したら、引数の誤りとして終了コード 2 で終わる。メッセージは `--env-file requires --interpolate` とする。
@@ -81,8 +90,15 @@ compose-go v2.16.2 の `template` パッケージの挙動（ソースで確か�
   - `Interpolate bool`：変数を展開するかどうか。
   - `Environ []string`：シェルの環境変数（`KEY=VALUE` の並び）。build は `os.Environ()` を渡す。テストが `t.Setenv` を使わずに値を渡せるようにするためである。同じ名前が複数あれば、最初のものを使う。
   - `EnvFiles []string`：`--env-file` のパス。`Interpolate` が false なら空でなければならない（build が先に検査する）。
-- `Parse` は `Parse(data []byte, filename string, vars Variables) (*Project, error)` に変える。`Variables` は、展開に使う変数の探索関数と展開の有無を持つ型とする。`Parse` はファイルを読まない性質を保つので、`.env` と `--env-file` のファイルは `Load` が読み、その結果を `Variables` として渡す。
+- `Parse` は `Parse(data []byte, filename string, opts ParseOptions) (*Project, error)` に変える。`ParseOptions` は `Vars Variables` を持つ。`Variables` は、展開に使う変数の探索関数と展開の有無を持つ型とする。`Parse` はファイルを読まない性質を保つので、`.env` と `--env-file` のファイルは `Load` が読み、その結果を `ParseOptions.Vars` として渡す。
+- 引数を構造体にするのは、0017（`BakeBinds`）と 0027（`DiscardEnvValues`）が同じ関数にオプションを加えるためである。0017 と 0027 はフィールドを加えるだけにし、関数の形を変えない。`ParseOptions` のゼロ値は、展開しない（現行の `Parse` と同じ動作）とする。
 - `Project` に `InterpolatedVars []string` を加える。展開に使い、定義されていた変数の名前を、重複を除いて昇順に並べる。`env_file` の展開に使った名前も含める。
+
+### compose-go の版
+
+- 実装するときの最新の docker compose のリリースが使う compose-go の版を使う（2026-12-27 時点では docker compose v5.8.1 の v2.17.0）。目的が docker compose と同じ展開をすることなので、compose-go の最新版ではなく、利用者が手元で使う docker compose にそろえる。
+- 採用した版で「現状」の `template` と `loader/interpolate.go` の挙動を確かめ直し、異なる点があれば、設計方針との差を `## 解決方法` に書く。採用した compose-go と docker compose の版も `## 解決方法` に書く。
+- 採用した版が v2.18.0 以降の場合は、展開のエラーが `errors.Join` で返ることがある。この場合は、`errors.As` で取り出した最初の `template.MissingRequiredError` か `template.InvalidTemplateError` を、これまでどおり 1 つの `*Error` として報告する。`compose.Load` は 1 つのエラーを返す現行の形を保つためである。未定義の変数の警告は、logrus の警告を受け取る方式なので、版によらず変えない。
 
 ### 変数の値を探す順序（プロジェクトの環境）
 
@@ -153,7 +169,7 @@ compose-go v2.16.2 の `template` パッケージの挙動（ソースで確か�
 - `--interpolate` のビルドでは、`Project.InterpolatedVars` が空でなければ、`interpolated variables: <名前>, <名前>` をビルドのログに 1 行で出す。値は出さない。
 - 未定義だった変数の名前は、この行に含めない。警告で別に出るためである。
 
-### コメントと文書
+### 書き直すコメントと文書
 
 - 「現状」に挙げた 0016 に触れるコメントを、実装に合わせて書き直す。
 - docs/design.md の「変数展開」に、展開した値の型の変換、未定義の変数の警告の条件、`.env` の値なしの行と展開、ビルドのログの形式を書き足す。
@@ -162,7 +178,7 @@ compose-go v2.16.2 の `template` パッケージの挙動（ソースで確か�
 ## スコープ外
 
 - `COMPOSE_DISABLE_ENV_FILE` などの、docker compose の動作を変える環境変数。ocicompose は `.env` を読むかどうかを `--env-file` の有無だけで決める。
-- `include`、`extends`、複数の compose ファイルの合成。ocicompose はこれらに対応しない（docs/design.md の「対応しない項目」）。
+- `include`、`extends`、複数の compose ファイルの合成。`include`（トップレベル）と `extends`（サービス）は、docs/design.md の「対応しない項目」の規則で未対応のキーとして警告して無視する。`build` の `-f` は 1 つのファイルだけを読むので、複数の compose ファイルの合成もしない（流用の方法は 0026 で検討する）。
 - `x-ocicompose` を compose ファイルの外から渡す場合の展開。0026 で検討する。
 
 ## テスト方針
@@ -182,7 +198,10 @@ compose-go v2.16.2 の `template` パッケージの挙動（ソースで確か�
 ## 完了条件
 
 - 上記の設計方針のとおりに実装され、`make check` が通る。
-- 「現状」に挙げた 0016 に触れるコメントが、実装と一致している。
+- 「現状」に挙げた 0016 に触れるコメントが、実装と一致している。`dotenvParser` のコメントの compose-go の版と、compose-go と異なる点の記述が、採用した版と一致している。
+- 採用した compose-go と docker compose の版と、その版で「現状」の挙動を確かめた結果を `## 解決方法` に書いている。
+- 0027 より後に実装した場合は、0027 の「`--interpolate` との組み合わせ」のとおりに実装し、0027 のテスト方針の該当するテストを加えている。
+- 0021 が先に完了している場合は、README.md の「制約と注意」の変数展開の項目を書き換えている。
 - docs/design.md の「ホスト用 CLI」と「変数展開」、CODEBASE.md が、設計方針のとおりに更新されている。
 - `make check` を実行した環境（ホストの OS とアーキテクチャ）を `## 解決方法` に書いている。
 - CHANGELOG.md の `## develop` に `ADD` として `--interpolate` と `--env-file` を記載している。
