@@ -5,7 +5,7 @@
 - Completed: {YYYY-MM-DD}
 - Model: Opus 5.5
 - Branch: feature/add-runner-validation
-- Polished: 2026-12-27
+- Polished: 2026-12-28
 - Refreshed: 2026-12-28
 
 ## 前提となる issue
@@ -21,7 +21,7 @@
 - `0018`（open）: `--pull`。0018 が加えるローカルの Docker のイメージの判定で、対象のプラットフォームのイメージがない場合のメッセージに `--pull always` の案内を入れる（`--pull never` では入れない）。`Fetcher.checkPlatform` のメッセージは 0018 でも変えない。アーキテクチャの検査は `Fetcher.checkPlatform` にあり、この issue でも変えない。
 - `0019`（open）: `OCICOMPOSE_USER` で実行時にテストコマンドのユーザーを上書きする。この issue はビルド時に決まるユーザー（`x-ocicompose.user`、なければ runner イメージの `USER`）だけを検査し、`OCICOMPOSE_USER` の値は検査できない。`OCICOMPOSE_USER` の値の検査と、`/etc/passwd` にない uid の扱いは 0019 で行う。
 - `0022`（open）: 利用者向けの文書。runner イメージの要件と、この issue の検査のエラーと警告を書く。
-- `0029`（open）: 統合イメージに `/oc` から `/.ocicompose/ocicompose` へのシンボリックリンクを置く。runner イメージがすでに `/oc` を持つ場合に、この issue の検査に `/oc` を加えるかは、0029 の `## 判断待ち` の Q1 で決める。0029 がこの issue より先に完了する場合は、この issue が Q1 の答えに従って `/oc` を検査に加える（0029 の「設計方針」）。
+- `0029`（open）: 統合イメージに `/oc` から `/.ocicompose/ocicompose` へのシンボリックリンクを置く。runner イメージがすでに `/oc` を持つ場合はビルド時にエラーにし、この issue の `/svc` と `/.ocicompose` の検査に `/oc` を加える（2026-12-28 のユーザーの判断）。0029 がこの issue より先に完了していれば、この issue が `/oc` を検査に加える。この issue が先に完了すれば、0029 が加える（「`/svc`、`/.ocicompose`、`/oc` の検査」）。
 
 ## 目的
 
@@ -110,7 +110,8 @@ whiteout を適用した最終的なファイルシステムを求める処理�
 
 ### 統合イメージが使うパス（`internal/spec/spec.go`）
 
-- `spec.SvcDir` は `/svc`、`spec.Dir` は `/.ocicompose` である。
+- `spec.SvcDir` は `/svc`、`spec.Dir` は `/.ocicompose` である。0029 が完了すると、`spec.LinkPath`（`/oc`）が加わる。
+- ocicompose が作った統合イメージは、中身のある `/svc` と `/.ocicompose` と、ラベル `io.ocicompose.version`（`image.LabelVersion`）を持つ。統合イメージは runner イメージには使わない（2026-12-28 のユーザーの判断。docs/design.md の「要件」の表の下）。
 - `spec.RunDir`（`/run/ocicompose`）は、init が起動時に作る。init は `MkdirAll` で作り、古い `ready` を消し、`env/` を `RemoveAll` してから作り直す（`internal/supervisor/supervisor_linux.go`）。runner イメージが `/run/ocicompose` を持っていても、起動時に整えられる。
 
 ### 公式イメージの `ENTRYPOINT` と `CMD` の値
@@ -142,7 +143,7 @@ docs/design.md のとおりに `CMD` も警告すると、同梱のサンプル�
 | 条件 | 検査 | 理由 |
 |---|---|---|
 | アーキテクチャが `--platform` と一致する | エラー。既存の `Fetcher.checkPlatform` のまま変えない | 0004 で実装済みである。この issue では runner イメージでのテストを加える |
-| `/svc` と `/.ocicompose` を空のディレクトリ以外の形で持たない | エラー（終了コード 1）。空のディレクトリは許す | 統合イメージがサービスの rootfs とイメージ内用バイナリを置く場所である。中身のあるディレクトリは中身が混ざり、ファイルとシンボリックリンクはサービスのレイヤーを書けないか別の場所に書く。空のディレクトリは上のレイヤーのディレクトリの項目で属性が置き換わるだけである |
+| `/svc`、`/.ocicompose`、`/oc`（0029 の完了後）を空のディレクトリ以外の形で持たない | エラー（終了コード 1）。空のディレクトリは許す | 統合イメージがサービスの rootfs、イメージ内用バイナリ、そのシンボリックリンクを置く場所である。中身のあるディレクトリは中身が混ざり、ファイルとシンボリックリンクはサービスのレイヤーを書けないか別の場所に書く。空のディレクトリは上のレイヤーのディレクトリの項目で属性が置き換わるだけである |
 | テストコマンドのユーザーを runner イメージで解決できる | エラー（終了コード 2） | `run` が実行時に同じ解決をして、失敗すると終了コード 126 になる |
 | テストコマンドに必要なコマンドとライブラリが入っている | しない | テストコマンドはビルド時に分からない |
 | `ENTRYPOINT` と `CMD` に頼らない | `ENTRYPOINT` が空でなければ警告する。`CMD` は警告しない | 統合イメージでは init に置き換わり、runner イメージの値は使われない |
@@ -210,18 +211,21 @@ func ResolveLinks(p string, read LinkReader) (string, error)
 - `Resolve(root, p)` は、`os.Lstat` と `os.Readlink` で `LinkReader` を作って `ResolveLinks` を呼ぶ。`Resolve` の挙動とエラーメッセージ（`resolve "<p>" in <root>: ...`）は変えない。既存の `TestResolve` などがそのまま通ることで確かめる。
 - `internal/image` は `internal/rootfs` を import しない。`MergedFS.Readlink` は `LinkReader` と同じ形のメソッドとし、`cmd/ocicompose` が両者をつなぐ。
 
-### `/svc` と `/.ocicompose` の検査
+### `/svc`、`/.ocicompose`、`/oc` の検査
 
-- `MergedFS.Occupied` で、`spec.SvcDir` と `spec.Dir` から先頭の `/` を除いた名前（`svc` と `.ocicompose`）を調べ、true ならエラーにする。
+- `MergedFS.Occupied` で、`spec.SvcDir` と `spec.Dir` から先頭の `/` を除いた名前（`svc` と `.ocicompose`）を調べ、true ならエラーにする。0029 が完了していれば、`spec.LinkPath` の `oc` も同じく調べる。
+  - `/oc` は、制御用のレイヤーのシンボリックリンクが runner イメージの `/oc` を置き換え、runner イメージの `/oc` が黙って使えなくなるので、エラーにする（2026-12-28 のユーザーの判断）。空のディレクトリの `/oc` は、置き換わっても失うものがないので、`/svc` と `/.ocicompose` と同じく許す。
   - ファイルとシンボリックリンクはエラーにする。統合イメージを展開するときに、サービスのレイヤーを書けないか、別の場所に書くためである。
   - 中身のあるディレクトリはエラーにする。runner イメージの中身と、サービスの rootfs やイメージ内用バイナリが混ざるためである。
   - 空のディレクトリは許す。サービスのレイヤーは `writeFlattened`（`internal/image/flatten.go`）が先頭に `svc/` と `svc/<サービス名>/` のディレクトリの項目を置き、制御用のレイヤーは `controlLayer`（`internal/image/assemble.go`）が `.ocicompose/` のディレクトリの項目を置く。`Assemble` はこれらを runner イメージのレイヤーの上に `mutate.AppendLayers` で重ねるので、空のディレクトリは上のレイヤーのディレクトリの項目で属性が置き換わるだけで、中身は混ざらない。Docker が受け付ける runner イメージを、この検査で新たに拒否しないためでもある（`ReadMergedFS` が `validateAncestors` を呼ばないのと同じ方針）。サービスが 0 個のときは空の `/svc` が残るが、init は `services.json` を読むので動作に影響しない。
 - 下のレイヤーにあっても、上のレイヤーの whiteout（`.wh.svc` や最上位の `.wh..wh..opq`）で消えていればエラーにしない。
-- 見つかったパスをすべて 1 つのエラーにまとめる。メッセージは次のとおりとする。`<paths>` は `/svc`、`/.ocicompose`、`/svc and /.ocicompose` のどれかである。
+- 見つかったパスをすべて 1 つのエラーにまとめる。メッセージは次のとおりとする。`<paths>` は、見つかったパスを `/svc`、`/.ocicompose`、`/oc` の順に並べ、2 つなら ` and ` で、3 つなら `/svc, /.ocicompose and /oc` のようにつないだものである。
 
 ```
 runner image "<参照>" contains <paths>, which ocicompose reserves for the service root filesystems and its own files; use a runner image without them
 ```
+
+- runner イメージの設定ファイルにラベル `io.ocicompose.version` があれば、上のメッセージに続けて `; the runner image looks like an integrated image built by ocicompose, which cannot be used as a runner image` を加える。統合イメージを runner イメージに書いた利用者に、パスの名前より直接の原因を知らせるためである。ラベルだけで検査はしない。ラベルは `FROM` で継承されるので、統合イメージを元に `/svc` と `/.ocicompose` を消して作ったイメージにも残るためである。
 
 - 終了コードは 1 とする。アーキテクチャの不一致と同じく入力のイメージの誤りであり、compose ファイルの記述では直せないためである。
 - `x-ocicompose.base` を省略した場合は検査しない（空の rootfs である）。
@@ -264,7 +268,7 @@ runner image "<参照>" sets ENTRYPOINT <値>, which the integrated image does n
 
 ### docs/design.md と CODEBASE.md の更新
 
-- docs/design.md の「要件」の表を、設計方針の「検査する値と検査しない値」と「`/svc` と `/.ocicompose` の検査」に合わせる。`/svc` と `/.ocicompose` の行は、空のディレクトリは許すと書き、理由を「中身が混ざる」から、ファイルとシンボリックリンクと中身のあるディレクトリに分けて書き直す。ユーザーの行は「テストコマンドのユーザー（`x-ocicompose.user`、なければ runner イメージの `USER`）を、runner イメージの `/etc/passwd` と `/etc/group` で解決できる」とし、数値の uid が `/etc/passwd` にないことは許すと書く。`ENTRYPOINT` と `CMD` の行は、`ENTRYPOINT` が空でなければ警告し、`CMD` は警告しないことと、その理由に改める。表の下に、検査は whiteout を適用したあとのファイルシステムで行うこと、警告は `--strict` の対象にしないことを書く。
+- docs/design.md の「要件」の表を、設計方針の「検査する値と検査しない値」と「`/svc`、`/.ocicompose`、`/oc` の検査」に合わせる。`/svc` と `/.ocicompose` の行は、0029 が完了していれば `/oc` を加え、空のディレクトリは許すと書き、理由を「中身が混ざる」から、ファイルとシンボリックリンクと中身のあるディレクトリに分けて書き直す。ユーザーの行は「テストコマンドのユーザー（`x-ocicompose.user`、なければ runner イメージの `USER`）を、runner イメージの `/etc/passwd` と `/etc/group` で解決できる」とし、数値の uid が `/etc/passwd` にないことは許すと書く。`ENTRYPOINT` と `CMD` の行は、`ENTRYPOINT` が空でなければ警告し、`CMD` は警告しないことと、その理由に改める。表の下に、検査は whiteout を適用したあとのファイルシステムで行うこと、警告は `--strict` の対象にしないことを書く。
 - docs/design.md の「テストと CI」の単体テストの対象に、runner イメージの検査を加える。
 - CODEBASE.md の「コードの配置」の `internal/image/` の説明に、レイヤーを重ねた結果の読み出し（`MergedFS`）を加える。`internal/rootfs/` の説明に、レイヤーから読んだ rootfs でもシンボリックリンクを解決できること（`ResolveLinks`）を加える。
 
@@ -299,6 +303,8 @@ runner image "<参照>" sets ENTRYPOINT <値>, which the integrated image does n
 - 結合テスト（`cmd/ocicompose`、`run` を呼ぶ）：
   - `/svc` が通常のファイルである、`/svc` がシンボリックリンクである、`/.ocicompose` が中身のあるディレクトリである、両方が中身のあるディレクトリである、`svc/x` だけを持つ runner イメージで、終了コード 1 とメッセージ。サービスのイメージを取得していないこと（標準エラー出力に `for service` を含む `fetching image` の行がないこと）と、書き出し先に何も残らないこと。
   - 下のレイヤーの `/svc` を上のレイヤーの whiteout で消した runner イメージで、ビルドに成功すること。
+  - 0029 が完了していれば、`/oc` が通常のファイルである runner イメージと、`/oc` が中身のあるディレクトリである runner イメージで、終了コード 1 とメッセージ。空のディレクトリの `/oc` を持つ runner イメージで、ビルドに成功し、統合イメージの `/oc` が `/.ocicompose/ocicompose` へのシンボリックリンクであること。
+  - 中身のある `/svc` と `/.ocicompose` とラベル `io.ocicompose.version` を持つ runner イメージ（統合イメージと同じ形）で、終了コード 1 と、統合イメージは runner イメージに使えないという追加の文言。同じ中身でラベルのない runner イメージでは、追加の文言がないこと。
   - 空のディレクトリの `/svc` と `/.ocicompose` を持つ runner イメージで、ビルドに成功し、統合イメージの `/svc/<サービス名>/` と `/.ocicompose/` の中身が、空のディレクトリを持たない runner イメージの場合と同じであること。
   - `x-ocicompose.user` の名前が `/etc/passwd` にある場合に成功し、`services.json` の `runner.user` がその値であること。名前がない場合、名前の group が `/etc/group` にない場合、範囲を超える数値の場合に、終了コード 2 とメッセージ。数値の uid が `/etc/passwd` にない場合に成功すること。
   - `/etc/passwd` が別のパスへのシンボリックリンクである場合と、ハードリンクである場合に、リンク先の中身で解決すること。
@@ -315,6 +321,6 @@ runner image "<参照>" sets ENTRYPOINT <値>, which the integrated image does n
 - docs/design.md の「要件」と「テストと CI」、CODEBASE.md の「コードの配置」が、設計方針のとおりに更新されている。
 - `make check` と `make e2e` を実行した環境（ホストの OS とアーキテクチャ、Docker の種類と版）を `## 解決方法` に書いている。
 - CHANGELOG.md の `## develop` に、次の内容を `ADD` として記載している。
-  - `build` が、サービスのイメージを取得する前に runner イメージを検査するようにした。whiteout を適用したあとのファイルシステムに `/svc` か `/.ocicompose` があればエラーにする（終了コード 1）。テストコマンドのユーザー（`x-ocicompose.user`、なければ runner イメージの `USER`）を runner イメージの `/etc/passwd` と `/etc/group` で解決できなければエラーにする（終了コード 2）。runner イメージに `ENTRYPOINT` があれば、統合イメージでは使われないことを警告する。この警告は `--strict` でもエラーにしない。
+  - `build` が、サービスのイメージを取得する前に runner イメージを検査するようにした。whiteout を適用したあとのファイルシステムに `/svc`、`/.ocicompose`、`/oc`（`/oc` は 0029 の完了後）があればエラーにする（終了コード 1）。統合イメージは runner イメージに使えない。テストコマンドのユーザー（`x-ocicompose.user`、なければ runner イメージの `USER`）を runner イメージの `/etc/passwd` と `/etc/group` で解決できなければエラーにする（終了コード 2）。runner イメージに `ENTRYPOINT` があれば、統合イメージでは使われないことを警告する。この警告は `--strict` でもエラーにしない。
 
 ## 解決方法
