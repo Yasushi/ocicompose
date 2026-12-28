@@ -6,7 +6,7 @@
 - Model: Opus 5.5
 - Branch: feature/add-bake-binds
 - Polished: 2026-12-27
-- Refreshed: 2026-12-27
+- Refreshed: 2026-12-28
 
 ## 前提となる issue
 
@@ -19,7 +19,7 @@
 ## 関連 issue
 
 - `0007`（完了 2026-11-20）: init は、サービスの rootfs の `/etc/hosts` と `/etc/resolv.conf` を起動時に作り直し、`/proc`、`/dev`、`/sys` に mount する。これらに焼き込んだものは見えないので、警告して無視する。
-- `0016`（open）: `--interpolate`。`volumes` の値も展開の対象になる。`Parse` と `Load` の引数の形が、この issue と重なる（「`--interpolate` との関係」）。
+- `0016`（完了 2026-12-28）: `--interpolate`。`volumes` の値も展開の対象になる。`Parse` と `Load` の引数の形が、この issue と重なる（「`--interpolate` との関係」）。0016 が先に完了したので、「`--interpolate` との関係」の「0016 が先に実装された場合」に当たる。
 - `0022`（open）: 利用者向けの文書。焼き込んだファイルがイメージに残ること、ホストの認証情報も焼き込まれうることを書く。
 - `0026`（open）: compose ファイルの流用方法の検討。`--bake-binds` をコマンドラインのオプションにした理由を前提にしている。
 
