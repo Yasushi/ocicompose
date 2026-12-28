@@ -6,7 +6,7 @@
 - Model: Opus 5.5
 - Branch: feature/add-runner-validation
 - Polished: 2026-12-27
-- Refreshed: 2026-12-27
+- Refreshed: 2026-12-28
 
 ## 前提となる issue
 
@@ -21,7 +21,7 @@
 - `0018`（open）: `--pull`。0018 が加えるローカルの Docker のイメージの判定で、対象のプラットフォームのイメージがない場合のメッセージに `--pull always` の案内を入れる（`--pull never` では入れない）。`Fetcher.checkPlatform` のメッセージは 0018 でも変えない。アーキテクチャの検査は `Fetcher.checkPlatform` にあり、この issue でも変えない。
 - `0019`（open）: `OCICOMPOSE_USER` で実行時にテストコマンドのユーザーを上書きする。この issue はビルド時に決まるユーザー（`x-ocicompose.user`、なければ runner イメージの `USER`）だけを検査し、`OCICOMPOSE_USER` の値は検査できない。`OCICOMPOSE_USER` の値の検査と、`/etc/passwd` にない uid の扱いは 0019 で行う。
 - `0022`（open）: 利用者向けの文書。runner イメージの要件と、この issue の検査のエラーと警告を書く。
-- `0029`（open）: 統合イメージに `/oc` から `/.ocicompose/ocicompose` へのシンボリックリンクを置く。`/oc` を `/svc` と `/.ocicompose` と同じく ocicompose が予約するパスにして、この issue の検査に加えるかは、0029 の polish で決める（0029 の「設計方針」）。
+- `0029`（open）: 統合イメージに `/oc` から `/.ocicompose/ocicompose` へのシンボリックリンクを置く。runner イメージがすでに `/oc` を持つ場合に、この issue の検査に `/oc` を加えるかは、0029 の `## 判断待ち` の Q1 で決める。0029 がこの issue より先に完了する場合は、この issue が Q1 の答えに従って `/oc` を検査に加える（0029 の「設計方針」）。
 
 ## 目的
 
