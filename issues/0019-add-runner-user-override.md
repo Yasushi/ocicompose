@@ -6,7 +6,7 @@
 - Model: Opus 5.5
 - Branch: feature/add-runner-user-override
 - Polished: 2026-12-27
-- Refreshed: 2026-12-27
+- Refreshed: 2026-12-28
 
 ## 前提となる issue
 
@@ -18,7 +18,7 @@
 
 ## 関連 issue
 
-- `0016`（open）: `--interpolate`。`x-ocicompose.user` に `${BUILD_UID}` のような任意の名前の変数を書けば、ビルドする環境の値を焼き込める。変数は、0016 のとおりシェルの環境変数か `.env` から読む。bash の `UID` はシェル変数であって環境変数として export されないので、`${UID}` と書いても未定義の警告になり、空文字列に展開される（この環境の bash で、`env` の出力に `UID=` がないことを確かめた）。シェルの値を使うなら `BUILD_UID=$(id -u) ocicompose build --interpolate ...` のように環境変数として渡す。展開はビルド時に終わり、結果は `services.json` の `runner.user` に入る（0016 の「compose ファイルの値の展開」と「テスト方針」）。`OCICOMPOSE_USER` は init が起動時に読むコンテナの環境変数であり、展開の対象にならない。init は `runner.user` が展開した値かどうかを区別しないので、0016 の `--interpolate` による `x-ocicompose.user` の展開と、この issue の `OCICOMPOSE_USER` による上書きは互いに独立しており、どちらの issue も他方の実装を前提にしない。
+- `0016`（完了 2026-12-28）: `--interpolate`。`x-ocicompose.user` に `${BUILD_UID}` のような任意の名前の変数を書けば、ビルドする環境の値を焼き込める。変数は、0016 のとおりシェルの環境変数か `.env` から読む。bash の `UID` はシェル変数であって環境変数として export されないので、`${UID}` と書いても未定義の警告になり、空文字列に展開される（この環境の bash で、`env` の出力に `UID=` がないことを確かめた）。シェルの値を使うなら `BUILD_UID=$(id -u) ocicompose build --interpolate ...` のように環境変数として渡す。展開はビルド時に終わり、結果は `services.json` の `runner.user` に入る（0016 の「compose ファイルの値の展開」と「テスト方針」）。`OCICOMPOSE_USER` は init が起動時に読むコンテナの環境変数であり、展開の対象にならない。init は `runner.user` が展開した値かどうかを区別しないので、0016 の `--interpolate` による `x-ocicompose.user` の展開と、この issue の `OCICOMPOSE_USER` による上書きは互いに独立しており、どちらの issue も他方の実装を前提にしない。
 - `0020`（open）: runner イメージの要件の検査。現状の build はユーザーを検査しない（「現状」を参照）。0020 を実装すると、build はビルド時に決まるユーザー（`x-ocicompose.user`、なければ runner イメージの `USER`）を runner イメージの `/etc/passwd` と `/etc/group` で解決できるかを検査する。`OCICOMPOSE_USER` は起動時の値なので 0020 の検査の対象にならず、この issue の init が起動時に解決して検査する。
 - `0022`（open）: 利用者向けの文書。docs/runner.md に `OCICOMPOSE_USER` の使い方を書く。
 - `0026`（open）: compose ファイルの流用方法の検討。`x-ocicompose.user` を compose ファイルの外から渡す仕組みと、役割が重なる。
