@@ -6,7 +6,7 @@
 - Model: Opus 5.5
 - Branch: feature/add-no-bake-env
 - Polished: 2026-12-20
-- Refreshed: 2026-12-27
+- Refreshed: 2026-12-28
 
 ## 前提となる issue
 
@@ -15,7 +15,7 @@
 
 ## 関連 issue
 
-- `0016`（open）: 変数展開。このオプションを付けると `environment` と `env_file` の値を捨てるので、それらの値の展開と、変数の記法の警告が要らなくなる。組み合わせたときの動作と、0016 と 0027 のどちらで実装するかは、設計方針の「`--interpolate` との組み合わせ」で定める。
+- `0016`（完了 2026-12-28）: 変数展開。このオプションを付けると `environment` と `env_file` の値を捨てるので、それらの値の展開と、変数の記法の警告が要らなくなる。組み合わせたときの動作と、0016 と 0027 のどちらで実装するかは、設計方針の「`--interpolate` との組み合わせ」で定める。
 - `0017`（open）: `--bake-binds`。このオプションの名前は `--bake-binds` と対にした（設計方針の「`--no-bake-env` の名前と書式」）。どちらも `build` のオプションと `servicesOf` の引数を変えるので、後に実装するほうが先の変更に合わせる。
 - `0022`（open）: 利用者向けの文書。このオプションの使い方と、起動時に渡すべき変数の確かめ方を書く。
 
@@ -60,7 +60,7 @@ compose の解析（`internal/compose/`）：
 - `Service.Environment` は `[]EnvVar` で、ファイルに書いた順に並ぶ。リスト形式は最初の `=` で名前と値に分け、`=` のない要素は `Value` が nil になる。マップ形式は null が nil、`""` が空文字列である。リスト形式で同じ名前を 2 回書くとエラーになる（`decoder.environment`）。名前は空でなく `=` を含まない。
 - `Service.EnvFileVars` は `[]EnvFileVar` で、`Load` の `loadEnvFiles` が `EnvFiles` の宣言の順に、各ファイルの中では定義の順に入れる。同じ名前を 1 つにまとめない。`=` を含まない行は `Value` が nil である。
 - `readEnvFile` は、`required: false` のファイルが存在しなければ、警告せずに変数を返さない。存在しないこと以外の理由で読めない場合と、ファイルの中身の誤りは、`required` によらずエラーにする。
-- `compose.Load` は値を展開せず、変数の記法も警告しない。0016 はまだ実装していない。
+- `compose.Load(path, LoadOptions)` は、`LoadOptions.Interpolate` が true なら compose ファイルと `env_file` の値を展開し、false なら展開せずに変数の記法を警告する（0016、完了 2026-12-28）。0016 が先に完了したので、「`--interpolate` との組み合わせ」はこの issue が実装する。`LoadOptions` に `DiscardEnvValues` はまだない。
 
 起動設定と init：
 
