@@ -122,7 +122,9 @@ func TestServiceEnv(t *testing.T) {
 			want:    []string{"E="},
 		},
 		{
-			// env_file の値は展開せずに使う。展開は 0016 で加える。
+			// serviceEnv は env_file の値を展開せず、compose.Load が返した値をそのまま使う。
+			// --interpolate なしでは、compose.Load は値を展開せずに返すので、書いたとおりの値が焼き込まれる。
+			// --interpolate では compose.Load が展開済みの値を返す（internal/compose のテストで確かめる）。
 			name:    "展開しない",
 			envFile: []compose.EnvFileVar{{Name: "X", Value: sp("${HOME}"), Expand: true}},
 			want:    []string{"X=${HOME}"},

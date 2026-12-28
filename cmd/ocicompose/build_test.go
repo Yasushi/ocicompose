@@ -698,6 +698,161 @@ func TestBuildEnvFile(t *testing.T) {
 	}
 }
 
+// interpolateCompose は、TestBuildInterpolate の compose ファイルである。
+// 変数名は、テストを実行する環境の変数と重ならないように OCICOMPOSE_TEST_ で始める。
+const interpolateCompose = `services:
+  only:
+    image: docker-archive:${OCICOMPOSE_TEST_IMAGE:-svc.tar}
+    env_file: env/a.env
+    environment:
+      SHELL_VALUE: ${OCICOMPOSE_TEST_SHELL}
+      DOT_VALUE: ${OCICOMPOSE_TEST_DOT}
+      DEFAULT_VALUE: ${OCICOMPOSE_TEST_UNSET:-dflt}
+      LITERAL: $$HOME
+`
+
+// TestBuildInterpolate は、--interpolate と --env-file で展開した値が services.json に入り、
+// 展開に使った変数の名前がビルドのログに出ることを確かめる。
+func TestBuildInterpolate(t *testing.T) {
+	// setup は、サービスのイメージ、.env、env_file のファイル、--env-file のファイルを用意し、compose ファイルのパスを返す。
+	setup := func(t *testing.T, e *buildEnv) string {
+		t.Helper()
+		writeTestImage(t, e.src, "svc.tar", linuxAmd64, v1.Config{Cmd: []string{"/bin/svc"}, Env: []string{"PATH=/usr/bin:/bin"}})
+		for name, body := range map[string]string{
+			".env":      "OCICOMPOSE_TEST_DOT=from-dotenv\n",
+			"env/a.env": "FROMFILE=${OCICOMPOSE_TEST_SHELL}-file\nSQ='${OCICOMPOSE_TEST_SHELL}'\nINH\n",
+			"one.env":   "OCICOMPOSE_TEST_DOT=from-one\n",
+			"two.env":   "OCICOMPOSE_TEST_DOT=from-two\n",
+		} {
+			p := filepath.Join(e.src, name)
+			if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+				t.Fatalf("ディレクトリを作れなかった: %v", err)
+			}
+			if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+				t.Fatalf("ファイルを書き出せなかった: %v", err)
+			}
+		}
+		t.Setenv("OCICOMPOSE_TEST_SHELL", "shell-secret-value")
+		// 未定義の変数を確かめるので、テストを実行する環境に同じ名前の変数があっても消す。t.Setenv が終了時に元に戻す。
+		for _, name := range []string{"OCICOMPOSE_TEST_UNSET", "OCICOMPOSE_TEST_IMAGE"} {
+			t.Setenv(name, "")
+			if err := os.Unsetenv(name); err != nil {
+				t.Fatalf("%s を消せなかった: %v", name, err)
+			}
+		}
+		return writeCompose(t, e.src, interpolateCompose)
+	}
+
+	t.Run(".env", func(t *testing.T) {
+		e := newBuildEnv(t)
+		composePath := setup(t, e)
+		out := filepath.Join(e.out, "image.tar")
+		log := e.mustBuild(t, "-f", composePath, "-t", "example/it:1", "-o", out, "--platform", "linux/amd64", "--interpolate")
+
+		_, _, _, s := loadOutput(t, out)
+		// env_file の値の展開はシェルの値を使い、一重引用符の値は展開しない。$$ は $ になる。
+		want := []string{
+			"PATH=/usr/bin:/bin", "FROMFILE=shell-secret-value-file", "SQ=${OCICOMPOSE_TEST_SHELL}",
+			"SHELL_VALUE=shell-secret-value", "DOT_VALUE=from-dotenv", "DEFAULT_VALUE=dflt", "LITERAL=$HOME",
+		}
+		if len(s.Services) != 1 || !slices.Equal(s.Services[0].Env, want) {
+			t.Fatalf("services.json の Env が期待と異なる:\n got: %+v\nwant: %q", s.Services, want)
+		}
+		// env_file の値なしの変数は、--interpolate を付けても起動時に値を取る。
+		if want := []string{"INH"}; !slices.Equal(s.Services[0].RuntimeEnv, want) {
+			t.Errorf("services.json の RuntimeEnv が %q、期待値は %q", s.Services[0].RuntimeEnv, want)
+		}
+		// 展開に使い、定義されていた変数の名前を昇順に出す。既定値を使った OCICOMPOSE_TEST_UNSET と OCICOMPOSE_TEST_IMAGE は含めない。
+		if want := "interpolated variables: OCICOMPOSE_TEST_DOT, OCICOMPOSE_TEST_SHELL\n"; !strings.Contains(log, want) {
+			t.Errorf("ビルドのログに %q が含まれていない: %q", want, log)
+		}
+		// 値はログに出さない。
+		if strings.Contains(log, "shell-secret-value") {
+			t.Errorf("ビルドのログに変数の値が出ている: %q", log)
+		}
+	})
+
+	t.Run("--env-file", func(t *testing.T) {
+		e := newBuildEnv(t)
+		composePath := setup(t, e)
+		out := filepath.Join(e.out, "image.tar")
+		// --env-file の相対パスは作業ディレクトリを起点に解決する。あとに指定したファイルが優先し、.env は読まない。
+		t.Chdir(e.src)
+		e.mustBuild(t, "-f", composePath, "-t", "example/it:1", "-o", out, "--platform", "linux/amd64",
+			"--interpolate", "--env-file", "one.env", "--env-file", "two.env")
+		_, _, _, s := loadOutput(t, out)
+		if !slices.Contains(s.Services[0].Env, "DOT_VALUE=from-two") {
+			t.Errorf("services.json の Env に DOT_VALUE=from-two がない: %q", s.Services[0].Env)
+		}
+	})
+
+	t.Run("未定義の変数", func(t *testing.T) {
+		e := newBuildEnv(t)
+		setup(t, e)
+		// 未定義の変数を参照する compose ファイルに書き換える。
+		composePath := writeCompose(t, e.src, "services:\n  only:\n    image: docker-archive:svc.tar\n    environment:\n      V: ${OCICOMPOSE_TEST_UNSET}\n")
+		out := filepath.Join(e.out, "image.tar")
+		warning := composePath + `:5:10: services.only.environment.V: variable "OCICOMPOSE_TEST_UNSET" is not set; using an empty string`
+
+		log := e.mustBuild(t, "-f", composePath, "-t", "example/it:1", "-o", out, "--platform", "linux/amd64", "--interpolate")
+		if !strings.Contains(log, "build: warning: "+warning+"\n") {
+			t.Errorf("ビルドのログに未定義の変数の警告がない: %q", log)
+		}
+		// 展開に使い、定義されていた変数がなければ、interpolated variables: の行を出さない。
+		if strings.Contains(log, "interpolated variables:") {
+			t.Errorf("展開に使った変数がないのに interpolated variables: の行がある: %q", log)
+		}
+		_, _, _, s := loadOutput(t, out)
+		if !slices.Contains(s.Services[0].Env, "V=") {
+			t.Errorf("services.json の Env に V= がない: %q", s.Services[0].Env)
+		}
+
+		// --strict では、未定義の変数の警告もエラーになる。
+		code, _, stderr := e.runBuildCmd(t, "-f", composePath, "-t", "example/it:1", "-o", out, "--platform", "linux/amd64", "--interpolate", "--strict")
+		if code != exitUsage {
+			t.Fatalf("終了コードが %d、期待値は %d。標準エラー出力: %s", code, exitUsage, stderr)
+		}
+		if !strings.Contains(stderr, "build: "+warning+"\n") {
+			t.Errorf("標準エラー出力に未定義の変数のエラーがない: %q", stderr)
+		}
+	})
+
+	t.Run("--interpolate なし", func(t *testing.T) {
+		e := newBuildEnv(t)
+		setup(t, e)
+		composePath := writeCompose(t, e.src, "services:\n  only:\n    image: docker-archive:svc.tar\n    env_file: env/a.env\n"+
+			"    environment:\n      SHELL_VALUE: ${OCICOMPOSE_TEST_SHELL}\n")
+		out := filepath.Join(e.out, "image.tar")
+		warnings := []string{
+			composePath + `:6:20: services.only.environment.SHELL_VALUE: contains variable syntax "${OCICOMPOSE_TEST_SHELL}" but --interpolate is not set; the value is used as written`,
+			filepath.Join(e.src, "env", "a.env") + `:1: services.only.env_file: contains variable syntax "${OCICOMPOSE_TEST_SHELL}" but --interpolate is not set; the value is used as written`,
+		}
+
+		log := e.mustBuild(t, "-f", composePath, "-t", "example/it:1", "-o", out, "--platform", "linux/amd64")
+		for _, w := range warnings {
+			if !strings.Contains(log, "build: warning: "+w+"\n") {
+				t.Errorf("ビルドのログに %q がない: %q", w, log)
+			}
+		}
+		// 値は書いたとおりに焼き込む。
+		_, _, _, s := loadOutput(t, out)
+		for _, kv := range []string{"SHELL_VALUE=${OCICOMPOSE_TEST_SHELL}", "FROMFILE=${OCICOMPOSE_TEST_SHELL}-file"} {
+			if !slices.Contains(s.Services[0].Env, kv) {
+				t.Errorf("services.json の Env に %s がない: %q", kv, s.Services[0].Env)
+			}
+		}
+
+		// --strict では、変数の記法の警告もエラーになる。
+		code, _, stderr := e.runBuildCmd(t, "-f", composePath, "-t", "example/it:1", "-o", out, "--platform", "linux/amd64", "--strict")
+		if code != exitUsage {
+			t.Fatalf("終了コードが %d、期待値は %d。標準エラー出力: %s", code, exitUsage, stderr)
+		}
+		if !strings.Contains(stderr, "the compose file has 2 warning(s), which are errors with --strict") {
+			t.Errorf("標準エラー出力に --strict のエラーがない: %q", stderr)
+		}
+	})
+}
+
 // TestBuildReproducible は、同じ入力から 2 回ビルドした統合イメージのダイジェストが一致することを確かめる。
 // 2 回目は別の書き出し先に書き、ファイル名や書き出した時刻がダイジェストに影響しないことも確かめる。
 func TestBuildReproducible(t *testing.T) {
@@ -806,6 +961,21 @@ func TestBuildErrors(t *testing.T) {
 			wantCode: exitUsage, wantStderr: "unexpected arguments"},
 		{name: "未知のフラグ", compose: okCompose, args: []string{"-t", "example/it:1", "-o", "{out}", "--nope"},
 			wantCode: exitUsage, wantStderr: "flag provided but not defined"},
+		// --env-file は --interpolate なしでは使う場面がないので、引数の誤りである。
+		{name: "--interpolate なしの --env-file", compose: okCompose, args: []string{"-t", "example/it:1", "-o", "{out}", "--env-file", "vars.env"},
+			wantCode: exitUsage, wantStderr: "--env-file requires --interpolate", notStderr: "fetching"},
+		{name: "--env-file が空", compose: okCompose,
+			args:     []string{"-t", "example/it:1", "-o", "{out}", "--interpolate", "--env-file", ""},
+			wantCode: exitUsage, wantStderr: "path must not be empty"},
+		// 指定した --env-file のファイルがない場合は、.env と違って読み飛ばさず、イメージの取得の前に止まる。
+		{name: "--env-file のファイルがない", compose: okCompose,
+			args:     []string{"-t", "example/it:1", "-o", "{out}", "--interpolate", "--env-file", "missing.env"},
+			wantCode: exitUsage, wantStderr: "build: missing.env: cannot read env file: open: no such file or directory", notStderr: "fetching"},
+		// ${VAR:?message} のエラーは compose ファイルの誤りである。イメージの取得の前に止まる。
+		{name: "必須の変数がない", compose: "services:\n  only:\n    image: docker-archive:svc.tar\n    user: ${OCICOMPOSE_TEST_UNSET:?user is required}\n",
+			args: []string{"-t", "example/it:1", "-o", "{out}", "--interpolate"}, wantCode: exitUsage,
+			wantStderr: "compose.yml:4:11: services.only.user: required variable OCICOMPOSE_TEST_UNSET is missing a value: user is required",
+			notStderr:  "fetching"},
 		// 終了コード 2：compose ファイルの誤り。
 		{name: "compose ファイルの誤り", compose: "services:\n  only: {}\n",
 			args: []string{"-t", "example/it:1", "-o", "{out}"}, wantCode: exitUsage, wantStderr: "compose.yml"},

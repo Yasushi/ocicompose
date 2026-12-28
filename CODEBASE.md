@@ -119,11 +119,11 @@ docs/design.md の「リポジトリの構成」にあるほかのパッケー�
 
 | パス | 内容 |
 |---|---|
-| `cmd/ocicompose/` | ホスト用 CLI。`build` サブコマンド（`--pull`、`--interpolate`、`--env-file`、`--bake-binds`、`--strict` を除く）と `version` サブコマンドを実装している。`build` は、引数の解析、サービスの起動設定の合成、統合イメージの書き出しを受け持ち、イメージの取得、平坦化、統合イメージの組み立ては `internal/image` に任せる |
+| `cmd/ocicompose/` | ホスト用 CLI。`build` サブコマンド（`--pull`、`--bake-binds` を除く）と `version` サブコマンドを実装している。`build` は、引数の解析、サービスの起動設定の合成、統合イメージの書き出しを受け持ち、イメージの取得、平坦化、統合イメージの組み立ては `internal/image` に任せる |
 | `cmd/ocicompose-init/` | イメージ内用バイナリ。統合イメージには `/.ocicompose/ocicompose` の名前で置く。`init`、`run`、`wait`、`exec`、`version` サブコマンドを実装している。`init` は引数を `internal/supervisor` に、`run`、`wait`、`exec` は引数を `internal/runner` に渡し、その戻り値を終了コードにする |
 | `internal/embedded/` | イメージ内用バイナリの埋め込み |
 | `internal/version/` | バージョン文字列 |
-| `internal/compose/` | compose ファイルと、`env_file` に書いたファイルの解析。両者に書かれた値だけを表し、イメージの設定との合成は行わない。`env_file` のファイルを読むのは `Load` であり、`Parse` は compose ファイルの中身だけを扱う |
+| `internal/compose/` | compose ファイルと、`env_file` に書いたファイルの解析と、`--interpolate` の変数展開。両者に書かれた値（展開した場合は展開した値）だけを表し、イメージの設定との合成は行わない。`env_file` のファイルと、展開に使う `.env` と `--env-file` のファイルを読むのは `Load` であり、`Parse` は compose ファイルの中身だけを扱う。展開には compose-go の `template` パッケージを使う |
 | `internal/image/` | イメージの取得、サービスのイメージの 1 枚のレイヤーへの平坦化、統合イメージの組み立て。一時ファイルは、呼び出し側が渡す作業ディレクトリの下にだけ作る |
 | `internal/spec/` | 統合イメージの起動設定 `services.json` の型と読み書き、統合イメージの中のパスの定数。ホスト用 CLI とイメージ内用バイナリで共有する |
 | `internal/rootfs/` | chroot 先の rootfs を起点にした、シンボリックリンクの解決、PATH の探索、ユーザーの解決。chroot する前のプロセスが使う。rootfs の中のファイルだけを読み、Linux 固有の型を使わない |

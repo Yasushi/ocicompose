@@ -86,7 +86,8 @@ func serviceArgv(svc *compose.Service, cfg *v1.Config) []string {
 // イメージの ENV に同じ名前の変数があっても含める。init が起動時のコンテナの環境変数から値を補い、定義されていればイメージの値を置き換えるためである。
 // 値なしの変数がなければ nil を返す。
 //
-// env_file の値は展開せずに使う。変数展開は 0016 で加える。
+// env_file の値は、compose.Load が返した値をそのまま使う。--interpolate なら compose.Load が展開済みであり、なしなら書いたとおりの値である。
+// 値なしの変数は、--interpolate の有無によらず runtimeEnv に入れる（docs/design.md の「起動時の環境変数」）。
 // イメージの ENV のうち = を含まない要素は、要素全体を変数名とみなす。
 func serviceEnv(image []string, envFile []compose.EnvFileVar, environment []compose.EnvVar) (env, runtimeEnv []string) {
 	composed := make([]compose.EnvVar, 0, len(envFile)+len(environment))

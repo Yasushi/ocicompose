@@ -39,7 +39,7 @@ const envInitBinary = "OCICOMPOSE_INIT_BINARY"
 
 // buildUsage は build サブコマンドの使い方である。
 const buildUsage = `Usage:
-  ocicompose build [-f compose.yml] -t <tag> (--load | -o <file.tar>) [--platform linux/<arch>] [--strict]
+  ocicompose build [-f compose.yml] -t <tag> (--load | -o <file.tar>) [--platform linux/<arch>] [--interpolate] [--env-file <path>]... [--strict]
 
 Options:
   -f <file>             compose file (default "compose.yml")
@@ -47,6 +47,10 @@ Options:
   --load                load the integrated image into the local Docker with "docker load"
   -o <file.tar>         write the integrated image as a tar file that "docker load" can read
   --platform <platform> target platform of the integrated image (default "linux/<host arch>")
+  --interpolate         expand variables such as ${VAR} in the compose file and env files;
+                        the expanded values are written into the integrated image
+  --env-file <path>     read variables for --interpolate from this file instead of the .env next to the compose file;
+                        can be repeated, and later files take precedence; requires --interpolate
   --strict              fail if the compose file has warnings, such as keys that ocicompose does not support
 
 Environment:
@@ -67,6 +71,11 @@ type buildOptions struct {
 	platform v1.Platform
 	// strict が true なら、compose ファイルの警告をエラーにする。
 	strict bool
+	// interpolate が true なら、compose ファイルと env_file の変数を展開する。
+	interpolate bool
+	// envFiles は、--env-file で指定したファイルのパスである。指定した順に並ぶ。
+	// interpolate が false なら空である（parseBuildArgs が検査する）。
+	envFiles []string
 }
 
 // errHelp は、-h か --help で使い方の表示を求められたことを示す。
@@ -85,6 +94,16 @@ func parseBuildArgs(args []string) (*buildOptions, error) {
 	output := fs.String("o", "", "")
 	platform := fs.String("platform", "linux/"+runtime.GOARCH, "")
 	strict := fs.Bool("strict", false, "")
+	interpolate := fs.Bool("interpolate", false, "")
+	// --env-file は複数回指定でき、指定した順に読む。
+	var envFiles []string
+	fs.Func("env-file", "", func(v string) error {
+		if v == "" {
+			return errors.New("path must not be empty")
+		}
+		envFiles = append(envFiles, v)
+		return nil
+	})
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil, errHelp
@@ -109,7 +128,14 @@ func parseBuildArgs(args []string) (*buildOptions, error) {
 	if err != nil {
 		return nil, usageError{err}
 	}
-	return &buildOptions{file: *file, tag: t, load: *load, output: *output, platform: p, strict: *strict}, nil
+	// --interpolate なしの --env-file は、指定したファイルの変数を使う場面がないので、指定の誤りとみなす。
+	if len(envFiles) > 0 && !*interpolate {
+		return nil, usageError{errors.New("--env-file requires --interpolate")}
+	}
+	return &buildOptions{
+		file: *file, tag: t, load: *load, output: *output, platform: p, strict: *strict,
+		interpolate: *interpolate, envFiles: envFiles,
+	}, nil
 }
 
 // reportWarnings は、compose ファイルの警告 warnings を 1 行ずつ log に書く。
@@ -192,9 +218,14 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 //
 // compose ファイルの誤りと、Argv が空になるサービスは usageError で包んで返す。
 // compose ファイルの警告は reportWarnings で log に書く。--strict で警告があれば、reportWarnings が返すエラーを usageError で包んで返す。
+// --interpolate では、展開に使った変数の名前を、警告のあとに interpolated variables: の 1 行で log に書く。値は書かない。
 // 作業ディレクトリは、成功、失敗、中断のどの場合も、戻る前に消す。
 func build(ctx context.Context, opts *buildOptions, log io.Writer) (err error) {
-	project, err := compose.Load(opts.file)
+	loadOpts := compose.LoadOptions{Interpolate: opts.interpolate, EnvFiles: opts.envFiles}
+	if opts.interpolate {
+		loadOpts.Environ = os.Environ()
+	}
+	project, err := compose.Load(opts.file, loadOpts)
 	if err != nil {
 		return usageError{err}
 	}
@@ -202,6 +233,11 @@ func build(ctx context.Context, opts *buildOptions, log io.Writer) (err error) {
 	// --strict で止める場合に、取得と平坦化の時間を無駄にしないためである。
 	if err = reportWarnings(project.Warnings, opts.strict, log); err != nil {
 		return usageError{err}
+	}
+	// 展開した値は統合イメージに平文で残るので、何を焼き込んだかを利用者が確かめられるように、変数の名前を出す。
+	// 未定義だった変数は、警告で別に出るので含めない（Project.InterpolatedVars のコメントを参照）。
+	if len(project.InterpolatedVars) > 0 {
+		fmt.Fprintf(log, "interpolated variables: %s\n", strings.Join(project.InterpolatedVars, ", "))
 	}
 	// イメージ内用バイナリは、イメージを取得する前に読む。
 	// その誤りは入力のイメージと無関係に判定できるので、取得と平坦化を終えてから失敗すると、それまでの時間が無駄になるためである。
