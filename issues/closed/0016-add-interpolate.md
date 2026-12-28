@@ -278,4 +278,6 @@ v2.16.2 と v2.17.0 のソースを比べた。
 PR とマージコミット：
 
 - PR：https://github.com/Yasushi/ocicompose/pull/21
-- マージコミット：マージのあとに追記する
+- マージコミット：`56f910d`（`0016 compose の変数展開と .env に --interpolate で対応する (#21)`）
+
+マージのあとに、`cmd/ocicompose/main.go` の使い方（`usage`）の `build` の書式が `buildUsage` とそろっていないことに気づき、`--interpolate` と `--env-file` を加えた（refresh の PR に含めた）。
