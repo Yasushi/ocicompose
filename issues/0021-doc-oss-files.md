@@ -5,7 +5,7 @@
 - Completed: {YYYY-MM-DD}
 - Model: Opus 5.5
 - Branch: feature/doc-oss-files
-- Polished: 2026-12-27
+- Polished: 2026-12-28
 - Refreshed: 2026-12-28
 
 ## 関連 issue
@@ -13,7 +13,8 @@
 - `0010`（完了 2026-11-22）: 停止の処理と `OCICOMPOSE_STOP_TIMEOUT`。README.md の `docker stop` の猶予の注意は、0010 の動作を前提にする。
 - `0011`（完了 2026-11-22）: 未対応の項目の警告と `--strict`。README.md の「制約と注意」は、この動作を前提にする。
 - `0015`（完了 2026-12-04）: 値なしの変数を起動時の環境変数から渡す。README.md の「制約と注意」で、値を焼き込まない書き方として案内する。
-- `0016`（完了 2026-12-28）、`0017`、`0018`、`0019`、`0020`、`0027`（いずれも open）: README.md には書かない未実装の機能を実装する。0016 は `--interpolate` と `--env-file`、0017 は `--bake-binds`、0018 は `--pull`、0019 は `OCICOMPOSE_USER`、0020 は runner イメージの検査、0027 は `--no-bake-env` である。完了したときに README.md の記述を変えるかは、それぞれの issue で決める。0016 は README.md の「制約と注意」の変数展開の項目を変えることになる。
+- `0016`（完了 2026-12-28）: `--interpolate` と `--env-file`。この issue より先に完了したので、README.md は最初から 0016 の動作を前提に書く（「README.md」の節の 7）。0016 は、この issue が先に完了した場合に README.md の変数展開の項目を書き換えるとしていたが、その手順は要らなくなった。
+- `0017`、`0018`、`0019`、`0020`、`0027`（いずれも open）: README.md には書かない未実装の機能を実装する。0017 は `--bake-binds`、0018 は `--pull`、0019 は `OCICOMPOSE_USER`、0020 は runner イメージの検査、0027 は `--no-bake-env` である。完了したときに README.md の記述を変えるかは、それぞれの issue で決める。
 - `0028`（open）: 不具合の報告に要る情報を集めて表示するサブコマンド。この issue の派生である。`bug_report.yml` で必須にする欄のうち、機械的に集められるもの（ocicompose のバージョン、ホスト OS とアーキテクチャ、コンテナランタイム、`docker version` の出力）を集める。テンプレートの欄の説明でこのサブコマンドを案内するかは、両方の issue のうち後に実装するほうが決める（0028 の「関連 issue」）。
 - `0022`（open）: 利用者向けの文書（docs/background.md、docs/compose.md、docs/runner.md、docs/run.md）。README.md の「文書」の節にそれらへの案内を加えるのは 0022 である。
 - `0023`（pending）: GitHub Releases での配布。README.md の mise でのインストールの手順と、正式対応する Docker の版の記載は 0023 で加える。
@@ -97,7 +98,6 @@ Apache License 2.0 の原文（2026-12-20 に `https://www.apache.org/licenses/L
 main で動く機能だけを書く。
 次の未実装の機能は、予定としても書かない。
 
-- `--interpolate` と `--env-file`（0016）
 - `--bake-binds`（0017）
 - `--pull`（0018）
 - `OCICOMPOSE_USER`（0019）
@@ -122,8 +122,8 @@ README.md は利用者がまず読む文書であり、動かないオプショ�
 7. `## 制約と注意`：次の箇条書き。
    - 全サービスがコンテナのネットワーク名前空間を共有するので、同じポートで待ち受けるサービスを 2 つ置けない。サービス名は `127.0.0.1` に解決される。
    - compose の項目のうち対応するのは一部である。対応しない項目は警告して無視し、`--strict` を付けるとエラーにする。対応範囲は docs/design.md の「compose の対応範囲」を案内する（0022 で docs/compose.md ができたら、0022 が案内先を変える）。
-   - compose の変数展開（`${VAR}` など）は行わず、書いたとおりの文字列を焼き込む。0016 の完了時に、この項目を書き換える。
-   - `environment` と `env_file` の値は、統合イメージの中に平文で残る。パスワードなどを焼き込みたくない場合は、`environment` に値なしで書き（例：`- MYSQL_ROOT_PASSWORD`）、`docker run -e` で渡す。統合イメージをレジストリに push する場合は、値が平文で残ることに注意する。
+   - compose の変数展開（`${VAR}` など）は、`build` に `--interpolate` を付けたときだけ行う。付けなければ、書いたとおりの文字列を焼き込み、変数の記法を書いた箇所を警告する。既定で展開しないのは、ビルドしたシェルの環境変数が意図せず統合イメージに残るのを防ぐためであり、この理由も一文で書く。書き方と変数を探す順序は列挙せず、docs/design.md の「変数展開」を案内する（0022 で docs/compose.md ができたら、0022 が案内先を変える）。
+   - `environment` と `env_file` の値は、`--interpolate` で展開した値を含めて、統合イメージの中に平文で残る。パスワードなどを焼き込みたくない場合は、`environment` に値なしで書き（例：`- MYSQL_ROOT_PASSWORD`）、`docker run -e` で渡す。統合イメージをレジストリに push する場合は、値が平文で残ることに注意する。
    - 権限を落とす機能は安全性を保証しない。詳細は SECURITY.md を案内する。
 8. `## コンテナの停止`：Docker Desktop はデーモンの `default-stop-timeout` を 3 秒に設定することがあること。この場合、`-t` を付けない `docker stop` は、init の待ち時間（既定 8 秒、`OCICOMPOSE_STOP_TIMEOUT` で変えられる）に届く前にコンテナを強制終了すること。このとき、テストコマンドとサービスが SIGTERM で終わらないことがあり、終了コードは 137 になること。init の停止の処理を最後まで動かすには、`docker stop -t 10` のように猶予を明示すること。`-t` で猶予を延ばすときは、`OCICOMPOSE_STOP_TIMEOUT` を `-t` の値より短い範囲で延ばすこと。docs/design.md の「停止」と同じ内容である。
 9. `## 文書`：docs/design.md（設計書。未実装の機能を含むので、実装済みかは CHANGELOG.md で確かめるよう添える）、examples の 2 つの README.md、CONTRIBUTING.md、SECURITY.md、CHANGELOG.md へのリンク。docs/background.md、docs/compose.md、docs/runner.md、docs/run.md へのリンクは 0022 で加える。
@@ -247,7 +247,8 @@ docs/design.md で決めたのはリポジトリの文書の言語であり、�
 
 - LICENSE、README.md、CONTRIBUTING.md、SECURITY.md、`.github/ISSUE_TEMPLATE/` の 3 つのファイルが、設計方針のとおりにある。
 - LICENSE の SHA-256 が `cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30` である。
-- README.md に、設計方針の「README.md」の節に挙げた未実装の機能（`--interpolate`、`--env-file`、`--bake-binds`、`--pull`、`OCICOMPOSE_USER`、runner イメージの検査、`--no-bake-env`）が書かれていない。
+- README.md に、設計方針の「README.md」の節に挙げた未実装の機能（`--bake-binds`、`--pull`、`OCICOMPOSE_USER`、runner イメージの検査、`--no-bake-env`）が書かれていない。
+- README.md の「制約と注意」が、変数展開を `--interpolate` を付けたときだけ行うことと、展開した値も統合イメージに平文で残ることを書いている。
 - README.md の「使い方」のコマンドが、`examples/mysql-redis/README.md` のコマンドと一字一句同じである。
 - README.md に、Docker Desktop の `default-stop-timeout` が 3 秒の場合の `docker stop` の挙動と、`docker stop -t 10` で猶予を明示する方法を書いている。
 - SECURITY.md の報告の方法と `config.yml` の `contact_links` が、GitHub の非公開の脆弱性報告を案内している。
