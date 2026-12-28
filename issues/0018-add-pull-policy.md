@@ -6,7 +6,7 @@
 - Model: Opus 5.5
 - Branch: feature/add-pull-policy
 - Polished: 2026-12-27
-- Refreshed: 2026-12-27
+- Refreshed: 2026-12-28
 
 ## 前提となる issue
 
@@ -17,7 +17,7 @@
 
 ## 関連 issue
 
-- `0016`（open）: 変数展開。`image` と `x-ocicompose.base` の値は `compose.Load` が展開してから build に渡すので、`--pull` は展開したあとの参照に効く。どちらを先に実装しても、互いの設計は変わらない。
+- `0016`（完了 2026-12-28）: 変数展開。`image` と `x-ocicompose.base` の値は `compose.Load` が展開してから build に渡すので、`--pull` は展開したあとの参照に効く。どちらを先に実装しても、互いの設計は変わらない。
 - `0020`（open）: runner イメージの要件の検査。0020 は「アーキテクチャが `--platform` と一致する」を検査の対象に挙げているが、どの参照から取得したイメージも `Fetcher.checkPlatform`（0004）が `os` と `architecture` を検査済みである。この issue のプラットフォームの不一致の検査（「ローカルにあるかの判定」）も、`checkPlatform` の検査に加わる。
 - `0022`（open）: 利用者向けの文書。`--pull` の値と、ローカルのイメージに対象のプラットフォームがない場合の直し方を書く。
 
