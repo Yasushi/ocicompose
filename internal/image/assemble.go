@@ -71,7 +71,8 @@ type Assembly struct {
 //   - RuntimeEnv が空でないサービスごとに、ラベル LabelRuntimeEnvPrefix<サービス名> を付ける。
 //     起動時に渡すべき変数を、コンテナを起動せずに docker image inspect で確かめられるようにするためである。
 //   - runner イメージのラベルのうち、名前が LabelRuntimeEnvPrefix で始まるものは消す。
-//     runner イメージが統合イメージから作られていた場合に、統合イメージにないサービスのラベルが残らないようにするためである。
+//     この接頭辞は ocicompose が統合イメージのサービスに使う名前であり、runner イメージのラベルが残ると、
+//     統合イメージにないサービスの変数の一覧として読まれるためである。
 //   - 設定ファイルの os、architecture、variant を a.Platform にする。
 //
 // 制御用のレイヤーの項目は、所有者を 0:0、更新時刻を Unix 時刻 0 にする。
