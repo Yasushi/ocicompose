@@ -15,7 +15,7 @@
 - `0015`（完了 2026-12-04）: 値なしの変数を起動時の環境変数から渡す。README.md の「制約と注意」で、値を焼き込まない書き方として案内する。
 - `0016`（完了 2026-12-28）: `--interpolate` と `--env-file`。この issue より先に完了したので、README.md は最初から 0016 の動作を前提に書く（「README.md」の節の 7）。0016 は、この issue が先に完了した場合に README.md の変数展開の項目を書き換えるとしていたが、その手順は要らなくなった。
 - `0017`、`0018`、`0019`、`0020`、`0027`（いずれも open）: README.md には書かない未実装の機能を実装する。0017 は `--bake-binds`、0018 は `--pull`、0019 は `OCICOMPOSE_USER`、0020 は runner イメージの検査、0027 は `--no-bake-env` である。完了したときに README.md の記述を変えるかは、それぞれの issue で決める。
-- `0028`（open）: 不具合の報告に要る情報を集めて表示するサブコマンド。この issue の派生である。`bug_report.yml` で必須にする欄のうち、機械的に集められるもの（ocicompose のバージョン、ホスト OS とアーキテクチャ、コンテナランタイム、`docker version` の出力）を集める。テンプレートとこのサブコマンドの出力のつなぎ方（4 つの欄を 1 つにまとめるか、欄ごとに案内するか）は 0028 の `## 判断待ち` の Q2 で決め、両方の issue のうち後に実装するほうがテンプレートに反映する（0028 の「関連 issue」）。
+- `0028`（open）: 不具合の報告に要る情報を集めて表示するサブコマンド。この issue の派生である。`bug_report.yml` で必須にする欄のうち、機械的に集められるもの（ocicompose のバージョン、ホスト OS とアーキテクチャ、コンテナランタイム、`docker version` の出力）を集める。`version`、`host`、`runtime`、`docker-version` の 4 つの欄は、0028 の `ocicompose info` の出力を貼る 1 つの欄（`environment`）にまとめる（2026-12-28 のユーザーの判断）。両方の issue のうち後に実装するほうがテンプレートに反映する（0028 の「設計方針」の「不具合報告のテンプレート」）。
 - `0022`（open）: 利用者向けの文書（docs/background.md、docs/compose.md、docs/runner.md、docs/run.md）。README.md の「文書」の節にそれらへの案内を加えるのは 0022 である。
 - `0023`（pending）: GitHub Releases での配布。README.md の mise でのインストールの手順と、正式対応する Docker の版の記載は 0023 で加える。
 - `0024`（pending）: packslip。README.md のインストールの節に packslip の方法を加えるのは 0024 である（0024 の完了条件）。
@@ -195,6 +195,8 @@ docs/design.md で決めたのはリポジトリの文書の言語であり、�
 | `what-happened` | textarea | 起きたこと | する | 終了コードを含める |
 | `expected` | textarea | 期待した動作 | する | |
 | `logs` | textarea | ログ | しない | `render: text`。build と init の出力 |
+
+- 0028（`ocicompose info`）がこの issue より先に完了していれば、上の表の `version`、`host`、`runtime`、`docker-version` の 4 つの欄の代わりに、0028 の「設計方針」の「不具合報告のテンプレート」の `environment` の欄を置く（2026-12-28 のユーザーの判断）。0028 が後に完了する場合は、この issue は 4 つの欄で作り、0028 がまとめる。
 
 - `feature_request.yml` の欄は次のとおりにする。
 
