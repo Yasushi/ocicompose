@@ -2,7 +2,7 @@
 
 - Priority: Medium
 - Created: 2026-11-16
-- Completed: {YYYY-MM-DD}
+- Completed: 2026-12-28
 - Model: Opus 5.5
 - Branch: feature/add-interpolate
 - Polished: 2026-12-27
@@ -207,3 +207,75 @@ compose-go v2.16.2 の `template` パッケージの挙動（ソースで確か�
 - CHANGELOG.md の `## develop` に `ADD` として `--interpolate` と `--env-file` を記載している。
 
 ## 解決方法
+
+設計方針のとおりに実装した（`27f0a43`）。変更は次のとおりである。
+
+- compose パッケージの API：`Load(path string, opts LoadOptions)` と `Parse(data []byte, filename string, opts ParseOptions)` にした。`LoadOptions` は `Interpolate`、`Environ`、`EnvFiles` を、`ParseOptions` は `Vars Variables` を持つ。`Variables` は `Interpolate bool` と `Lookup func(name string) (string, bool)` を持ち、ゼロ値は展開しないことを表す。`Project` に `InterpolatedVars` を加えた。
+- 展開の本体：`internal/compose/interpolate.go` に置いた。`Parse` は `checkDuplicateKeys` のあと、`decoder.interpolate` でノードの木を 1 回たどって `!!str` のスカラーを展開し、展開する前に `$` を含んでいたノードを記録する。`retries` と、`healthcheck.disable` と `depends_on` の `required`（`interpolatedBool`）は、記録したノードだけを文字列から変換する。アンカーで共有したノードも、`decoder` が読む位置で変換される。
+- 未定義の変数：`captureUnset` が、展開の間だけ logrus の標準ロガーの出力先を `io.Discard` にし、フックを差し替え、水準が警告より低ければ警告に上げる。終わったら 3 つとも元に戻す。差し替えは `sync.Mutex` で守る。1 つの値の中で同じ変数を何度参照しても、警告は 1 つにした。
+- プロジェクトの環境：`loadProjectEnv` が `Environ` と、`.env` か `--env-file` のファイルを読む。`env_file` の値は `loadEnvFiles` が読んだ直後に `expandEnvFileVar` で展開し、`Expand` を false にする。
+- `--interpolate` なしの警告：`decoder.checkSyntax` を `optionalString`、`argv` と `healthTest` の文字列の分岐から呼ぶ。`env_file` の値は `loadEnvFiles` が判定する。記法は `template.DefaultPattern` で見つけ、`${` で始まる一致は最初に対応の取れた閉じ括弧までに切り詰めて挙げる（`firstSyntax`）。
+- build：`--interpolate` と `--env-file`（`flag.Func` で複数回）を加え、`buildUsage` を更新した。警告のあとに `interpolated variables:` の行を出す。
+- コメントと文書：「現状」に挙げた 0016 に触れるコメントを書き直した。`dotenvParser` のコメントは v2.17.0 に合わせて書き直した（後述）。docs/design.md の「変数展開」に、未定義の変数の警告の条件、`.env` と `--env-file` の読み方、無視するキーとアンカーの扱い、展開した値の型の変換、ビルドのログの形式を書き足した。CODEBASE.md と CHANGELOG.md も更新した。
+
+### 採用した compose-go と docker compose の版
+
+- docker compose v5.8.1（2026-11-27 のリリース、2026-12-27 時点の最新）と、それが使う compose-go v2.17.0 を採用した。proxy.golang.org の `github.com/docker/compose/v5` の版の一覧と、v5.8.1 の `go.mod` の `github.com/compose-spec/compose-go/v2 v2.17.0` で確かめた。
+- `go.mod` に compose-go v2.17.0 と logrus（直接の依存になった）を加えた。logrus は v1.9.4 から v1.10.1 に、`golang.org/x/sync` は v0.22.0 から v0.24.0 に上がった。`go mod tidy` で、間接依存の `gotest.tools/v3` が `go.mod` から外れた。
+
+### v2.17.0 で「現状」の挙動を確かめた結果
+
+v2.16.2 と v2.17.0 のソースを比べた。
+
+- `template/template.go`、`interpolation/interpolation.go`、`dotenv/env.go`、`dotenv/godotenv.go` の `expandVariables` は同じだった。`loader/interpolate.go` の差は、型の変換の表を変数に入れておくかどうかだけで、変換の関数（`toInt`、`toBoolean`）と対象の位置は同じだった。「現状」の記述は v2.17.0 でもそのまま成り立つ。
+- `template` パッケージのエラーは `*template.MissingRequiredError` と `*template.InvalidTemplateError`（ポインタ）で返る。`errors.As` でこの型を取り出す。
+- `cli.WithEnvFiles` の `.env` の扱いは、`os.Stat` が権限のエラーを返したときだけ警告して読まずに続ける。`os.Stat` に成功したファイルを読めない場合は、`dotenv.GetEnvFromFile` がエラーにする。設計方針の「`.env` を権限がなくて読めない場合は、compose-go と同じく警告して読まずに続ける」を、この 2 つの区別のとおりに実装した。
+- `dotenv/parser.go` の差は「現状」に書いた 3 つだった。そのうえで、ocicompose の `parseDotenv` が compose-go と異なる点を次のとおりに書き直した。
+  - 空の変数名のエラーは v2.17.0 と同じになったので、異なる点から外した。空白を含む名前は、compose-go が ' ' だけを拒み、タブなどを含む名前を受け付ける点がまだ異なる。
+  - 改行で終わらない最後の行の扱いは v2.17.0 と同じになったので、異なる点から外した。
+  - `export` だけの行は、v2.17.0 では `key cannot be empty` のエラーになる（docker compose v5.8.1 の `docker compose config` で確かめた）。「現状」は 3 つの変更を「同じ向き」としていたが、この行だけは ocicompose（変数名 `export` の値なしの変数）と v2.17.0（エラー）で扱いが異なる。0013 で決めた扱いなので動作は変えず、コメントにこの差を書いた。
+  - 閉じていない引用符の行の番号は、v2.17.0 でもファイルの末尾の行になる。ocicompose は定義が始まる行のままである。
+
+### docker compose v5.8.1 での確認
+
+手元の docker compose v5.8.1 の `docker compose config` で次を確かめ、単体テストの期待値と一致した。
+
+- 未定義の変数の警告：`${U1}`、`${A1:-${U2}}` の `U2`、`${S:+${U5}}` の `U5`、無視するキー（`x-ignored`）の値の `U8` を警告し、`${S:-${U3}}`（`S` が定義済み）、`${U4:-x}`、`${U7+x}` は警告しなかった。`${U6}${U6}` は同じ警告を 2 回出す（ocicompose は 1 つにまとめる）。
+- 型の変換：`retries: ${R}` に `+3`、`disable: ${D}` に `yes`、`required: ${Q}` に `NO` を受け付け、`yes` と `NO` は警告した。
+- `env_file` の値の展開：プロジェクトの環境（`.env` の `A=dot`）が、同じファイルの前の行（`A=1`）より優先した。
+
+### 設計方針で決めていなかった細部
+
+次のとおりに決めた。
+
+- `--env-file` の値が空文字列なら、引数の誤り（`path must not be empty`、終了コード 2）にした。
+- `LoadOptions.EnvFiles` を `Interpolate` なしで渡した場合は、`*Error`（`env files are given, but interpolation is not enabled`）を返す。build が先に検査するので、プログラムの誤りのときだけ起きる。
+- `Project.InterpolatedVars` に、`.env` と `--env-file` のファイルの中の値の展開に使った変数は含めない。焼き込まれるのは compose ファイルと `env_file` の値だからである。`env_file` の値の展開に使った変数は、探した先（シェル、`environment`、前の行）によらず含める。
+- `.env` と `--env-file` の値の未定義の変数も、docker compose と同じく警告する。位置はファイルと行で、キーの位置はない。読めない `.env` の警告の理由は `cannot access the default env file, so it is ignored: <原因>` にした。
+- `Project.Warnings` の並びは、`.env` などの警告、compose ファイルの展開の警告、解析の警告、`env_file` の警告の順にした。
+- 型の変換の警告とエラーの理由は、`"yes" is read as true for compatibility with docker compose, but it is not a boolean in YAML 1.2; use true`、`must be a boolean: the interpolated value is "maybe"`、`must be an integer: the interpolated value is "x"` の形にした。
+- 0012 の出力 A の `INH_SHELL` などの値なしの行は、docker compose はビルド時に値を取るが、ocicompose は 0015 のとおり起動時に値を取るので、単体テストの期待値は値なし（nil）にした。
+- CODEBASE.md の `cmd/ocicompose/` の未実装の一覧から、すでに実装済みだった `--strict` も除いた。
+
+### 関連 issue
+
+- 0027（open）：番号の順に 0016 を先に実装したので、「`--interpolate` との組み合わせ」は実装していない。0027 がその節のとおりに `LoadOptions` に `DiscardEnvValues` を加えて実装する。
+- 0017（open）：`LoadOptions` と `ParseOptions` を導入したので、0017 は `BakeBinds` を加えるだけでよい。`volumes` の値は、0017 が `decoder` で読むようになれば `optionalString` を通るので、「`--interpolate` なしの警告」の対象に入る。
+- 0021（open）：まだ完了していない（README.md がない）ので、README.md は変えていない。
+
+### 検証
+
+- `make check`：成功した（`go vet`、golangci-lint v2.14.0 で 0 件、`go test -race ./...`）。`GOOS=darwin golangci-lint run ./...` も 0 件だった。
+- `.env` の情報を権限がなくて取得できない場合のテストは、root では権限のエラーを起こせないので飛ばす。テストのバイナリを nobody で実行し、成功することを確かめた。
+- E2E テストは、テスト方針のとおり加えていない。
+- `make build` でビルドした CLI で、`-h` の表示、`--interpolate` なしの警告と `--strict` の終了コード 2、`--interpolate` なしの `--env-file` のエラーを確かめた。
+
+実行した環境は次のとおりである。
+
+- ホスト：Linux 6.18（クラウドのコンテナ）、x86_64
+- Go：go1.27.5 linux/amd64
+
+PR とマージコミット：
+
+- PR：https://github.com/Yasushi/ocicompose/pull/21
+- マージコミット：マージのあとに追記する
