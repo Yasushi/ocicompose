@@ -6,12 +6,12 @@
 - Model: Opus 5.5
 - Branch: feature/investigate-compose-reuse
 - Polished: 2026-12-20
-- Refreshed: 2026-12-27
+- Refreshed: 2026-12-28
 
 ## 関連 issue
 
 - `0011`（完了 2026-11-22）: 未対応の compose 項目を警告し、`--strict` でエラーにする。検討対象 A（警告を出さない動作）は、0011 の警告と `--strict` の上に加える仕組みになる。
-- `0016`（open）: 変数展開。`x-ocicompose` の値も展開の対象にしている。スコープ外に「`x-ocicompose` を compose ファイルの外から渡す場合の展開。0026 で検討する」とある。変数の記法と未定義の変数の警告を加えるので、検討対象 A の対象になる警告が増える。
+- `0016`（完了 2026-12-28）: 変数展開。`x-ocicompose` の値も展開の対象にしている。スコープ外に「`x-ocicompose` を compose ファイルの外から渡す場合の展開。0026 で検討する」とある。変数の記法と未定義の変数の警告を加えるので、検討対象 A の対象になる警告が増える。
 - `0017`（open）: `--bake-binds`。bind 以外の `volumes` と `--bake-binds` なしの bind の警告を加えるので、検討対象 A の対象になる警告の形が変わる。
 - `0019`（open）: テストコマンドのユーザーを `docker run` 時の `OCICOMPOSE_USER` で上書きする。検討対象 B で `x-ocicompose.user` を外から渡せるようにする場合、ユーザーを決める順序に段が増える。
 - `0020`（open）: runner イメージの要件をビルド時に検査する。`x-ocicompose.user` を名前で指定した場合の検査を含む。検討対象 B で外から渡した値も、同じ検査の対象になる。0020 の警告を `--strict` でエラーにするかは 0020 で決めるので、検討対象 A の対象に入るかもそこに依存する。
@@ -58,7 +58,7 @@ compose ファイルを書き換える必要があることは、流用という
 
 ### build のオプションと compose ファイルの指定
 
-- `parseBuildArgs` は `-f`、`-t`、`--load`、`-o`、`--platform`、`--strict` だけを受け付ける。docs/design.md の「ホスト用 CLI」の書式にある `--pull`、`--interpolate`、`--env-file`、`--bake-binds` は未実装である。
+- `parseBuildArgs` は `-f`、`-t`、`--load`、`-o`、`--platform`、`--interpolate`、`--env-file`、`--strict` を受け付ける（`--interpolate` と `--env-file` は 0016 で加えた）。docs/design.md の「ホスト用 CLI」の書式にある `--pull`、`--bake-binds` は未実装である。
 - `-f` は `flag.String` であり、既定は `compose.yml` である。`-f` を 2 回指定すると、エラーにならずに後の値だけを使う（確かめた）。
 - `-f -` は標準入力として扱わない。`build: -: cannot read file: open: no such file or directory` で終了コード 2 になる（確かめた）。
 - `compose.yaml`、`docker-compose.yml` などの既定の名前の探索、`compose.override.yml` の自動読み込み、環境変数 `COMPOSE_FILE` は、どれも実装していない。
