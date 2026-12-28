@@ -22,7 +22,7 @@ func str(s string) *string {
 // loadTestdata は testdata/name を Load で読む。読めなければテストを止める。
 func loadTestdata(t *testing.T, name string) *Project {
 	t.Helper()
-	p, err := Load(filepath.Join("testdata", name))
+	p, err := Load(filepath.Join("testdata", name), LoadOptions{})
 	if err != nil {
 		t.Fatalf("testdata/%s の読み込みに失敗した: %v", name, err)
 	}
@@ -322,6 +322,9 @@ func TestLoadForms(t *testing.T) {
 		`testdata/forms.yml:68:5: services.unknown-keys.build: "build" is not supported by ocicompose and is ignored; ` +
 			`build the image beforehand and refer to it with "image"`,
 		`testdata/forms.yml:71:7: services.unknown-keys.healthcheck.start_interval: "start_interval" is not supported by ocicompose and is ignored`,
+		// command に書いた $HOME は変数の記法である。docker compose なら展開するので、--interpolate なしでは警告になる。
+		// 警告は値の最初の記法だけを挙げるので、同じ値の $x は挙げない。
+		`testdata/forms.yml:41:14: services.words.command: contains variable syntax "$HOME" but --interpolate is not set; the value is used as written`,
 	})
 }
 
@@ -380,7 +383,7 @@ func TestLoadMerge(t *testing.T) {
 // errors.Is(err, fs.ErrNotExist) で、原因がファイルのないことだと判定できることも確かめる。
 func TestLoadNotExist(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "missing.yml")
-	_, err := Load(path)
+	_, err := Load(path, LoadOptions{})
 	if err == nil {
 		t.Fatal("存在しないファイルでエラーにならなかった")
 	}
@@ -822,7 +825,7 @@ func TestParseErrors(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			p, err := Parse([]byte(tt.yaml), "c.yml")
+			p, err := Parse([]byte(tt.yaml), "c.yml", ParseOptions{})
 			if err == nil {
 				t.Fatalf("エラーにならなかった: %#v", p)
 			}
@@ -914,7 +917,7 @@ func TestParseAccepts(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			p, err := Parse([]byte(tt.yaml), "c.yml")
+			p, err := Parse([]byte(tt.yaml), "c.yml", ParseOptions{})
 			if err != nil {
 				t.Fatalf("解析に失敗した: %v", err)
 			}
@@ -1016,7 +1019,7 @@ func TestParseWarnings(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			p, err := Parse([]byte(tt.yaml), "c.yml")
+			p, err := Parse([]byte(tt.yaml), "c.yml", ParseOptions{})
 			if err != nil {
 				t.Fatalf("解析に失敗した: %v", err)
 			}
@@ -1032,7 +1035,7 @@ func TestParseWarningsDeterministic(t *testing.T) {
 		"  c:\n    image: x\n    ports: [\"1:1\"]\n    depends_on:\n      m1:\n        required: false\n      m2:\n        required: false\n" +
 		"  a:\n    image: x\n    restart: always\n    depends_on:\n      m3:\n        required: false\n" +
 		"  b:\n    image: x\n    tmpfs: /t\n"
-	first, err := Parse([]byte(yaml), "c.yml")
+	first, err := Parse([]byte(yaml), "c.yml", ParseOptions{})
 	if err != nil {
 		t.Fatalf("1 回目の解析に失敗した: %v", err)
 	}
@@ -1040,7 +1043,7 @@ func TestParseWarningsDeterministic(t *testing.T) {
 		t.Fatalf("警告の数が %d、期待値は 6: %v", len(first.Warnings), first.Warnings)
 	}
 	for i := range 20 {
-		again, err := Parse([]byte(yaml), "c.yml")
+		again, err := Parse([]byte(yaml), "c.yml", ParseOptions{})
 		if err != nil {
 			t.Fatalf("%d 回目の解析に失敗した: %v", i+2, err)
 		}
@@ -1053,7 +1056,7 @@ func TestParseWarningsDeterministic(t *testing.T) {
 // TestParseErrorWithoutWarnings は、解析がエラーになるファイルでは、警告を返さないことを確かめる。
 // エラーの箇所より前に未対応のキー（ports）を書いたファイルでも、Project を返さない（したがって警告も返さない）ことを確かめる。
 func TestParseErrorWithoutWarnings(t *testing.T) {
-	p, err := Parse([]byte("ports: [1]\nservices:\n  a:\n    image: x\n    user: [u]\n"), "c.yml")
+	p, err := Parse([]byte("ports: [1]\nservices:\n  a:\n    image: x\n    user: [u]\n"), "c.yml", ParseOptions{})
 	if err == nil {
 		t.Fatalf("エラーにならなかった: %#v", p)
 	}
@@ -1073,7 +1076,7 @@ func TestParseMergeExponential(t *testing.T) {
 		b.WriteString("x" + strconv.Itoa(i) + ": &a" + strconv.Itoa(i) + " {<<: [*a" + strconv.Itoa(i-1) + ", *a" + strconv.Itoa(i-1) + "]}\n")
 	}
 	b.WriteString("services:\n  s:\n    <<: *a" + strconv.Itoa(depth) + "\n")
-	p, err := Parse([]byte(b.String()), "c.yml")
+	p, err := Parse([]byte(b.String()), "c.yml", ParseOptions{})
 	if err != nil {
 		t.Fatalf("解析に失敗した: %v", err)
 	}

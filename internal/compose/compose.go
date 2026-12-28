@@ -2,7 +2,9 @@
 //
 // 取り出すのは、compose ファイルに書かれた値と、env_file に書いたファイルの中身だけである。
 // env_file のファイルを読むのは Load であり、Parse は compose ファイルの中身だけを扱う。
-// env_file の値の変数展開は、0016 で加える。
+// 変数展開（--interpolate）は、Parse が compose ファイルの値を、Load が env_file の値を展開する。
+// 展開に使う .env と --env-file のファイルは Load が読み、Parse には変数の探索関数（Variables）として渡す。
+// 展開しないときは、変数の記法を含む値を書いたとおりに使い、警告する（docs/design.md の「変数展開」）。
 // イメージの設定（ENTRYPOINT、CMD、ENV、WORKDIR、USER、HEALTHCHECK）との合成と、ヘルスチェックの既定値の適用は、
 // イメージを取得したあとでしかできないので、build（0005）が行う。
 //
@@ -16,8 +18,6 @@ package compose
 
 import (
 	"cmp"
-	"errors"
-	"io/fs"
 	"os"
 	"path"
 	"regexp"
@@ -37,12 +37,19 @@ type Project struct {
 	Services []Service
 	// X はトップレベルの x-ocicompose である。
 	X XOcicompose
-	// Warnings は、ocicompose が無視する箇所の警告である。
-	// 解析が値を読む順に並ぶ。トップレベルのキーと x-ocicompose の警告がファイルに書いた順に先に並び、
-	// サービスの警告がサービス名の昇順に続く。1 つのマップの中の警告は、ファイルに書いた順に並ぶ。
-	// 依存先がない required: false の依存の警告は、全サービスを読んだあとに確かめるので、サービスの警告の後ろに並ぶ。
+	// Warnings は、ocicompose が無視する箇所と、変数展開に関わる箇所の警告である。次の順に並ぶ。
+	//  1. Load が .env か --env-file のファイルを読んだときの警告（読めない .env、未定義の変数）。読んだ順に並ぶ。
+	//  2. compose ファイルの値を展開したときの警告（未定義の変数）。ファイルを先頭からたどった順に並ぶ。
+	//  3. 解析が値を読むときの警告。解析が値を読む順に並ぶ。トップレベルのキーと x-ocicompose の警告がファイルに書いた順に先に並び、
+	//     サービスの警告がサービス名の昇順に続く。1 つのマップの中の警告は、ファイルに書いた順に並ぶ。
+	//     依存先がない required: false の依存の警告は、全サービスを読んだあとに確かめるので、サービスの警告の後ろに並ぶ。
+	//  4. Load が env_file のファイルを読んだときの警告（未定義の変数、--interpolate なしの変数の記法）。ファイルを読んだ順に並ぶ。
 	// 警告がなければ nil である。
 	Warnings []Warning
+	// InterpolatedVars は、変数展開に使い、定義されていた変数の名前である。重複を除いて昇順に並ぶ。
+	// compose ファイルの値と env_file の値の展開に使った名前を含む。未定義だった変数と、.env や --env-file のファイルの中の展開に使った変数は含まない。
+	// 展開しなかった場合と、展開に使った変数がない場合は nil である。build がビルドのログに出す。
+	InterpolatedVars []string
 }
 
 // XOcicompose はトップレベルの x-ocicompose の値である。書かなかった項目はゼロ値になる。
@@ -73,7 +80,8 @@ type Service struct {
 	EnvFiles []EnvFile
 	// EnvFileVars は、Load が EnvFiles のファイルから読んだ変数である。
 	// EnvFiles の順に、各ファイルの中では定義の順に並ぶ。同じ名前の変数があっても 1 つにまとめない。
-	// 変数展開（0016）が「先に読んだ変数」を探すのに、読んだ順の並びが要るためである。
+	// 変数展開が「先に読んだ変数」を探すのに、読んだ順の並びが要るためである。
+	// LoadOptions.Interpolate が true なら、展開の対象の値は展開済みである（EnvFileVar.Expand のコメントを参照）。
 	// Parse はファイルを読まないので、Parse の結果では nil である。
 	EnvFileVars []EnvFileVar
 	// User は user の値である。空文字列は書かなかったことを表す。
@@ -157,32 +165,66 @@ var (
 // そのため、先頭を英数字に限り、2 文字目以降も英数字、_、.、- に限る。
 var serviceNamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
 
+// LoadOptions は Load のオプションである。ゼロ値は、変数を展開しないことを表す。
+// 0017（BakeBinds）と 0027（DiscardEnvValues）は、この構造体にフィールドを加える。
+type LoadOptions struct {
+	// Interpolate は、変数を展開するかどうかである（build の --interpolate）。
+	Interpolate bool
+	// Environ は、シェルの環境変数（KEY=VALUE の並び）である。build は os.Environ() を渡す。
+	// テストが t.Setenv を使わずに値を渡せるように、Load は os.Environ を直接読まない。
+	// 同じ名前が複数あれば、最初のものを使う。= を含まない要素は無視する。Interpolate が false なら使わない。
+	Environ []string
+	// EnvFiles は、変数を読むファイルのパスである（build の --env-file）。指定順に読み、同じ名前ならあとのファイルの値が優先する。
+	// 空でなければ、compose ファイルと同じディレクトリの .env は読まない。相対パスは作業ディレクトリを起点に解決する。
+	// Interpolate が false なら空でなければならない。build が先に検査する。
+	EnvFiles []string
+}
+
+// ParseOptions は Parse のオプションである。ゼロ値は、変数を展開しないこと（変数の記法を含む値を警告すること）を表す。
+// 0017（BakeBinds）は、この構造体にフィールドを加える。
+type ParseOptions struct {
+	// Vars は、compose ファイルの値の展開に使う変数である。
+	Vars Variables
+}
+
 // Load は、path にある compose ファイルを読んで解析し、各サービスの env_file のファイルを読む。
 // compose ファイルの誤りのエラーの File には path を入れる。
+//
+// opts.Interpolate が true なら、先に loadProjectEnv でプロジェクトの環境（シェルの環境変数と、.env か --env-file のファイル）を作り、
+// その探索関数を Parse に渡して compose ファイルの値を展開する。env_file の値も、loadEnvFiles が読んだあとに展開する。
 //
 // env_file のファイルは、Parse が成功したあとに、サービス名の昇順、各サービスの中では宣言の順に読み、Service.EnvFileVars に入れる。
 // 相対パスは filepath.Dir(path) を起点に解決し、絶対パスはそのまま使う。
 // env_file のファイルを読めない場合のエラーの File は path であり、位置はその宣言である。
-// env_file のファイルの中身の誤りのエラーの File は解決した env_file のパスであり、Line はその定義が始まる行、Column は 0 である。
+// env_file のファイルの中身の誤りと展開のエラーの File は解決した env_file のパスであり、Line はその定義が始まる行、Column は 0 である。
 //
 // 返すエラーは、ファイルを読めない場合も含めてすべて *Error である。
 // どれも利用者が指定した compose ファイルか引数の誤りなので、呼び出し側は終了コード 2 で終える（docs/design.md の「終了コード」）。
-func Load(path string) (*Project, error) {
+func Load(path string, opts LoadOptions) (*Project, error) {
+	if !opts.Interpolate && len(opts.EnvFiles) > 0 {
+		return nil, &Error{File: path, Reason: "env files are given, but interpolation is not enabled"}
+	}
 	data, err := os.ReadFile(path) //nolint:gosec // G304: 利用者が指定した compose ファイルを読むため。
 	if err != nil {
-		reason := err.Error()
-		// *fs.PathError の Error() は「open c.yml: no such file or directory」のようにパスを含む。
-		// Error の File にもパスが入るので、2 回出ないように、操作（open）と原因だけを Reason に書く。
-		if pe, ok := errors.AsType[*fs.PathError](err); ok {
-			reason = pe.Op + ": " + pe.Err.Error()
-		}
-		return nil, &Error{File: path, Reason: "cannot read file: " + reason, Err: err}
+		return nil, &Error{File: path, Reason: "cannot read file: " + pathErrorReason(err), Err: err}
 	}
-	p, err := Parse(data, path)
+	var penv *projectEnv
+	var envWarnings []Warning
+	var popts ParseOptions
+	if opts.Interpolate {
+		if penv, envWarnings, err = loadProjectEnv(path, opts); err != nil {
+			return nil, err
+		}
+		popts.Vars = Variables{Interpolate: true, Lookup: penv.lookup}
+	}
+	p, err := Parse(data, path, popts)
 	if err != nil {
 		return nil, err
 	}
-	if err := loadEnvFiles(p, path); err != nil {
+	if len(envWarnings) > 0 {
+		p.Warnings = append(envWarnings, p.Warnings...)
+	}
+	if err := loadEnvFiles(p, path, penv); err != nil {
 		return nil, err
 	}
 	return p, nil
@@ -193,8 +235,12 @@ func Load(path string) (*Project, error) {
 //
 // Parse は compose ファイルの中身だけを扱い、ほかのファイルを読まない。
 // env_file は、書き方を確かめて宣言を Service.EnvFiles に記録するだけで、ファイルを読まない（Service.EnvFileVars は nil である）。
-func Parse(data []byte, filename string) (*Project, error) {
-	d := newDecoder(filename)
+// .env と --env-file のファイルも読まず、opts.Vars の探索関数で変数を探す。
+//
+// opts.Vars.Interpolate が true なら、decoder が値を読む前に、interpolate でファイル全体の値を展開する。
+// false なら展開せず、decoder が読む値に変数の記法があれば checkSyntax で警告する。
+func Parse(data []byte, filename string, opts ParseOptions) (*Project, error) {
+	d := newDecoder(filename, opts.Vars)
 	root, err := d.loadDocument(data)
 	if err != nil {
 		return nil, err
@@ -205,11 +251,17 @@ func Parse(data []byte, filename string) (*Project, error) {
 	if err = d.checkDuplicateKeys(root, ""); err != nil {
 		return nil, err
 	}
+	if opts.Vars.Interpolate {
+		if err = d.interpolate(root, ""); err != nil {
+			return nil, err
+		}
+	}
 	p, err := d.project(root)
 	if err != nil {
 		return nil, err
 	}
 	p.Warnings = d.warnings
+	p.InterpolatedVars = sortedNames(d.used)
 	return p, nil
 }
 
@@ -346,6 +398,7 @@ func (d *decoder) argv(n *yaml.Node, p string) ([]string, error) {
 	r := resolve(n)
 	switch r.Kind {
 	case yaml.ScalarNode:
+		d.checkSyntax(n, p)
 		words, err := splitWords(r.Value)
 		if err != nil {
 			return nil, d.errorf(n, p, "%v", err)
@@ -559,11 +612,12 @@ func (d *decoder) dependencyEntry(n *yaml.Node, p string) (dependency, error) {
 			}
 		case "required":
 			// 書かなかった場合と null は、compose の仕様の既定値の true と同じに扱う。
-			// optionalBool は null を false として返すので、null は先に除く。
+			// interpolatedBool は null を false として返すので、null は先に除く。
+			// 展開した値は、compose-go と同じく文字列から真偽値に変換する（interpolatedBool のコメントを参照）。
 			if isNull(e.value) {
 				continue
 			}
-			required, err := d.optionalBool(e.value, kp)
+			required, err := d.interpolatedBool(e.value, kp)
 			if err != nil {
 				return dep, err
 			}
@@ -679,7 +733,7 @@ func (d *decoder) healthcheck(n *yaml.Node, p string) (*Healthcheck, error) {
 				testNode = e.value
 			}
 		case "disable":
-			disable, err = d.optionalBool(e.value, kp)
+			disable, err = d.interpolatedBool(e.value, kp)
 		case "interval":
 			h.Interval, err = d.duration(e.value, kp)
 		case "timeout":
@@ -719,6 +773,7 @@ func (d *decoder) healthTest(n *yaml.Node, p string) ([]string, error) {
 	r := resolve(n)
 	switch r.Kind {
 	case yaml.ScalarNode:
+		d.checkSyntax(n, p)
 		if strings.TrimSpace(r.Value) == "" {
 			return nil, d.errorf(n, p, "%s command must not be empty", HealthTestCmdShell)
 		}
@@ -790,11 +845,25 @@ var decimalPattern = regexp.MustCompile(`^(0|[1-9][0-9]*)$`)
 // YAML の整数（!!int）のうち、decimalPattern に一致するものだけを受け付ける。
 // 0x10、0o10、+3 のような表記は、何回を表すのかが読み手に分かりにくいので、エラーにする。010 をエラーにする理由は decimalPattern のコメントに書いた。
 // 負の値、整数でない値（3.5、three、引用符で囲んだ "3"）、リストやマップ、int に収まらない値もエラーにする。
+//
+// 展開した値（展開する前に $ を含んでいた文字列）だけは、compose-go の loader と同じく strconv.Atoi で整数に変換する。
+// 0014 が !!int だけを受け付けると決めた理由（表記の解釈が YAML のライブラリで異なる）は、展開した文字列には当てはまらないためである。
+// 変換できない値はエラーにし、負の値は展開しない場合と同じくエラーにする。
 func (d *decoder) retries(n *yaml.Node, p string) (int, error) {
 	if isNull(n) {
 		return 0, nil
 	}
 	r := resolve(n)
+	if r.Kind == yaml.ScalarNode && r.Tag == tagStr && d.interpolated[r] {
+		v, err := strconv.Atoi(r.Value)
+		if err != nil {
+			return 0, d.errorf(n, p, "must be an integer: the interpolated value is %q", r.Value)
+		}
+		if v < 0 {
+			return 0, d.errorf(n, p, "must not be negative: %s", r.Value)
+		}
+		return v, nil
+	}
 	if r.Kind != yaml.ScalarNode || r.Tag != tagInt {
 		return 0, d.errorf(n, p, "must be a non-negative integer")
 	}

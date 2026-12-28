@@ -117,14 +117,30 @@ type decoder struct {
 	expanding map[*yaml.Node]bool
 	// warnings は、解析中に見つけた警告である。見つけた順に並ぶ。解析に成功したら Project.Warnings に入れる。
 	warnings []Warning
+	// vars は、変数展開に使う変数である（ParseOptions.Vars）。
+	vars Variables
+	// visited は、interpolate がたどったノードである。アンカーで共有したノードを 1 回だけ展開するために使う。
+	visited map[*yaml.Node]bool
+	// interpolated は、interpolate が展開したノードのうち、展開する前の値が $ を含んでいたものである。
+	// retries などを、展開した値に限って文字列から変換するために使う。
+	interpolated map[*yaml.Node]bool
+	// syntaxChecked は、checkSyntax が変数の記法を確かめたノードである。アンカーで共有したノードを 1 回だけ警告するために使う。
+	syntaxChecked map[*yaml.Node]bool
+	// used は、compose ファイルの値の展開に使い、定義されていた変数の名前である。Project.InterpolatedVars を作るために使う。
+	used map[string]bool
 }
 
-// newDecoder は、ファイル名 file の compose ファイルを解析する decoder を作る。
-func newDecoder(file string) *decoder {
+// newDecoder は、ファイル名 file の compose ファイルを、変数 vars で解析する decoder を作る。
+func newDecoder(file string, vars Variables) *decoder {
 	return &decoder{
-		file:      file,
-		expanded:  map[*yaml.Node][]entry{},
-		expanding: map[*yaml.Node]bool{},
+		file:          file,
+		expanded:      map[*yaml.Node][]entry{},
+		expanding:     map[*yaml.Node]bool{},
+		vars:          vars,
+		visited:       map[*yaml.Node]bool{},
+		interpolated:  map[*yaml.Node]bool{},
+		syntaxChecked: map[*yaml.Node]bool{},
+		used:          map[string]bool{},
 	}
 }
 
@@ -409,6 +425,7 @@ func (d *decoder) stringSequence(n *yaml.Node, path string) ([]string, error) {
 //
 // 数値や真偽値も、ファイルに書いた文字のまま返す（user: 1000 は "1000"、NUM: 010 は "010"）。
 // 数値として読んでから文字列に戻すと、8 進数として読んだ 010 が "8" になるように、書いた値と変わることがあるためである。
+// --interpolate なしなら、checkSyntax で変数の記法を警告する。
 func (d *decoder) optionalString(n *yaml.Node, path string) (s string, ok bool, err error) {
 	if isNull(n) {
 		return "", false, nil
@@ -417,6 +434,7 @@ func (d *decoder) optionalString(n *yaml.Node, path string) (s string, ok bool, 
 	if r.Kind != yaml.ScalarNode {
 		return "", false, d.errorf(n, path, "must be a string")
 	}
+	d.checkSyntax(n, path)
 	return r.Value, true, nil
 }
 

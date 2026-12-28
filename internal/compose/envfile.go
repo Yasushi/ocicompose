@@ -51,13 +51,16 @@ type EnvFile struct {
 type EnvFileVar struct {
 	// Name は変数名である。空にはならない。
 	Name string
-	// Value は変数の値である。引用符を外し、二重引用符の中のエスケープを処理した値であり、変数は展開していない。
+	// Value は変数の値である。引用符を外し、二重引用符の中のエスケープを処理した値である。
+	// 二重引用符の値の \$ は、展開で $ になるように $$ にしてある。
+	// LoadOptions.Interpolate が true なら、展開の対象の値は展開済みである。false なら展開していない。
 	// nil は、= も : も含まない行（値なしの変数）を表す。KEY= と書いた行の空文字列とは区別する。
-	// 値なしの変数の起動時の扱いは 0015 で決める。
+	// 値なしの変数は、--interpolate の有無によらず展開せず、起動時のコンテナの環境変数から値を取る（0015）。
 	Value *string
-	// Expand は、値が変数展開の対象かどうかである。
+	// Expand は、値がまだ展開されておらず、展開の対象かどうかである。
 	// .env の書式の引用符なしの値と二重引用符の値は true、一重引用符の値と raw の書式の値は false である。
-	// 値なしの変数では false である。実際の展開は 0016 で行う。
+	// 値なしの変数では false である。LoadOptions.Interpolate が true なら、Load が展開したあとに false にする。
+	// build は、Value をそのまま使う。
 	Expand bool
 	// File は、変数を読んだファイルの解決したパスである。
 	File string
@@ -186,18 +189,92 @@ func (d *decoder) envFileEntry(n *yaml.Node, p string) (EnvFile, error) {
 //
 // サービスは p.Services の並び（サービス名の昇順）に、各サービスの中では宣言の順に読む。
 // 同じファイルからは、いつも同じエラーが出るようにするためである。
-func loadEnvFiles(p *Project, composePath string) error {
+//
+// penv が nil でなければ（--interpolate）、展開の対象の値を expandEnvFileVars で展開する。
+// nil なら展開せず、展開の対象の値が変数の記法を含めば警告する。
+// 警告は p.Warnings の末尾に加え、展開に使った変数の名前は p.InterpolatedVars に加える。
+func loadEnvFiles(p *Project, composePath string, penv *projectEnv) error {
 	base := filepath.Dir(composePath)
+	used := map[string]bool{}
+	for _, name := range p.InterpolatedVars {
+		used[name] = true
+	}
 	for i := range p.Services {
 		s := &p.Services[i]
+		// env は、同じサービスの environment で値を持つ変数である。environment の値は Parse が展開済みである。
+		env := map[string]string{}
+		for _, v := range s.Environment {
+			if v.Value != nil {
+				env[v.Name] = *v.Value
+			}
+		}
+		// prev は、同じサービスの env_file で先に読んだ変数である。同じ名前なら、最後に読んだ値が入る。
+		prev := map[string]string{}
 		for _, decl := range s.EnvFiles {
 			vars, err := readEnvFile(decl, base, composePath)
 			if err != nil {
 				return err
 			}
+			for j := range vars {
+				v := &vars[j]
+				switch {
+				case penv != nil:
+					if err := expandEnvFileVar(v, decl, penv, env, prev, used, p); err != nil {
+						return err
+					}
+				case v.Expand && v.Value != nil:
+					if syn := firstSyntax(*v.Value); syn != "" {
+						p.Warnings = append(p.Warnings, Warning{File: v.File, Line: v.Line, Path: decl.KeyPath, Reason: syntaxWarning(syn)})
+					}
+				}
+				if v.Value != nil {
+					prev[v.Name] = *v.Value
+				}
+			}
 			s.EnvFileVars = append(s.EnvFileVars, vars...)
 		}
 	}
+	p.InterpolatedVars = sortedNames(used)
+	return nil
+}
+
+// expandEnvFileVar は、env_file の宣言 decl のファイルから読んだ変数 v が展開の対象なら、その値を展開して v.Value に入れ、v.Expand を false にする。
+// 展開の対象でない変数（一重引用符、raw の書式、値なし）は変えない。
+//
+// 展開に使う値は、次の順で探し、先に見つかったものを使う。
+// compose-go の resolveEnvironment が loadEnvFile に渡す探索関数と、dotenv の expandVariables の順序である（0012 の問い 1）。
+//  1. プロジェクトの環境 penv（シェルの環境変数、次に .env か --env-file のファイル）。
+//  2. 同じサービスの environment で値を持つ変数 env。
+//  3. 同じサービスの env_file で先に読んだ変数 prev。
+//
+// 見つかった変数の名前は used に記録する。未定義の変数の警告は p.Warnings に加える。
+// 警告とエラーの File は env_file のファイルのパス、Line は定義が始まる行、Column は 0、Path は宣言の KeyPath である。
+func expandEnvFileVar(v *EnvFileVar, decl EnvFile, penv *projectEnv, env, prev map[string]string, used map[string]bool, p *Project) error {
+	if !v.Expand || v.Value == nil {
+		return nil
+	}
+	lookup := func(name string) (string, bool) {
+		for _, find := range []func(string) (string, bool){
+			penv.lookup,
+			func(n string) (string, bool) { x, ok := env[n]; return x, ok },
+			func(n string) (string, bool) { x, ok := prev[n]; return x, ok },
+		} {
+			if x, ok := find(name); ok {
+				used[name] = true
+				return x, true
+			}
+		}
+		return "", false
+	}
+	value, unset, err := substitute(*v.Value, lookup)
+	if err != nil {
+		return &Error{File: v.File, Line: v.Line, Path: decl.KeyPath, Reason: substituteReason(err), Err: err}
+	}
+	for _, name := range unset {
+		p.Warnings = append(p.Warnings, Warning{File: v.File, Line: v.Line, Path: decl.KeyPath, Reason: fmt.Sprintf(unsetWarning, name)})
+	}
+	v.Value = &value
+	v.Expand = false
 	return nil
 }
 
@@ -217,11 +294,8 @@ func readEnvFile(decl EnvFile, base, composePath string) ([]EnvFileVar, error) {
 		if !decl.Required && errors.Is(err, fs.ErrNotExist) {
 			return nil, nil
 		}
-		reason := err.Error()
 		// *fs.PathError の Error() はパスを含むので、Load と同じく、操作と原因だけを書き、パスは解決したものを 1 回だけ書く。
-		if pe, ok := errors.AsType[*fs.PathError](err); ok {
-			reason = pe.Op + ": " + pe.Err.Error()
-		}
+		reason := pathErrorReason(err)
 		return nil, &Error{
 			File:   composePath,
 			Line:   decl.Line,
@@ -275,19 +349,23 @@ func (e *envSyntaxError) Error() string {
 // utf8BOM は UTF-8 の BOM である。Windows の一部のエディターがファイルの先頭に付ける。
 const utf8BOM = "\xef\xbb\xbf"
 
-// dotenvEscape は、二重引用符の値の中で処理するエスケープである。compose-go v2.16.2 の dotenv/parser.go の escapeSeqRegex と同じである。
+// dotenvEscape は、二重引用符の値の中で処理するエスケープである。compose-go v2.17.0 の dotenv/parser.go の escapeSeqRegex と同じである。
 var dotenvEscape = regexp.MustCompile(`(\\(?:[abcfnrtv$"\\]|0\d{0,3}))`)
 
 // dotenvParser は、.env の書式のファイル 1 つを解析する間の状態を持つ。
+// env_file のファイルと、変数展開に使う .env と --env-file のファイルの両方を、この解析器で読む。
 //
-// 解析の規則は compose-go v2.16.2 の dotenv/parser.go に合わせる。
+// 解析の規則は compose-go v2.17.0 の dotenv/parser.go に合わせる。
 // ただし、compose-go の解析と次の点で異なる。
-//   - 変数を展開しない。展開の対象かどうかを envEntry.expand に記録し、展開は 0016 に任せる。
-//   - 値なしの変数を、値を探さずに値なし（value が nil）として返す。値を探すのは 0015 である。
-//   - 空の変数名と、空白を含む変数名をエラーにする。compose-go は空の変数名を受け付け、空白のうち ' ' だけを拒む。
-//   - 最後の行が改行で終わらない場合の = を含まない行を、値なしの変数とする。
+//   - 変数を展開しない。展開の対象かどうかを envEntry.expand に記録し、展開は呼び出し側（Load）が行う。
+//     compose-go と同じく、展開に使う値を探す範囲は、前の行の展開したあとの値を含む。
+//   - 値なしの変数を、値を探さずに値なし（value が nil）として返す。
+//     env_file では起動時に値を取り（0015）、.env と --env-file では loadProjectEnv が compose-go と同じく値を探す。
+//   - 空白を含む変数名をエラーにする。compose-go は空白のうち ' ' を含む名前だけを拒み、タブなどを含む名前を受け付ける。
+//     空の変数名は、compose-go v2.17.0 もエラーにする（key cannot be empty）。
 //   - export だけの行を、変数名 export の値なしの変数とする。
-//   - 誤りの行の番号を、定義が始まる行にする。compose-go は、閉じていない引用符をファイルの末尾の行として報告する。
+//     compose-go v2.17.0 は、export のあとの改行を export の後ろの空白として取り除き、空の変数名としてエラーにする（v2.16.2 は警告なしに読み飛ばした）。
+//   - 誤りの行の番号を、定義が始まる行にする。compose-go は、閉じていない引用符を、閉じ引用符を探して読み進めたファイルの末尾の行として報告する。
 type dotenvParser struct {
 	src string
 	pos int
@@ -353,8 +431,9 @@ func (p *dotenvParser) statement() (envEntry, *envSyntaxError) {
 	rest := p.src[p.pos:]
 	// 行頭の export は取り除く。compose-go の exportRegex（^export\s+）と同じく、後ろに空白が続く場合だけである。
 	// ただし、空白の後ろが行末なら取り除かず、export を変数名として読む。
-	// compose-go は、この行の変数名を空として値を探す。空の変数名の値は見つからないので、この行は警告なしに読み飛ばされる。
-	// ocicompose は、書いた行が結果から黙って消えないように、export だけの行を変数名 export の値なしの変数とする。
+	// compose-go v2.17.0 は、この行の export と後ろの改行を取り除き、変数名を空として key cannot be empty のエラーにする。
+	// v2.16.2 は、空の変数名の値を探して見つけられず、この行を警告なしに読み飛ばした。
+	// ocicompose は、0013 で決めたとおり、書いた行が結果から黙って消えないように、export だけの行を変数名 export の値なしの変数とする。
 	if after, ok := strings.CutPrefix(rest, "export"); ok && after != "" && strings.ContainsRune("\t\f\r ", rune(after[0])) {
 		if trimmed := strings.TrimLeftFunc(after, isEnvSpace); trimmed != "" && trimmed[0] != '\n' {
 			rest = trimmed
@@ -460,7 +539,7 @@ func (p *dotenvParser) value() (string, bool, *envSyntaxError) {
 	return "", false, &envSyntaxError{line: p.lineAt(p.pos), reason: "unterminated quoted value " + first}
 }
 
-// expandDotenvEscapes は、二重引用符の値 s の中のエスケープを処理する。compose-go v2.16.2 の dotenv/parser.go の expandEscapes と同じである。
+// expandDotenvEscapes は、二重引用符の値 s の中のエスケープを処理する。compose-go v2.17.0 の dotenv/parser.go の expandEscapes と同じである。
 //
 // \$ は、変数展開で $ そのものになるように $$ にする。
 // \0 で始まる 8 進数は、\0 を \ に置き換えてから strconv.UnquoteChar で解釈する（\0101 は A）。
@@ -482,7 +561,7 @@ func expandDotenvEscapes(s string) string {
 }
 
 // isEnvSpace は、.env の書式で、変数名の前後と区切りの後ろで読み飛ばす空白かどうかを返す。改行は含まない。
-// compose-go v2.16.2 の dotenv/parser.go の isSpace と同じ文字である。
+// compose-go v2.17.0 の dotenv/parser.go の isSpace と同じ文字である。
 func isEnvSpace(r rune) bool {
 	switch r {
 	case '\t', '\v', '\f', '\r', ' ', 0x85, 0xA0:
@@ -492,7 +571,7 @@ func isEnvSpace(r rune) bool {
 }
 
 // isEnvNameChar は、.env の書式の変数名に使える文字かどうかを返す。
-// 文字（unicode.IsLetter）、数字（unicode.IsNumber）、_、.、-、[、] である。compose-go v2.16.2 の locateKeyName と同じである。
+// 文字（unicode.IsLetter）、数字（unicode.IsNumber）、_、.、-、[、] である。compose-go v2.17.0 の locateKeyName と同じである。
 func isEnvNameChar(r rune) bool {
 	switch r {
 	case '_', '.', '-', '[', ']':

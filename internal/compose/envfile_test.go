@@ -13,8 +13,10 @@ import (
 
 // このファイルは env_file の解析のテストである。
 // .env の書式と raw の書式の期待値には、0012 の「解決方法」で docker compose v5.7.1 が返した値を使う。
-// この issue では変数を展開しないので、docker compose が展開した値ではなく、展開する前の値と、展開の対象かどうか（Expand）を期待値にする。
+// 解析器（parseDotenv、parseRawEnv）と --interpolate なしの Load は変数を展開しないので、
+// docker compose が展開した値ではなく、展開する前の値と、展開の対象かどうか（Expand）を期待値にする。
 // 展開の対象かどうかは、docker compose が展開した値（0012 の出力 A から E）と照らして決めている。
+// 展開した値が docker compose と一致することは、interpolate_test.go の TestLoadInterpolateEnvFile0012 で確かめる。
 
 // formatEnvFileVar は、失敗の報告のために v を読める形にする。Value の nil と空文字列を区別して書き出す。
 func formatEnvFileVar(v EnvFileVar) string {
@@ -195,7 +197,7 @@ func TestParseDotenvCompat(t *testing.T) {
 }
 
 // TestParseDotenvForms は、0012 で確かめた以外の .env の書式の細部を確かめる。
-// 規則は compose-go v2.16.2 の dotenv/parser.go に合わせている。
+// 規則は compose-go v2.17.0 の dotenv/parser.go に合わせている。
 func TestParseDotenvForms(t *testing.T) {
 	tests := []struct {
 		name string
@@ -540,7 +542,7 @@ func TestParseEnvFileDeclarations(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			p, err := Parse([]byte(tt.yaml), "c.yml")
+			p, err := Parse([]byte(tt.yaml), "c.yml", ParseOptions{})
 			if err != nil {
 				t.Fatalf("解析に失敗した: %v", err)
 			}
@@ -640,7 +642,7 @@ func TestParseEnvFileErrors(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			p, err := Parse([]byte(tt.yaml), "c.yml")
+			p, err := Parse([]byte(tt.yaml), "c.yml", ParseOptions{})
 			if err == nil {
 				t.Fatalf("エラーにならなかった: %#v", p)
 			}
@@ -659,7 +661,7 @@ func TestParseEnvFileWarnings(t *testing.T) {
 	yaml := "services:\n  a:\n    image: x\n    env_file:\n" +
 		"      - path: a.env\n        x-note: n\n        unknown: 1\n" +
 		"      - path: b.env\n        future: true\n"
-	p, err := Parse([]byte(yaml), "c.yml")
+	p, err := Parse([]byte(yaml), "c.yml", ParseOptions{})
 	if err != nil {
 		t.Fatalf("解析に失敗した: %v", err)
 	}
@@ -708,7 +710,7 @@ func TestLoadEnvFile(t *testing.T) {
 		"  t:\n    image: x\n    env_file: ./a.env\n"+
 		"  u:\n    image: x\n")
 
-	p, err := Load(composePath)
+	p, err := Load(composePath, LoadOptions{})
 	if err != nil {
 		t.Fatalf("読み込みに失敗した: %v", err)
 	}
@@ -761,7 +763,7 @@ func TestLoadEnvFileRelativeCompose(t *testing.T) {
 	writeFile(t, dir, "proj/compose.yml", "services:\n  s:\n    image: x\n    env_file: a.env\n")
 	t.Chdir(dir)
 
-	p, err := Load(filepath.Join("proj", "compose.yml"))
+	p, err := Load(filepath.Join("proj", "compose.yml"), LoadOptions{})
 	if err != nil {
 		t.Fatalf("読み込みに失敗した: %v", err)
 	}
@@ -843,7 +845,7 @@ func TestLoadEnvFileErrors(t *testing.T) {
 				writeFile(t, dir, name, body)
 			}
 			composePath := writeFile(t, dir, "compose.yml", tt.compose)
-			p, err := Load(composePath)
+			p, err := Load(composePath, LoadOptions{})
 			if err == nil {
 				t.Fatalf("エラーにならなかった: %#v", p)
 			}
