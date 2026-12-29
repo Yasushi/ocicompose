@@ -398,9 +398,10 @@ E2E テスト（`make e2e`）：
 
 - `make check`：成功した（`go vet`、golangci-lint v2.14.0 で 0 件、`go test -race ./...`）。`GOOS=darwin golangci-lint run ./...` も 0 件だった。
 - 読み取りの権限がないファイルのテスト（`TestBakeLayerUnreadableFile`）は、root では飛ばす。`internal/image` のテストのバイナリを nobody で実行し、このテストを含めてすべて成功することを確かめた。デバイスファイルは、テスト方針のとおり確かめていない。
-- `make e2e`：この環境では `examples/runner-debian` の `apt-get` が deb.debian.org に届かず、runner イメージを作れなかった。そこで、手元だけで `examples/runner-debian/Dockerfile` を `mariadb:11.8` を土台にしたもの（`mysql` を `mariadb` へのシンボリックリンクにし、uid 1000 の `runner` を作る）に置き換えて実行した（置き換えはコミットしていない）。`TestBakeBinds` はすべて成功した。ほかのテストは、置き換えた runner イメージに `redis-cli` がない `TestMySQLRedis` の「起動と結合テスト」を除いて成功した。runner-debian で `make e2e` を実行した確認はできていない。
+- `make e2e`：この環境では `examples/runner-debian` の `apt-get` が deb.debian.org に届かず、runner イメージを作れなかった。そこで、手元だけで `examples/runner-debian/Dockerfile` を `mariadb:11.8` を土台にしたもの（`mysql` を `mariadb` へのシンボリックリンクにし、uid 1000 の `runner` を作る）に置き換えて実行した（置き換えはコミットしていない）。`TestBakeBinds` はすべて成功した。ほかのテストは、置き換えた runner イメージに `redis-cli` がない `TestMySQLRedis` の「起動と結合テスト」を除いて成功した。この時点では、runner-debian で `make e2e` を実行した確認はできていなかった。
+- `make e2e`（runner-debian）：deb.debian.org に接続できる別のクラウドのコンテナで、`f9c7f59` を新しく clone し、Dockerfile を変えずに実行した。すべて成功した（2026-12-29、221 秒）。runner イメージは、同じ Docker で直前にビルドした、同じ Dockerfile のレイヤーのキャッシュを再利用した。環境は、Ubuntu 24.04.5 LTS、x86_64、Docker Engine 29.10.2（`dockerd` を手で起動、overlayfs）である。
 
-実行した環境は次のとおりである。
+runner-debian での `make e2e` を除き、実行した環境は次のとおりである。
 
 - ホスト：Linux（クラウドのコンテナ）、x86_64
 - Docker：Docker Engine 29.10.2（`dockerd` を手で起動、containerd のイメージストア）
