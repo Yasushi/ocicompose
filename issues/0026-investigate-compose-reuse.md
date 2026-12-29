@@ -6,13 +6,13 @@
 - Model: Opus 5.5
 - Branch: feature/investigate-compose-reuse
 - Polished: 2026-12-20
-- Refreshed: 2026-12-28
+- Refreshed: 2026-12-29
 
 ## 関連 issue
 
 - `0011`（完了 2026-11-22）: 未対応の compose 項目を警告し、`--strict` でエラーにする。検討対象 A（警告を出さない動作）は、0011 の警告と `--strict` の上に加える仕組みになる。
 - `0016`（完了 2026-12-28）: 変数展開。`x-ocicompose` の値も展開の対象にしている。スコープ外に「`x-ocicompose` を compose ファイルの外から渡す場合の展開。0026 で検討する」とある。変数の記法と未定義の変数の警告を加えるので、検討対象 A の対象になる警告が増える。
-- `0017`（open）: `--bake-binds`。bind 以外の `volumes` と `--bake-binds` なしの bind の警告を加えるので、検討対象 A の対象になる警告の形が変わる。
+- `0017`（完了 2026-12-29）: `--bake-binds`。`volumes` の警告を要素ごとに分け、bind 以外の `volumes`、`--bake-binds` なしの bind、焼き込みで無視する指定の警告を加えた。検討対象 A の対象になる警告の形が変わった。
 - `0019`（open）: テストコマンドのユーザーを `docker run` 時の `OCICOMPOSE_USER` で上書きする。検討対象 B で `x-ocicompose.user` を外から渡せるようにする場合、ユーザーを決める順序に段が増える。
 - `0020`（open）: runner イメージの要件をビルド時に検査する。`x-ocicompose.user` を名前で指定した場合の検査を含む。検討対象 B で外から渡した値も、同じ検査の対象になる。0020 の警告を `--strict` でエラーにするかは 0020 で決めるので、検討対象 A の対象に入るかもそこに依存する。
 - `0022`（open）: 利用者向けの文書。採る方式に応じて、流用の手順を書くことになる。
@@ -47,18 +47,18 @@ compose ファイルを書き換える必要があることは、流用という
 - `base` と `user` は `(*decoder).optionalString` で読む。null は空文字列になる。`optionalString` は書いたかどうかを `ok` で返すが、`xOcicompose` はその `ok` を捨てる。そのため、`base` を書かない場合、`base: null` と書いた場合、`base: ""` と書いた場合を区別しない。
 - `privileged` は `(*decoder).optionalBool` で読む。引用符なしの `true` と `false`（大文字と小文字の変化を含む）だけを受け付け、null は false になる。
 - `x-ocicompose` の中の未知のキーは、`x-` で始まるものも含めて、`unknown key %q in x-ocicompose is ignored` で警告する。
-- `compose.Load(path string)` と `compose.Parse(data []byte, filename string)` は、1 つの compose ファイルだけを扱う。ほかのファイルや環境変数から `x-ocicompose` の値を受け取る口はない。
+- `compose.Load(path string, opts LoadOptions)` と `compose.Parse(data []byte, filename string, opts ParseOptions)` は、1 つの compose ファイルだけを扱う。オプションは変数展開（0016）と bind の焼き込み（0017）の指定であり、ほかのファイルから `x-ocicompose` の値を受け取る口はない。環境変数の値は、compose ファイルに変数を書いて `--interpolate` を付けた場合にだけ入る。
 
 ### build での使い方（`cmd/ocicompose/build.go`）
 
 - `build` は `project.X.Base` が空でなければ runner イメージを取得し、空なら `empty.Image` を使う。docs/design.md の「役割」のとおり、`base` を省略すると runner の `/` が空になり、テストコマンドを実行できない。テストコマンドを実行する用途では、`base` の指定が事実上必須である。
 - `spec.Runner` の `User` は `cmp.Or(project.X.User, runnerCfg.Config.User)`、`Privileged` は `project.X.Privileged` である。
 - `image.Fetcher` の `BaseDir` は `filepath.Dir(opts.file)` である。`base` に書いた `docker-archive:` の相対パスは、compose ファイルのあるディレクトリを起点に解決する。
-- `examples/mysql-redis/compose.yml` と、`e2e/testdata/` の 5 つの compose ファイル（`fallback`、`runtime-env`、`stop`、`stop-kill`、`unhealthy`）は、どれも `x-ocicompose.base` を書いている。
+- `examples/mysql-redis/compose.yml` と、`e2e/testdata/` の 6 つの compose ファイル（`bake-binds`、`fallback`、`runtime-env`、`stop`、`stop-kill`、`unhealthy`）は、どれも `x-ocicompose.base` を書いている。
 
 ### build のオプションと compose ファイルの指定
 
-- `parseBuildArgs` は `-f`、`-t`、`--load`、`-o`、`--platform`、`--interpolate`、`--env-file`、`--strict` を受け付ける（`--interpolate` と `--env-file` は 0016 で加えた）。docs/design.md の「ホスト用 CLI」の書式にある `--pull`、`--bake-binds` は未実装である。
+- `parseBuildArgs` は `-f`、`-t`、`--load`、`-o`、`--platform`、`--interpolate`、`--env-file`、`--bake-binds`、`--strict` を受け付ける（`--interpolate` と `--env-file` は 0016 で、`--bake-binds` は 0017 で加えた）。docs/design.md の「ホスト用 CLI」の書式にある `--pull` は未実装である。
 - `-f` は `flag.String` であり、既定は `compose.yml` である。`-f` を 2 回指定すると、エラーにならずに後の値だけを使う（確かめた）。
 - `-f -` は標準入力として扱わない。`build: -: cannot read file: open: no such file or directory` で終了コード 2 になる（確かめた）。
 - `compose.yaml`、`docker-compose.yml` などの既定の名前の探索、`compose.override.yml` の自動読み込み、環境変数 `COMPOSE_FILE` は、どれも実装していない。
@@ -69,14 +69,17 @@ compose ファイルを書き換える必要があることは、流用という
 
 - 警告は `internal/compose` の `Warning`（`File`、`Line`、`Column`、`Path`、`Reason`）であり、`Project.Warnings` に入る。
 - `(*decoder).unsupportedKey` が未対応のキーを警告する。`x-` で始まるキーは警告しない。案内は `topLevelHints`（`version`）と `serviceHints`（`ports`、`networks`、`build`）にある。
-- 未対応のキーのほかに、`internal/compose` は次の 3 つを警告する（`(*decoder).warnf` を呼ぶ箇所）。どれも docs/design.md の「対応しない項目」と「対応する項目」に書かれている。
+- 未対応のキーのほかに、`internal/compose` は次のものを警告する（`(*decoder).warnf` を呼ぶ箇所）。どれも docs/design.md の「対応しない項目」と「対応する項目」に書かれている。
   - `x-ocicompose` の中の未知のキー（`(*decoder).xOcicompose`。「`x-ocicompose` の読み取り」を参照）。
   - `depends_on` の `condition: service_completed_successfully`（`(*decoder).dependencyEntry`、`condition %q is not supported by ocicompose and the dependency is ignored; ...`）。その依存は `Service.DependsOn` に入れない。
   - `required: false` で、依存先のサービスがファイルにない依存（`(*decoder).resolveDependencies`、`optional dependency on undefined service %q is ignored`）。その依存は `Service.DependsOn` に入れない。全サービスを読んだあとに確かめるので、`Project.Warnings` ではサービスの警告の後ろに並ぶ。
+  - 変数の記法と未定義の変数、YAML 1.2 では真偽値でない値（`internal/compose/interpolate.go`。0016）。
+  - サービスの `volumes` の要素（`internal/compose/volumes.go` の `classifyVolume`。0017）。bind 以外の要素と `--bake-binds` なしの bind のほか、`--bake-binds` では、無視する `:ro` と `read_only`、未知の指定、init が起動時に隠すか作り直すターゲットを警告する。
+- build は、`--bake-binds` で焼き込めない項目（ソケットなど）の警告を `scanBinds`（`cmd/ocicompose/build.go`）で作り、`Project.Warnings` の後ろに加えて `reportWarnings` に渡す（0017）。
 - 対応するかどうかは、解析の各関数の `switch` が読むキーかどうかで判定する。未対応のキーの一覧は持たない。パッケージのコメントに、その理由を「compose の仕様に項目が増えたときに黙って無視するため」と書いている。
 - `reportWarnings` は、`--strict` なしでは各警告を `build: warning: <警告>` の形で書いてビルドを続ける。`--strict` ありでは、すべての警告を `build: <警告>` の形で書き、`the compose file has N warning(s), which are errors with --strict` を返して終了コード 2 で終わる。
 - 警告を個別に、または一括で抑止する手段はない。
-- docker compose 向けによくある書き方（`version`、`name`、`restart`、`container_name`、`ports`、`networks`、名前付きボリュームの `volumes`、トップレベルの `networks` と `volumes`）を含む 2 サービスの compose ファイルでは、警告が 11 件出た。`version`、`ports`、`networks` の警告にだけ案内が付き、`name`、`restart`、`container_name`、`volumes` には付かない。イメージ内用バイナリを埋め込まずにビルドした CLI で、警告を書いたあとの `init binary is not embedded` で止まるところまで確かめた。
+- docker compose 向けによくある書き方（`version`、`name`、`restart`、`container_name`、`ports`、`networks`、名前付きボリュームの `volumes`、トップレベルの `networks` と `volumes`）を含む 2 サービスの compose ファイルでは、警告が 11 件出た。`version`、`ports`、`networks` の警告にだけ案内が付き、`name`、`restart`、`container_name`、`volumes` には付かない。イメージ内用バイナリを埋め込まずにビルドした CLI で、警告を書いたあとの `init binary is not embedded` で止まるところまで確かめた。この件数は 0017 より前のものである。0017 で、サービスの `volumes` の警告はサービスごとに 1 件から要素ごとに 1 件になり、`--bake-binds` なしの bind の警告には `--bake-binds` の案内が付くようになった。名前付きボリュームの警告には、今も案内が付かない。
 
 ### 設定を置く場所についての既存の方針
 
@@ -154,7 +157,7 @@ compose ファイルを書き換える必要があることは、流用という
 
 案を比べる前に、警告を出さない動作の必要性を、次の手順で確かめる。
 
-- 代表的な compose ファイルで、警告の件数と種類を数える。対象は、`examples/mysql-redis/compose.yml`、「現状」の 11 件の警告が出たファイル、D6 の `docker compose config` の出力の 3 種類とする。調査の時点で 0016 か 0017 が完了していれば、変数の記法を含むファイルと名前付きボリュームを含むファイルも加える。
+- 代表的な compose ファイルで、警告の件数と種類を数える。対象は、`examples/mysql-redis/compose.yml`、「現状」の 11 件の警告が出たファイル、D6 の `docker compose config` の出力の 3 種類とする。0016 と 0017 が完了したので、変数の記法を含むファイルと名前付きボリュームを含むファイルも加える。
 - 警告を次の 3 つに分類する。分類ごとに、警告を出さないことの是非を判断する。
   - 分類 1：ocicompose では意味を持たず、無視すれば docker compose と同じ結果になるもの（例：`restart`、`container_name`、`name`、`version`）。
   - 分類 2：無視すると、docker compose と動作が変わりうるもの（例：名前付きボリュームの `volumes`、`tmpfs`、`profiles`、`ports`）。`profiles` は、docker compose では有効にしないサービスを起動しないが、ocicompose はすべてのサービスを入れるので、ここに入る。
