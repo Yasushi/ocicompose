@@ -35,5 +35,6 @@
   - `build` に `--bake-binds` を加えた。ホストのファイルやディレクトリを bind する `volumes`（短い書式でソースが `.`、`/`、`~` で始まるものと、長い書式の `type: bind`）を、サービスごとに 1 枚のレイヤーにしてサービスの rootfs に焼き込む。ターゲットはイメージの中でシンボリックリンクを解決して決め、ディレクトリには opaque whiteout を置く。所有者は root、更新時刻は固定値にする。存在しないソースはエラーにし、ソケットなどは警告して焼き込まない。焼き込んだソースとターゲットをビルドのログに出す
   - 統合イメージに `/oc` から `/.ocicompose/ocicompose` へのシンボリックリンクを置き、`docker exec <コンテナ> /oc run -- <cmd>` のように短く呼べるようにした。`/.ocicompose/ocicompose` もこれまでどおり使える
   - `build` に `--pull missing|always|never` を加えた。既定の `missing` では、接頭辞なしの参照（`image` と `x-ocicompose.base`）をローカルの Docker から先に探し、なければレジストリから取得する。`always` は常にレジストリから、`never` はローカルの Docker だけから取得する。ローカルのイメージに対象のプラットフォームがない場合と、Docker のデーモンに接続できない場合は、レジストリに切り替えずにエラーにする。docker CLI が見つからない場合は、`missing` ではレジストリから取得し、取得に失敗したときはローカルを探していないことをエラーに含める。`docker-daemon:` と `docker-archive:` の参照には効かない。ビルドのログに各イメージの取得元を出す。サービスの `pull_policy` の警告に `--pull` の案内を添える
+  - `docker run` 時の環境変数 `OCICOMPOSE_USER`（`x-ocicompose.user` と同じ書式）で、テストコマンドのユーザーを上書きできるようにした。init が起動時にユーザーを決めて `/run/ocicompose/runner.json` に書き、`run` はこのファイルからユーザーを読む。uid が runner イメージの `/etc/passwd` になければ、`ocicompose` のエントリーを加え、`HOME` を `/run/ocicompose/home` にする。値の誤りは終了コード 2 で終わる。`x-ocicompose.privileged` は上書きできない
 - FIX
   - `services.json` の読み込みで、大文字と小文字だけが違うキー、重複したキー、未知の依存の条件を拒否するようにした。負の時間と未知の依存の条件を書き出さないようにした。読み込みと書き出しで、UTF-8 として不正なバイト列を U+FFFD に置き換えずに拒否するようにした

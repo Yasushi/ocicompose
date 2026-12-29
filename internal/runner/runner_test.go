@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"syscall"
 	"testing"
@@ -339,5 +340,70 @@ func TestExecEnvMessage(t *testing.T) {
 	}
 	if want := "environment of service db is not prepared by init"; err.Error() != want {
 		t.Errorf("メッセージが %q、期待値は %q", err.Error(), want)
+	}
+}
+
+// TestLoadRunnerUserNotPrepared は、runner.json がない場合のメッセージと終了コードを確かめる。
+// init が書く前に run --no-wait を呼んだ場合にあたる。コマンドが見つからない場合の 127 とは区別し、126 で終わる。
+func TestLoadRunnerUserNotPrepared(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "runner.json")
+	_, err := loadRunnerUser(p)
+	if err == nil {
+		t.Fatal("エラーを期待したが、エラーにならなかった")
+	}
+	if want := "test command user is not prepared by init (" + p + " not found)"; err.Error() != want {
+		t.Errorf("メッセージが %q、期待値は %q", err.Error(), want)
+	}
+	if got := exitCode(err); got != ExitCannotExecute {
+		t.Errorf("終了コードが %d、期待値は %d", got, ExitCannotExecute)
+	}
+}
+
+// TestLoadRunnerUser は、runner.json があれば、init が書いた値をそのまま返すことを確かめる。
+func TestLoadRunnerUser(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "runner.json")
+	want := spec.RunnerUser{Source: spec.RunnerSourceImage, Spec: "runner", UID: 1000, GID: 1000, Groups: []uint32{999}, Name: "runner", Home: "/home/runner"}
+	if err := spec.WriteRunnerUser(p, want); err != nil {
+		t.Fatalf("runner.json を書けなかった: %v", err)
+	}
+	got, err := loadRunnerUser(p)
+	if err != nil {
+		t.Fatalf("loadRunnerUser が失敗した: %v", err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("読んだ値が %#v、期待値は %#v", got, want)
+	}
+}
+
+// TestIgnoredUserWarning は、OCICOMPOSE_USER が使われないことを警告する条件と文言を確かめる。
+func TestIgnoredUserWarning(t *testing.T) {
+	fromEnv := spec.RunnerUser{Source: spec.RunnerSourceEnv, Spec: "4242:4343", UID: 4242, GID: 4343}
+	fromImage := spec.RunnerUser{Source: spec.RunnerSourceImage, Spec: "runner", UID: 1000, GID: 1000}
+	tests := []struct {
+		name string
+		env  string
+		user spec.RunnerUser
+		want string
+	}{
+		// 環境変数がない場合と空文字列の場合は、どちらも空文字列として渡る。
+		{name: "環境変数がないか空文字列である", env: "", user: fromEnv},
+		// テストコマンドの run は、init が使った値をそのまま受け継ぐ。
+		{name: "init が使った値と一致する", env: "4242:4343", user: fromEnv},
+		{
+			name: "init が使った値と異なる", env: "0", user: fromEnv,
+			want: "OCICOMPOSE_USER=0 is ignored: the test command user is decided by init at startup (uid 4242, gid 4343)",
+		},
+		// 指定の文字列が同じでも、init は環境変数を使っていない。docker exec -e で初めて渡した場合にあたる。
+		{
+			name: "init がイメージの値を使った", env: "runner", user: fromImage,
+			want: "OCICOMPOSE_USER=runner is ignored: the test command user is decided by init at startup (uid 1000, gid 1000)",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := ignoredUserWarning(tt.env, tt.user); got != tt.want {
+				t.Errorf("警告が %q、期待値は %q", got, tt.want)
+			}
+		})
 	}
 }

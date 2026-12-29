@@ -1,14 +1,14 @@
 // Package supervisor は、イメージ内用バイナリの init サブコマンドを実装する。
 //
 // init は統合イメージの PID 1 として動く。
-// services.json を読み、各サービスの rootfs を用意し、depends_on の条件が満たされたサービスから順に chroot して起動する。
+// services.json を読み、テストコマンドのユーザーを決めて spec.RunnerUserPath に書き、各サービスの rootfs を用意し、depends_on の条件が満たされたサービスから順に chroot して起動する。
 // 全サービスがヘルスチェックに成功したら準備完了のファイルを作り、テストコマンドを run --no-wait 経由で実行する。
 // テストコマンドが終わるか、シグナルを受け取るか、サービスが終わったら、サービスを止めて終了コードを返す。
 //
 // 引数の解析、OCICOMPOSE_READY_TIMEOUT と OCICOMPOSE_STOP_TIMEOUT の解析、依存の検査、起動できるサービスと止められるサービスの選択、
 // /etc/hosts に書く内容の生成、
 // 終了ステータスから終了コードへの変換、サービスの出力への接頭辞の付与、rootfs の中のディレクトリとファイルの用意、
-// 起動時のコンテナの環境変数の適用は OS に依存しない。
+// 起動時のコンテナの環境変数の適用、テストコマンドのユーザーの決定、/etc/passwd の書き換えは OS に依存しない。
 // これらはビルドタグのないファイルに置き、macOS でもテストできるようにしている。
 // プロセスの起動、chroot、mount、mknod、ゾンビプロセスの回収、シグナルの受信は supervisor_linux.go に置く。
 // Linux 以外では、init は終了コード 1 で終わる。
@@ -37,10 +37,11 @@ import (
 const (
 	// ExitOK は、テストコマンドを指定せずに SIGTERM か SIGINT で停止したことを示す。
 	ExitOK = 0
-	// ExitFailure は、services.json の読み込み、依存の検査、起動の準備、サービスの起動、run の起動の失敗と、
+	// ExitFailure は、services.json の読み込み、依存の検査、services.json の runner.user の解決、起動の準備、サービスの起動、run の起動の失敗と、
 	// サービスのプロセスが終わったこと、準備完了の待ち時間を過ぎたこと、Linux 以外で実行したことを示す。
 	ExitFailure = 1
-	// ExitUsage は、OCICOMPOSE_READY_TIMEOUT か OCICOMPOSE_STOP_TIMEOUT が解析できないか 0 以下であることを示す。
+	// ExitUsage は、OCICOMPOSE_READY_TIMEOUT か OCICOMPOSE_STOP_TIMEOUT が解析できないか 0 以下であることと、
+	// OCICOMPOSE_USER のユーザーを解決できないことを示す。
 	ExitUsage = 2
 )
 

@@ -28,6 +28,13 @@ const (
 	containerResolvPath = "/etc/resolv.conf"
 )
 
+// containerPasswdPath と containerGroupPath は、テストコマンドのユーザーの解決に使う、コンテナの /etc/passwd と /etc/group のパスである。
+// runner の rootfs はコンテナの / なので、chroot を考えずにそのまま読む。
+const (
+	containerPasswdPath = "/etc/passwd"
+	containerGroupPath  = "/etc/group"
+)
+
 // maxLineLength は、サービスの出力の 1 行として書く最大のバイト数である。
 // これを超える行は、この長さごとに分けて別の行として書く。
 const maxLineLength = 64 * 1024
@@ -186,6 +193,12 @@ func run(cmd []string, readyTimeout, stopTimeout time.Duration, stdout io.Writer
 		log.Printf("%v", err)
 		return ExitFailure
 	}
+	// テストコマンドのユーザーの誤りは、サービスを起動する前に知らせる。
+	// テストコマンドを指定しない起動でも決める。docker exec で run を使う場合に備えるためである。
+	user, code := decideRunnerUser(s.Runner, log)
+	if code != ExitOK {
+		return code
+	}
 	// コンテナの環境変数は 1 回だけ読み、すべてのサービスで同じ値を使う。
 	envs := runtimeEnvs(s.Services, os.Environ(), log)
 
@@ -194,7 +207,7 @@ func run(cmd []string, readyTimeout, stopTimeout time.Duration, stdout io.Writer
 	signal.Notify(sigs, syscall.SIGCHLD, syscall.SIGTERM, syscall.SIGINT)
 	defer signal.Stop(sigs)
 
-	if err = prepare(s.Services, envs, log); err != nil {
+	if err = prepare(s.Services, envs, user, log); err != nil {
 		log.Printf("prepare: %v", err)
 		return ExitFailure
 	}
@@ -242,15 +255,83 @@ func runtimeEnvs(services []spec.Service, container []string, log *logger) [][]s
 	return envs
 }
 
+// runnerUserState は、決めたテストコマンドのユーザーと、prepare でその準備をするのに使う情報である。
+type runnerUserState struct {
+	user      spec.RunnerUser
+	needEntry bool   // /etc/passwd のエントリーとホームディレクトリを用意する必要があるか
+	passwd    []byte // ユーザーを決めたときの /etc/passwd の内容
+}
+
+// decideRunnerUser は、テストコマンドのユーザーを決めてログに書く。
+// 決められなければ、エラーをログに書き、ExitOK 以外の終了コードを返す。
+// ここでは何も書き換えない。/etc/passwd の書き換えなどは prepareRunnerUser で行う。
+func decideRunnerUser(r spec.Runner, log *logger) (runnerUserState, int) {
+	passwd, err := readOptional(containerPasswdPath)
+	if err != nil {
+		log.Printf("runner user: %v", err)
+		return runnerUserState{}, ExitFailure
+	}
+	group, err := readOptional(containerGroupPath)
+	if err != nil {
+		log.Printf("runner user: %v", err)
+		return runnerUserState{}, ExitFailure
+	}
+	source, userSpec := selectRunnerUser(os.Getenv(spec.RunnerUserEnv), r.User)
+	u, needEntry, err := resolveRunnerUser(source, userSpec, passwd, group)
+	if err != nil {
+		msg, code := runnerUserFailure(source, err)
+		log.Printf("%s", msg)
+		return runnerUserState{}, code
+	}
+	logRunnerUser(u, r.Privileged, log)
+	return runnerUserState{user: u, needEntry: needEntry, passwd: passwd}, ExitOK
+}
+
+// prepareRunnerUser は、/etc/passwd のエントリー、ホームディレクトリ、spec.RunnerUserPath の順に用意する。
+// spec.RunnerUserPath は起動のたびに書き直す。docker commit で焼き込んだイメージに残った、前回の実行のファイルを使わないためである。
+func prepareRunnerUser(s runnerUserState, log *logger) error {
+	updatePasswd(containerPasswdPath, s.passwd, &s.user, s.needEntry, log)
+	if s.needEntry {
+		if err := prepareRunnerHome(spec.RunnerHomePath, s.user.UID, s.user.GID); err != nil {
+			return err
+		}
+	}
+	return spec.WriteRunnerUser(spec.RunnerUserPath, s.user)
+}
+
+// prepareRunnerHome は、テストコマンドのユーザーのホームディレクトリ home を用意する。
+//
+// なければ、umask に関係なく 0700 で作る。すでにあれば中身を消さず、ディレクトリ自身の所有者だけを変える。
+// 利用者がキャッシュをこの下に bind mount した場合に、ホストのファイルを消さないためである。
+// ディレクトリ以外（シンボリックリンクを含む）があれば、エラーを返す。
+func prepareRunnerHome(home string, uid, gid uint32) error {
+	fi, err := os.Lstat(home)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		if err = mkdir(home, 0o700); err != nil {
+			return err
+		}
+	case err != nil:
+		return err
+	case !fi.IsDir():
+		return fmt.Errorf("%s: not a directory", home)
+	}
+	return os.Lchown(home, int(uid), int(gid))
+}
+
 // prepare は、サービスを起動する前の準備（docs/design.md の「サービスの起動」の 2 と 3）を行う。
 // envs は、services と同じ順に並べた、各サービスの環境変数のファイルに書く値である。
-func prepare(services []spec.Service, envs [][]string, log *logger) error {
+// user は、decideRunnerUser で決めたテストコマンドのユーザーである。
+func prepare(services []spec.Service, envs [][]string, user runnerUserState, log *logger) error {
 	if err := os.MkdirAll(spec.RunDir, 0o755); err != nil { //nolint:gosec // G301: 準備完了のファイルは runner のユーザーも読めなければならない
 		return err
 	}
 	// 初期状態を docker commit で焼き込んだイメージには、前回の実行で作った準備完了のファイルが残っている。
 	if err := os.Remove(spec.ReadyPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
+	}
+	if err := prepareRunnerUser(user, log); err != nil {
+		return fmt.Errorf("runner user: %w", err)
 	}
 	if err := writeServiceEnvs(services, envs); err != nil {
 		return err

@@ -25,34 +25,31 @@ const capLastCapPath = "/proc/sys/kernel/cap_last_cap"
 // カーネルが知らない番号の PR_CAPBSET_DROP は EINVAL になり、dropBoundingSet はそれを無視するので、カーネルの実際の最大の番号より大きくてもよい。
 const fallbackLastCap = 63
 
-// runCommand は、runner の設定に従って権限を落とし、ユーザーを切り替えて、cmd を exec する。
+// runCommand は、権限を落とし、init が決めたユーザー u に切り替えて、cmd を exec する。
+// privileged が true なら、ケーパビリティを落とさず no_new_privs も立てない。
 // exec に成功すればプロセスが置き換わるので、返るのは失敗したときだけである。
-func runCommand(r spec.Runner, cmd []string) error {
+func runCommand(u spec.RunnerUser, privileged bool, cmd []string) error {
 	// ケーパビリティと no_new_privs は呼び出したスレッドにだけ効き、そのスレッドから exec する必要がある。
 	// exec に成功すればプロセスが置き換わり、失敗すればプロセスが終わるので、固定を解かない。
 	runtime.LockOSThread()
 
-	u, err := rootfs.LookupUser("/", r.User)
-	if err != nil {
-		return err
-	}
-	if !r.Privileged {
-		if err = dropBoundingSet(); err != nil {
+	if !privileged {
+		if err := dropBoundingSet(); err != nil {
 			return err
 		}
-		if err = clearAmbientSet(); err != nil {
+		if err := clearAmbientSet(); err != nil {
 			return err
 		}
-		if err = unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
+		if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
 			return fmt.Errorf("set no_new_privs: %w", err)
 		}
 	}
-	if err = switchUser(u); err != nil {
+	if err := switchUser(u); err != nil {
 		return err
 	}
-	if !r.Privileged {
+	if !privileged {
 		// uid 0 のユーザーでもケーパビリティを持たない状態にするため、effective、permitted、inheritable を空にする。
-		if err = clearCapabilities(); err != nil {
+		if err := clearCapabilities(); err != nil {
 			return err
 		}
 	}
@@ -130,7 +127,7 @@ func clearAmbientSet() error {
 // switchUser は、補助グループ、gid、uid の順に u へ切り替える。
 // uid が 0 でも、補助グループと gid は u の値に切り替える。
 // syscall の Setgroups、Setgid、Setuid は、プロセスのすべてのスレッドに適用される。
-func switchUser(u rootfs.User) error {
+func switchUser(u spec.RunnerUser) error {
 	groups := make([]int, len(u.Groups))
 	for i, g := range u.Groups {
 		groups[i] = int(g)
