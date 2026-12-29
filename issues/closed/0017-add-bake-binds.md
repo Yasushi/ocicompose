@@ -367,7 +367,10 @@ E2E テスト（`make e2e`）：
 
 ## 解決方法
 
-設計方針のとおりに実装した（`c1fe568`、`fde16ae`）。変更は次のとおりである。
+設計方針のとおりに実装した（`c1fe568`、`fde16ae`）。
+そのあと、macOS で失敗した `internal/image` のテストの期待値（`f59da95`）と、レビューで見つけた閉じていない `${` の扱い（`f9c7f59`）を直した。
+これらは PR のブランチのコミットであり、squash merge したので `main` の履歴にはない。
+変更は次のとおりである。
 
 - `internal/rootfs`：シンボリックリンクの解決の規則を `ResolveFunc(p, lookup, allowMissing)` に切り出し、`Resolve` はこれを使うように書き換えた。リンクの循環は `ErrTooManyLinks` で返し、`Resolve` のエラーの文言は変えていない。
 - `internal/compose`：`internal/compose/volumes.go` に `volumes` の読み方を置いた。短い書式は `splitVolume` と `isFilePath` が compose-go v2.16.2 の `format.ParseVolume` と同じ規則で分ける。`ParseOptions` と `LoadOptions` に `BakeBinds` を、`Service` に `Binds []Bind` を加えた。`Load` は `loadEnvFiles` のあとに `resolveBindSources` でソースのパスを解決する。
@@ -407,4 +410,9 @@ runner-debian での `make e2e` を除き、実行した環境は次のとおり
 - Docker：Docker Engine 29.10.2（`dockerd` を手で起動、containerd のイメージストア）
 - Go：go1.27.5 linux/amd64
 
-PR：https://github.com/Yasushi/ocicompose/pull/24
+PR とマージコミット：
+
+- PR：https://github.com/Yasushi/ocicompose/pull/24
+- マージコミット：`fd035f7`（`0017 ホストを bind する volumes を --bake-binds でサービスの rootfs に焼き込む (#24)`）
+
+レビューで見つけた、`.wh.` から始まる名前の項目を焼き込めない問題は、0030 で扱う。
