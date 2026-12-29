@@ -2,7 +2,7 @@
 
 - Priority: Medium
 - Created: 2026-11-16
-- Completed: {YYYY-MM-DD}
+- Completed: 2026-12-29
 - Model: Opus 5.5
 - Branch: feature/add-runner-user-override
 - Polished: 2026-12-27
@@ -299,3 +299,41 @@ echo "NoNewPrivs: $(sed -n 's/^NoNewPrivs:[[:space:]]*//p' /proc/self/status)"
 - CHANGELOG.md の `## develop` の `ADD` に、次の趣旨のエントリーを加えている。「`docker run` 時の環境変数 `OCICOMPOSE_USER`（`x-ocicompose.user` と同じ書式）で、テストコマンドのユーザーを上書きできるようにした。init が起動時にユーザーを決めて `/run/ocicompose/runner.json` に書き、`run` はこのファイルからユーザーを読む。uid が runner イメージの `/etc/passwd` になければ、`ocicompose` のエントリーを加え、`HOME` を `/run/ocicompose/home` にする。値の誤りは終了コード 2 で終わる。`x-ocicompose.privileged` は上書きできない」
 
 ## 解決方法
+
+設計方針のとおり、init がテストコマンドのユーザーを決めて `/run/ocicompose/runner.json` に書き、`run` がそれを読むようにした。
+
+変更は次のとおりである。
+
+- `internal/spec`：`spec.go` に定数 `RunnerUserPath`、`RunnerHomePath`、`RunnerUserEnv` を加え、`runner.go` に `RunnerUser` 型と `WriteRunnerUser`、`LoadRunnerUser` を置いた。
+- `internal/supervisor/runner_user.go`（新規、ビルドタグなし）：指定の選択（`selectRunnerUser`）、解決（`resolveRunnerUser`）、エラーの文言と終了コード（`runnerUserFailure`）、`/etc/passwd` の書き換え（`updatePasswd`、`replacePasswd`）を置いた。
+- `internal/supervisor/supervisor_linux.go`：`decideRunnerUser` を `checkDeps` のあとに、`prepareRunnerUser` を `prepare` の中で呼ぶ。
+- `internal/runner`：`Run` が `loadRunnerUser` で `runner.json` を読み、`ignoredUserWarning` で警告を判定する。`runCommand` は `rootfs.LookupUser` を呼ばない。
+- `e2e/runner_user_test.go`（新規）：`TestRunnerUser` と `TestRunnerUserPrivileged` を加えた。
+- 文書：docs/design.md の「終了コード」「要件」「実行時にユーザーを変える」「テストと CI」、CODEBASE.md、CHANGELOG.md、`examples/runner-debian/README.md` を更新した。
+
+### 設計方針とテスト方針に書いた内容との違い
+
+- GECOS のフィールドは、「設計方針」では 4 番目と書いたが、正しくは 5 番目である。エントリーの形は「設計方針」の例と同じである。
+- 前回の起動で加えたエントリーを除くだけの書き換えに失敗した場合の扱いは、「設計方針」になかった。`runner user: cannot remove the previous ocicompose entry from /etc/passwd: <理由>` を警告して続ける。
+- E2E テストのシェルの断片のうち、`name` の行を変えた。`id -un` は、名前を引けないと標準出力に uid を書いて失敗するので、「テスト方針」の書き方では `none` だけにならないためである。
+
+### 検証
+
+- `make check` にあたる `go vet ./...`、`golangci-lint run`、`go test -race ./...`：成功した。
+- E2E テスト：`make build` のあと、`make e2e` と同じビルドタグとホスト用 CLI で、テストを 3 つのグループに分けて同時に実行し、9 個すべてが成功した。時間を縮めるために分けたので、`make e2e` のコマンドそのものは実行していない。
+- 手動で次のことを確かめた。
+  - コンテナを `docker restart` しても、`ocicompose` のエントリーは 1 行のままである。
+  - uid 4242 で起動したコンテナを `docker commit` し、uid 5000 で起動すると、エントリーが uid 5000 の 1 行に置き換わり、ホームディレクトリの所有者も変わる。指定なしで起動すると、エントリーが消え、`runner` で動く。
+  - uid 12345、gid 12346 が所有する 0700 のディレクトリを bind mount し、`OCICOMPOSE_USER=12345:12346` で起動すると、ファイルを作れ、ホストから見た所有者も 12345:12346 になる。指定しなければ作れない。E2E テストを root で実行したので、`TestRunnerUser` の所有者の照合は uid 0 でしか行っていない。
+
+実行した環境は次のとおりである。
+
+- ホスト：Ubuntu 24.04.5 LTS（クラウドのコンテナ、Linux 6.18）、x86_64
+- Docker：Docker Engine 29.10.2（linux/amd64）
+- Go：go1.27.5 linux/amd64
+
+macOS では実行していない。
+
+### PR とマージコミット
+
+- PR: https://github.com/Yasushi/ocicompose/pull/32
