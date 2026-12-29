@@ -51,6 +51,20 @@ func hostLink(t *testing.T, target, p string) {
 	}
 }
 
+// realPath は、パス p のシンボリックリンクをすべて解決したパスを返す。
+// ScanBindSource はディレクトリのソースを解決したパスで走査するので、BindSource.Root と、
+// エラーに含まれるソースの中のファイルのパスは、解決したパスになる。
+// macOS では /tmp と、t.TempDir() が使う /var が /private の下へのシンボリックリンクであり、
+// 解決する前のパスと一致しないので、これらの期待値はこの関数で作る。
+func realPath(t *testing.T, p string) string {
+	t.Helper()
+	resolved, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		t.Fatalf("%s のシンボリックリンクを解決できなかった: %v", p, err)
+	}
+	return resolved
+}
+
 // scanSource は、ScanBindSource で p を走査する。失敗すればテストを止める。
 func scanSource(t *testing.T, p string) *BindSource {
 	t.Helper()
@@ -103,9 +117,12 @@ func TestScanBindSource(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = ln.Close() })
 
+	// 走査の起点は、一時ディレクトリの祖先のシンボリックリンクも解決したパスになる。
+	wantRoot := realPath(t, src)
+
 	t.Run("ディレクトリ", func(t *testing.T) {
 		s := scanSource(t, src)
-		if !s.Dir || s.Special != "" || s.Root != src {
+		if !s.Dir || s.Special != "" || s.Root != wantRoot {
 			t.Errorf("ソースの判定が期待と異なる: Dir=%v Special=%q Root=%q", s.Dir, s.Special, s.Root)
 		}
 		wantEntries := []BindEntry{{Path: "a", Kind: BindDir}, {Path: "a/x", Kind: BindRegular}, {Path: "b.txt", Kind: BindRegular}, {Path: "l", Kind: BindSymlink}}
@@ -135,7 +152,7 @@ func TestScanBindSource(t *testing.T) {
 		link := filepath.Join(root, "link")
 		hostLink(t, "s", link)
 		s := scanSource(t, link)
-		if !s.Dir || s.HostPath != link || s.Root != src || len(s.Entries) != 4 {
+		if !s.Dir || s.HostPath != link || s.Root != wantRoot || len(s.Entries) != 4 {
 			t.Errorf("ソースの判定が期待と異なる: Dir=%v HostPath=%q Root=%q Entries=%v", s.Dir, s.HostPath, s.Root, s.Entries)
 		}
 	})
@@ -378,12 +395,14 @@ func TestBakeLayerSourceChanged(t *testing.T) {
 	src := t.TempDir()
 	hostFile(t, filepath.Join(src, "a"), "a", 0o644)
 	s := scanSource(t, src)
+	// エラーには、ソースは compose ファイルから決めたパスで、消えたファイルは解決したパスで出る。
+	gone := filepath.Join(realPath(t, src), "a")
 	if err := os.Remove(filepath.Join(src, "a")); err != nil {
 		t.Fatalf("ファイルを消せなかった: %v", err)
 	}
 	workDir := t.TempDir()
 	_, _, err := BakeLayer(flattenedLayer(t, t.TempDir()), "svc/s", []Bake{{Target: "/d", Source: s}}, workDir)
-	want := "bind source " + src + " changed during the build: " + filepath.Join(src, "a") + " no longer exists"
+	want := "bind source " + src + " changed during the build: " + gone + " no longer exists"
 	if err == nil || err.Error() != want {
 		t.Errorf("エラーが期待と異なる:\n got: %v\nwant: %s", err, want)
 	}
@@ -399,7 +418,8 @@ func TestBakeLayerUnreadableFile(t *testing.T) {
 		t.Skip("root は権限によらずファイルを読めるので、読み取りの権限がないファイルを作れない")
 	}
 	src := t.TempDir()
-	p := filepath.Join(src, "secret")
+	// エラーに出るのは、シンボリックリンクを解決したパスである。
+	p := filepath.Join(realPath(t, src), "secret")
 	hostFile(t, p, "s", 0o000)
 	_, _, err := BakeLayer(flattenedLayer(t, t.TempDir()), "svc/s", []Bake{{Target: "/d", Source: scanSource(t, src)}}, t.TempDir())
 	if err == nil || !strings.HasPrefix(err.Error(), "read bind source file "+p+": ") {
