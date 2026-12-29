@@ -155,10 +155,13 @@ runner イメージの `/oc` が黙って見えなくなり、テストコマン
 - クラウドのコンテナでは `make e2e` を実行できなかった。環境のネットワーク設定が `deb.debian.org` への接続を拒否し、`examples/runner-debian` の `apt-get install` が失敗したためである。`make e2e` を macOS で実行する前に、`examples/runner-debian/Dockerfile` から `apt-get` の行を除いたリポジトリの写しで、`make build` のホスト用 CLI を使って E2E テストを実行した。この runner イメージには mysql と redis のクライアントがない。
   - 成功した：`TestShortPath`、`TestFallback`、`TestRuntimeEnv`、`TestStop`、`TestUnhealthy` と、`TestMySQLRedis` の「起動と結合テスト」以外のサブテスト。
   - 失敗した：`TestMySQLRedis` の「起動と結合テスト」。`it.sh` が `mysql: not found` で終わった。
+- `main`（0017 の完了後、`fd035f7`）を取り込んだあと：`make check` は成功した。`make e2e` は再実行していない。代わりに、runner イメージを `mariadb:11.8` に `redis:7` の `redis-cli` を加えたものに置き換えて E2E テストを実行し、`TestBakeBinds` と `TestMySQLRedis` を含むすべてのテストが成功した。衝突したのは CHANGELOG.md、CODEBASE.md と、`Assemble` のコメントだけである。
 
-`make e2e` を実行した環境は macOS である。macOS の版、アーキテクチャ、Docker の種類と版は未確認である。
+macOS で `make e2e` を実行した環境は次のとおりである。
 
-`make check` と、`apt-get` の行を除いた E2E テストを実行した環境は次のとおりである。
+- macOS。macOS の版、アーキテクチャ、Docker の種類と版は未確認である。
+
+`make check` と、置き換えた runner イメージで E2E テストを実行した環境は次のとおりである。
 
 - ホスト：Ubuntu 24.04.5 LTS（クラウドのコンテナ、Linux 6.18）、x86_64
 - Docker：Docker Engine 29.10.2（linux/amd64）
