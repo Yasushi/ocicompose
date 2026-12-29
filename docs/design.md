@@ -107,6 +107,13 @@ ocicompose exec <service> cmd...                 サービスの rootfs 内で�
 ocicompose version
 ```
 
+統合イメージの中では、`/.ocicompose/ocicompose` のほかに、それを指すシンボリックリンク `/oc` でも呼べる。
+起動中のコンテナでテストコマンドを実行する場合は、次のように書く。
+
+```
+docker exec <コンテナ> /oc run -- <cmd>
+```
+
 各サブコマンドの動作は試作と同じである。
 `exec` は root のままケーパビリティを保って実行する。
 デバッグ用の機能であり、テストコマンドに使わせないことを文書に明記する。
@@ -383,7 +390,7 @@ docker CLI と同じ接続先を使えば、docker 向けに書いた送信先�
 - runner イメージのレイヤーをそのまま下に置く。
 - サービスごとに、イメージを whiteout を適用して平坦化し、`/svc/<サービス名>/` の下に移した1枚のレイヤーを作る。
 - `--bake-binds` で焼き込むものがあるサービスには、その上に焼き込みのレイヤーを1枚置く。
-- 最後に、イメージ内用バイナリ（`/.ocicompose/ocicompose`）と起動設定（`/.ocicompose/services.json`）を収めた1枚のレイヤーを置く。
+- 最後に、イメージ内用バイナリ（`/.ocicompose/ocicompose`）と起動設定（`/.ocicompose/services.json`）、`/oc` から `/.ocicompose/ocicompose` へのシンボリックリンクを収めた1枚のレイヤーを置く。
 
 イメージの設定は次のように決める。
 

@@ -27,6 +27,9 @@ const (
 	Dir = "/.ocicompose"
 	// BinPath はイメージ内用バイナリのパスである。
 	BinPath = Dir + "/ocicompose"
+	// LinkPath は、BinPath へのシンボリックリンクのパスである。
+	// docker exec でイメージ内用バイナリを短いパスで呼べるようにするために置く。
+	LinkPath = "/oc"
 	// SpecPath は起動設定 services.json のパスである。
 	SpecPath = Dir + "/services.json"
 	// SvcDir は、サービスの rootfs を置くディレクトリである。サービスの rootfs は SvcDir/<サービス名> に置く。

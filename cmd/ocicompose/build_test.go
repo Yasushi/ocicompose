@@ -574,7 +574,7 @@ func TestBuildFull(t *testing.T) {
 	}
 }
 
-// checkControlLayer は、制御用のレイヤーの項目、パーミッション、所有者、更新時刻と、
+// checkControlLayer は、制御用のレイヤーの項目、パーミッション、リンク先、所有者、更新時刻と、
 // イメージ内用バイナリの中身のマシンの種類が machine であることを確かめる。
 func checkControlLayer(t *testing.T, layer v1.Layer, machine elf.Machine) {
 	t.Helper()
@@ -583,19 +583,26 @@ func checkControlLayer(t *testing.T, layer v1.Layer, machine elf.Machine) {
 		name     string
 		typeflag byte
 		mode     int64
+		// linkname はリンク先である。シンボリックリンク以外の項目では空にする。
+		linkname string
 	}{
 		{name: ".ocicompose/", typeflag: tar.TypeDir, mode: 0o755},
 		{name: ".ocicompose/ocicompose", typeflag: tar.TypeReg, mode: 0o755},
 		{name: ".ocicompose/services.json", typeflag: tar.TypeReg, mode: 0o644},
+		// docker exec で短く呼ぶためのシンボリックリンクである。リンク先は絶対パスにする。
+		{name: "oc", typeflag: tar.TypeSymlink, mode: 0o777, linkname: "/.ocicompose/ocicompose"},
 	}
 	if len(entries) != len(want) {
-		t.Fatalf("制御用のレイヤーの項目が %q、期待値は 3 項目", entryNames(entries))
+		t.Fatalf("制御用のレイヤーの項目が %q、期待値は %d 項目", entryNames(entries), len(want))
 	}
 	for i, w := range want {
 		h := entries[i].hdr
 		if h.Name != w.name || h.Typeflag != w.typeflag || h.Mode != w.mode {
 			t.Errorf("制御用のレイヤーの %d 番目の項目が %q（種類 %c、パーミッション %o）、期待値は %q（種類 %c、パーミッション %o）",
 				i, h.Name, h.Typeflag, h.Mode, w.name, w.typeflag, w.mode)
+		}
+		if h.Linkname != w.linkname {
+			t.Errorf("制御用のレイヤーの項目 %q のリンク先が %q、期待値は %q", h.Name, h.Linkname, w.linkname)
 		}
 		if h.Uid != 0 || h.Gid != 0 {
 			t.Errorf("制御用のレイヤーの項目 %q の所有者が %d:%d、期待値は 0:0", h.Name, h.Uid, h.Gid)
