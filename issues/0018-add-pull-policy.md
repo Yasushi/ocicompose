@@ -6,7 +6,7 @@
 - Model: Opus 5.5
 - Branch: feature/add-pull-policy
 - Polished: 2026-12-27
-- Refreshed: 2026-12-28
+- Refreshed: 2026-12-29
 
 ## 前提となる issue
 
@@ -45,7 +45,7 @@ docker compose と同じ解決順にするための変更である。`docker-dae
 
 build（`cmd/ocicompose/build.go`）：
 
-- `parseBuildArgs` は `-f`、`-t`、`--load`、`-o`、`--platform`、`--strict` を受け付ける。`buildUsage` に `--pull` はない。
+- `parseBuildArgs` は `-f`、`-t`、`--load`、`-o`、`--platform`、`--interpolate`、`--env-file`、`--bake-binds`、`--strict` を受け付ける。`buildUsage` に `--pull` はない。
 - `build` は `image.Fetcher` を作り、`x-ocicompose.base` があれば `fetching runner image <ref>` を、各サービスについて `fetching image <ref> for service <name>` をログに書いてから `Fetch` を呼ぶ。取得元はログに出さない。
 - `build` は runner イメージに 1 回、サービスごとに 1 回 `Fetch` を呼び、参照ごとにまとめない。`Fetcher` も取得したイメージを保持しない。同じ参照を複数のサービスが使う場合や、runner イメージとサービスが同じ参照を使う場合は、その回数だけ取得する（接頭辞なしの参照なら、その回数だけレジストリから取得して `WorkDir` の下に書き出す）。
 - CODEBASE.md の `cmd/ocicompose/` の説明は、`--pull` を未実装としている。
@@ -56,9 +56,9 @@ compose の解析（`internal/compose/compose.go`）：
 
 E2E テスト（`e2e/`）と例：
 
-- すべての compose ファイル（`examples/mysql-redis/compose.yml` と `e2e/testdata/*/compose.yml`）の `x-ocicompose.base` は `docker-daemon:ocicompose-e2e/runner-debian:latest` である。サービスのイメージ（`mysql:8.4`、`redis:7`、`busybox`）は接頭辞なしであり、現状ではレジストリから取得する。
+- すべての compose ファイル（`examples/mysql-redis/compose.yml` と `e2e/testdata/*/compose.yml`）の `x-ocicompose.base` は `docker-daemon:ocicompose-e2e/runner-debian:latest` である。サービスのイメージのうち `mysql:8.4`、`redis:7`、`busybox` は接頭辞なしであり（`bake-binds/` の `probe` だけは runner イメージを `docker-daemon:` で指す）、現状ではレジストリから取得する。
 - `setup` は `docker info` を確かめ、runner イメージを `docker build` で作る。公式のイメージを `docker pull` しない。
-- `buildImage` は `-f`、`-t`、`--load` だけを渡し、ビルドのログを返さない。`command` は環境変数を変えて実行できない。
+- `buildImage` は `-f`、`-t`、`--load` だけを渡し、ビルドのログを返さない。追加のオプションを渡してビルドの結果（ログ）も受け取るには、0017 が加えた `buildImageWithLog` を使う。どちらもビルドの失敗でテストを止める。`command` は環境変数を変えて実行できない。
 - `examples/mysql-redis/README.md` と `examples/runner-debian/README.md` は、手元の Docker にあるイメージを使うには `docker-daemon:` を付けると案内している。
 
 文書：
@@ -85,7 +85,7 @@ docker CLI とデーモンの挙動（docker/cli v29.10.1、github.com/moby/moby
 - `build` に `--pull <policy>` を加える。値は `missing`（既定）、`always`、`never` である。大文字と小文字を区別する。
 - それ以外の値は引数の誤りとして終了コード 2 で終わる。メッセージは `invalid --pull value "<値>": must be one of missing, always, never` とする。
 - `buildUsage` を次のとおりにする。docs/design.md の「ホスト用 CLI」の書式の順にそろえる。
-  - 書式の行：`ocicompose build [-f compose.yml] -t <tag> (--load | -o <file.tar>) [--platform linux/<arch>] [--pull missing|always|never] [--strict]`
+  - 書式の行：`ocicompose build [-f compose.yml] -t <tag> (--load | -o <file.tar>) [--platform linux/<arch>] [--pull missing|always|never] [--interpolate] [--env-file <path>]... [--bake-binds] [--strict]`
   - オプションの説明：`--pull <policy>       where to get images without a prefix: missing (the local Docker, then the registry), always (the registry), never (the local Docker only) (default "missing")`
 
 ### `--pull` が効く参照
@@ -277,7 +277,7 @@ docker CLI とデーモンを使う経路は、単体テストでは `PATH` を�
 E2E テスト：
 
 - `setup` で、`mysql:8.4`、`redis:7`、`busybox` を `docker pull` する。既定の `missing` でのビルドが、ホストの環境によらずローカルの Docker から読む経路を通るようにするためである。runner イメージと同じく、次の実行で再利用するために、テストの終了時に消さない。
-- `buildImage` に追加の引数を渡せるようにし、ビルドの結果（ログ）を返す。環境変数を加えて実行できる `command` の変種を加える。
+- 追加の引数を渡してビルドのログを確かめるケースでは、`buildImageWithLog`（0017）を使う。環境変数を加えて実行できる `command` の変種を加える。
 - `TestMySQLRedis`（0009）：
   - 既定のビルドのログに、`fetched image mysql:8.4 for service db from the local Docker` と、`redis:7` の同じ形の行があること。
   - `--pull always` でもビルドし、ログに `fetched image mysql:8.4 for service db from the registry`、`redis:7` の同じ形の行、`fetched runner image docker-daemon:ocicompose-e2e/runner-debian:latest from the local Docker` があること。`--pull always` でも `docker-daemon:` がローカルから読まれることを確かめるためである。その統合イメージで `it.sh` が `IT OK` を出して終了コード 0 で終わること。Docker Hub の接続先を書き換える処理（`hubTransport`）を通る経路の確認である。
