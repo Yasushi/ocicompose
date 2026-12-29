@@ -155,7 +155,7 @@ runner イメージの `/oc` が黙って見えなくなり、テストコマン
 - クラウドのコンテナでは `make e2e` を実行できなかった。環境のネットワーク設定が `deb.debian.org` への接続を拒否し、`examples/runner-debian` の `apt-get install` が失敗したためである。`make e2e` を macOS で実行する前に、`examples/runner-debian/Dockerfile` から `apt-get` の行を除いたリポジトリの写しで、`make build` のホスト用 CLI を使って E2E テストを実行した。この runner イメージには mysql と redis のクライアントがない。
   - 成功した：`TestShortPath`、`TestFallback`、`TestRuntimeEnv`、`TestStop`、`TestUnhealthy` と、`TestMySQLRedis` の「起動と結合テスト」以外のサブテスト。
   - 失敗した：`TestMySQLRedis` の「起動と結合テスト」。`it.sh` が `mysql: not found` で終わった。
-- `main`（0017 の完了後、`fd035f7`）を取り込んだあと：`make check` は成功した。`make e2e` は再実行していない。代わりに、runner イメージを `mariadb:11.8` に `redis:7` の `redis-cli` を加えたものに置き換えて E2E テストを実行し、`TestBakeBinds` と `TestMySQLRedis` を含むすべてのテストが成功した。衝突したのは CHANGELOG.md、CODEBASE.md と、`Assemble` のコメントだけである。
+- `main`（0017 の完了後、`fd035f7`）を取り込んだあと：`make check` は成功した。`make e2e` は再実行していない。代わりに、runner イメージを `mariadb:11.8` に `redis:7` の `redis-cli` を加えたものに置き換えて E2E テストを実行し、`TestBakeBinds` と `TestMySQLRedis` を含むすべてのテストが成功した。その後、`main`（`e30da1b`）の上に rebase し、`make check` は成功した。`fd035f7` から `e30da1b` までの `main` の変更は文書だけなので、E2E テストは再実行していない。`fd035f7` の取り込みで衝突したのは CHANGELOG.md、CODEBASE.md と、`Assemble` のコメントだけである。
 
 macOS で `make e2e` を実行した環境は次のとおりである。
 
@@ -167,7 +167,6 @@ macOS で `make e2e` を実行した環境は次のとおりである。
 - Docker：Docker Engine 29.10.2（linux/amd64）
 - Go：go1.27.5 linux/amd64
 
-PR とマージコミット：
+### PR とマージコミット
 
-- PR：https://github.com/Yasushi/ocicompose/pull/26
-- マージコミット：未記入（PR 26 のマージ後に追記する）
+- PR: https://github.com/Yasushi/ocicompose/pull/26
