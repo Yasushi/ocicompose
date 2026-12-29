@@ -131,3 +131,34 @@ runner イメージの `/oc` が黙って見えなくなり、テストコマン
 - CHANGELOG.md の `## develop` の `ADD` に、次の趣旨のエントリがある：統合イメージに `/oc` から `/.ocicompose/ocicompose` へのシンボリックリンクを置き、`docker exec <コンテナ> /oc run -- <cmd>` のように短く呼べるようにした。`/.ocicompose/ocicompose` もこれまでどおり使える。
 
 ## 解決方法
+
+設計方針のとおりに実装した。
+テストコマンドから mysql と redis に接続する E2E テスト（`TestMySQLRedis` の「起動と結合テスト」）は、作業した環境では実行できず、未確認である。
+そのため、完了条件の `make e2e` をまだ満たしておらず、issue は open のままにしている。
+
+変更は次のとおりである。
+
+- `internal/spec/spec.go`：定数 `LinkPath`（`/oc`）を加えた。
+- `internal/image/assemble.go`：`controlLayer` が、4 つ目の項目として `spec.LinkPath` から `spec.BinPath` へのシンボリックリンク（0777、所有者 0:0、更新時刻 Unix 時刻 0）を置く。`Assemble` と `controlLayer` のコメントに `/oc` を加えた。
+- `cmd/ocicompose/build_test.go`：`checkControlLayer` の期待値の表に `oc` の項目とリンク先の列を加えた。項目数が違うときのメッセージは、表の長さから書く。
+- `e2e/e2e_test.go`：`TestShortPath` を加えた。`readlink /oc` の出力と、`/oc` で呼んだ `wait`、`run`、`exec`、`version` を確かめる。compose ファイルは `e2e/testdata/fallback/compose.yml` を使う。
+- 文書：docs/design.md の「イメージ内用バイナリ」と「統合イメージの構造」、CODEBASE.md の「コードの配置」、CHANGELOG.md の `## develop` の `ADD` を更新した。
+
+### 関連 issue
+
+- 0020（open）：まだ完了していないので、設計方針の分担のとおり、runner イメージの `/oc` の検査は加えていない。runner イメージが `/oc` を持つ場合は、制御用のレイヤーのシンボリックリンクがそれを置き換え、ビルドは何も知らせない。検査と、docs/design.md の「要件」の表への `/oc` の追加は 0020 が行う。
+- 0021 と 0022（open）：README.md、docs/run.md、SECURITY.md はまだないので、直す例はなかった。
+
+### 検証
+
+- `make check`：成功した（golangci-lint は 0 件）。
+- `make e2e`：未実行である。環境のネットワーク設定が `deb.debian.org` への接続を拒否し、`examples/runner-debian` の `apt-get install` が失敗するためである。
+- 代わりに、`examples/runner-debian/Dockerfile` から `apt-get` の行を除いたリポジトリの写しで、`make build` のホスト用 CLI を使って E2E テストを実行した。この runner イメージには mysql と redis のクライアントがない。
+  - 成功した：`TestShortPath`、`TestFallback`、`TestRuntimeEnv`、`TestStop`、`TestUnhealthy` と、`TestMySQLRedis` の「起動と結合テスト」以外のサブテスト。
+  - 失敗した：`TestMySQLRedis` の「起動と結合テスト」。`it.sh` が `mysql: not found` で終わった。
+
+実行した環境は次のとおりである。
+
+- ホスト：Ubuntu 24.04.5 LTS（クラウドのコンテナ、Linux 6.18）、x86_64
+- Docker：Docker Engine 29.10.2（linux/amd64）
+- Go：go1.27.5 linux/amd64
