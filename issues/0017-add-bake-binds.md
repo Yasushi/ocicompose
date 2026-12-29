@@ -2,7 +2,7 @@
 
 - Priority: Medium
 - Created: 2026-11-16
-- Completed: {YYYY-MM-DD}
+- Completed: 2026-12-29
 - Model: Opus 5.5
 - Branch: feature/add-bake-binds
 - Polished: 2026-12-27
@@ -366,3 +366,43 @@ E2E テスト（`make e2e`）：
   - `UPDATE`：サービスの `volumes` の警告を、名前付きボリュームなどの bind 以外のもの、`--bake-binds` なしの bind、焼き込みで無視する `:ro` と `read_only` に分けた。
 
 ## 解決方法
+
+設計方針のとおりに実装した（`c1fe568`、`fde16ae`）。変更は次のとおりである。
+
+- `internal/rootfs`：シンボリックリンクの解決の規則を `ResolveFunc(p, lookup, allowMissing)` に切り出し、`Resolve` はこれを使うように書き換えた。リンクの循環は `ErrTooManyLinks` で返し、`Resolve` のエラーの文言は変えていない。
+- `internal/compose`：`internal/compose/volumes.go` に `volumes` の読み方を置いた。短い書式は `splitVolume` と `isFilePath` が compose-go v2.16.2 の `format.ParseVolume` と同じ規則で分ける。`ParseOptions` と `LoadOptions` に `BakeBinds` を、`Service` に `Binds []Bind` を加えた。`Load` は `loadEnvFiles` のあとに `resolveBindSources` でソースのパスを解決する。
+- `internal/image`：`internal/image/bake.go` に `ScanBindSource` と `BakeLayer` を置いた。`AssembledService` に `Bake` を加え、`Assemble` はサービスのレイヤーの直後に重ねる。
+- build：`--bake-binds` を加え、`compose.Load` のあとに `scanBinds` でソースを走査し、その警告を `Project.Warnings` のあとに並べて `reportWarnings` に渡す。`servicesOf` は、`Flatten` のあとに `BakeLayer` を呼び、`reportBaked` で `baked directory` と `baked file` の行を出す。`cmd/ocicompose/main.go` の使い方の `build` の書式にも `--bake-binds` を加えた。
+- E2E：`e2e/bake_binds_test.go` と `e2e/testdata/bake-binds/` を加えた。`buildImage` に、追加のオプションを渡してビルドのログを返す `buildImageWithLog` を加えた。
+- 文書：docs/design.md の「bind の焼き込み」と「対応しない項目」、CODEBASE.md、CHANGELOG.md、`internal/compose` のパッケージのコメントと `Load` のコメント、`image.Assemble` のコメントを更新した。
+
+### 設計方針で決めていなかった細部
+
+次のとおりに決めた。
+
+- `volumes` は要素を 2 回読む。1 回目で全要素の書き方を確かめ、同じターゲットの要素のうち残すものを決める。1 回目の警告と、`checkSyntax` が変数の記法を確かめたノードの記録は、読む前の状態に戻す。2 回目に残す要素だけを読み直して警告する。アンカーで共有したノードの変数の記法の警告が、捨てる要素に吸われないようにするためである（`TestParseBinds` の「捨てた要素と共有したノードの変数の記法の警告」）。
+- 焼き込みに固有の検査（相対パスのターゲット、`/` のターゲット、Windows のパス）は、残す要素だけに行う。捨てる要素は焼き込まないので、`--bake-binds` なしと同じ理由でエラーにしない。
+- `/proc` などと `/etc/hosts` などで無視する bind には、`:ro`、`read_only`、未知の指定の警告を重ねない。bind ごと無視することをすでに警告しているためである。
+- 長い書式の `type: bind` 以外の要素では、`bind`、`volume`、`tmpfs`、`image` を読まず、警告もしない。要素ごと無視して警告するためである。それ以外の未知のキーは、`type` によらず警告する。
+- 長い書式の `target` の空文字列も `target is required` にした。長い書式のターゲットと Windows のソースのエラーの位置は、`target` と `source` の値にした。
+- ソースのパスを `filepath.Abs` で絶対パスにできない場合（作業ディレクトリを読めない場合）は、`cannot resolve bind source %s: %v` のエラーにした。
+- ビルドのログの数は、1 のときだけ `1 entry`、`1 byte` と単数形にした。
+- ディレクトリのソースの中の焼き込まない項目の警告では、最初の `%s` をソースのディレクトリからの相対パスにした（`s.sock in bind source /tmp/x is a socket and is not baked; ...`）。
+- 先の bind が置いたシンボリックリンクのリンク先は、ターゲットを解決するときにホストから読み、その値をレイヤーに書く。解決に使ったリンク先と書いたリンク先が食い違わないようにするためである。
+- 衝突の相手が、先の bind が作った祖先のディレクトリでも、`; it comes from bind source %s` を添える。
+- 焼き込みの途中でソースが変わった場合の理由は、`<パス> no longer exists`、`<パス> is no longer a regular file`（ディレクトリとシンボリックリンクも同じ形）、`<パス> is shorter than expected (<読んだ> of <期待> bytes)` にした。ファイルは、開く前にも種類を確かめる。名前付きパイプに変わったファイルを開いて止まるのを避けるためである。
+- opaque whiteout は、所有者 0:0、パーミッション 0644、更新時刻 Unix 時刻 0 の空の通常のファイルとして書く。
+
+### 検証
+
+- `make check`：成功した（`go vet`、golangci-lint v2.14.0 で 0 件、`go test -race ./...`）。`GOOS=darwin golangci-lint run ./...` も 0 件だった。
+- 読み取りの権限がないファイルのテスト（`TestBakeLayerUnreadableFile`）は、root では飛ばす。`internal/image` のテストのバイナリを nobody で実行し、このテストを含めてすべて成功することを確かめた。デバイスファイルは、テスト方針のとおり確かめていない。
+- `make e2e`：この環境では `examples/runner-debian` の `apt-get` が deb.debian.org に届かず、runner イメージを作れなかった。そこで、手元だけで `examples/runner-debian/Dockerfile` を `mariadb:11.8` を土台にしたもの（`mysql` を `mariadb` へのシンボリックリンクにし、uid 1000 の `runner` を作る）に置き換えて実行した（置き換えはコミットしていない）。`TestBakeBinds` はすべて成功した。ほかのテストは、置き換えた runner イメージに `redis-cli` がない `TestMySQLRedis` の「起動と結合テスト」を除いて成功した。runner-debian で `make e2e` を実行した確認はできていない。
+
+実行した環境は次のとおりである。
+
+- ホスト：Linux（クラウドのコンテナ）、x86_64
+- Docker：Docker Engine 29.10.2（`dockerd` を手で起動、containerd のイメージストア）
+- Go：go1.27.5 linux/amd64
+
+PR：https://github.com/Yasushi/ocicompose/pull/24
