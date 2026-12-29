@@ -387,3 +387,59 @@ func TestFallback(t *testing.T) {
 		}
 	})
 }
+
+// TestShortPath は、イメージ内用バイナリを、統合イメージに置いたシンボリックリンク /oc で呼べることを確かめる。
+//
+// サービスの中身には関係しないので、サービス box だけを持つ e2e/testdata/fallback の compose ファイルを使う。
+// 1 つのコンテナをテストコマンドなしで起動し、docker exec で /oc の各サブコマンドを呼ぶ。
+// 実体のパス /.ocicompose/ocicompose で呼べることは、ほかのテストが確かめている。
+func TestShortPath(t *testing.T) {
+	image := buildImage(t, filepath.Join(repoRoot, "e2e", "testdata", "fallback", "compose.yml"), "short-path")
+
+	container := containerName(t)
+	args := append([]string{"run", "-d", "--rm", "--name", container}, privilegedRunArgs...)
+	args = append(args, image)
+	if r := command(t, "docker", args...); r.code != 0 {
+		t.Fatalf("コンテナを起動できなかった\n%s", r)
+	}
+
+	// リンク先は、runner イメージの readlink で読む。
+	t.Run("リンク先", func(t *testing.T) {
+		r := command(t, "docker", "exec", container, "readlink", "/oc")
+		if got := strings.TrimSpace(r.stdout); r.code != 0 || got != "/.ocicompose/ocicompose" {
+			t.Errorf("/oc のリンク先が %q、期待値は /.ocicompose/ocicompose\n%s", got, r)
+		}
+	})
+
+	// run と exec より先に wait を呼び、サービスが起動した状態で残りを確かめる。
+	if r := command(t, "docker", "exec", container, "/oc", "wait", "--timeout", "1m"); r.code != 0 {
+		t.Fatalf("/oc wait が終了コード 0 で終わらなかった\n%s", r)
+	}
+
+	t.Run("run", func(t *testing.T) {
+		if r := command(t, "docker", "exec", container, "/oc", "run", "--", "true"); r.code != 0 {
+			t.Errorf("/oc run が終了コード 0 で終わらなかった\n%s", r)
+		}
+	})
+
+	t.Run("exec", func(t *testing.T) {
+		if r := command(t, "docker", "exec", container, "/oc", "exec", "box", "true"); r.code != 0 {
+			t.Errorf("/oc exec が終了コード 0 で終わらなかった\n%s", r)
+		}
+	})
+
+	// 同じバイナリを呼んでいることを、実体のパスで呼んだ version の出力と比べて確かめる。
+	t.Run("version", func(t *testing.T) {
+		link := command(t, "docker", "exec", container, "/oc", "version")
+		if link.code != 0 {
+			t.Fatalf("/oc version が終了コード 0 で終わらなかった\n%s", link)
+		}
+		bin := command(t, "docker", "exec", container, "/.ocicompose/ocicompose", "version")
+		if bin.code != 0 {
+			t.Fatalf("/.ocicompose/ocicompose version が終了コード 0 で終わらなかった\n%s", bin)
+		}
+		if link.stdout != bin.stdout {
+			t.Errorf("/oc version の出力が %q、期待値は実体のパスで呼んだときの %q", link.stdout, bin.stdout)
+		}
+	})
+}

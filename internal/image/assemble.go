@@ -64,7 +64,9 @@ type Assembly struct {
 // レイヤーは、下から runner イメージのレイヤー、サービスごとのレイヤー（a.Services の順）、制御用のレイヤーの順に重ねる。
 // サービスごとのレイヤーは、平坦化したレイヤーと、その直後に焼き込みのレイヤー（Bake が nil でなければ）である。
 // 焼き込みのレイヤーを平坦化したレイヤーと分けるのは、ホストのファイルを変えても、平坦化したレイヤーのダイジェストが変わらないようにするためである。
-// 制御用のレイヤーには、spec.Dir のディレクトリ、イメージ内用バイナリ（spec.BinPath）、起動設定（spec.SpecPath）を置く。
+// 制御用のレイヤーには、spec.Dir のディレクトリ、イメージ内用バイナリ（spec.BinPath）、起動設定（spec.SpecPath）、
+// spec.BinPath へのシンボリックリンク（spec.LinkPath）を置く。
+// runner イメージが spec.LinkPath を持つ場合は、制御用のレイヤーのシンボリックリンクがそれを置き換える。
 //
 // イメージの設定は、runner イメージの設定を複製して次のとおりに変える。それ以外の項目（Env、WorkingDir など）は runner イメージのものを残す。
 //   - Entrypoint を ["/.ocicompose/ocicompose", "init", "--"]、Cmd を空、User を空にする。init は root で起動する必要があるためである。
@@ -169,9 +171,10 @@ func exposedPorts(runner map[string]struct{}, services []AssembledService) (map[
 	return out, nil
 }
 
-// controlLayer は、イメージ内用バイナリと services.json を収めた制御用のレイヤーを返す。
+// controlLayer は、イメージ内用バイナリ、services.json、イメージ内用バイナリへのシンボリックリンクを収めた制御用のレイヤーを返す。
 //
-// 項目は spec.Dir（0755）、spec.BinPath（0755）、spec.SpecPath（0644）の順に置く。
+// 項目は spec.Dir（0755）、spec.BinPath（0755）、spec.SpecPath（0644）、spec.LinkPath（シンボリックリンク、0777）の順に置く。
+// spec.LinkPath のリンク先は、ENTRYPOINT や文書と同じ書き方になるように、絶対パスの spec.BinPath にする。
 // 所有者は 0:0、更新時刻は Unix 時刻 0 にして、同じ入力からは同じ tar ができるようにする。
 // tar はメモリの上に作る。作業ディレクトリに置かないので、呼び出し側は削除を気にしなくてよい。
 func controlLayer(initBinary, specJSON []byte) (v1.Layer, error) {
@@ -209,6 +212,16 @@ func controlLayer(initBinary, specJSON []byte) (v1.Layer, error) {
 		if _, err := tw.Write(f.body); err != nil {
 			return nil, fmt.Errorf("write control layer: %w", err)
 		}
+	}
+	link := &tar.Header{
+		Typeflag: tar.TypeSymlink,
+		Name:     strings.TrimPrefix(spec.LinkPath, "/"),
+		Linkname: spec.BinPath,
+		Mode:     0o777,
+		ModTime:  epoch,
+	}
+	if err := tw.WriteHeader(link); err != nil {
+		return nil, fmt.Errorf("write control layer: %w", err)
 	}
 	if err := tw.Close(); err != nil {
 		return nil, fmt.Errorf("write control layer: %w", err)
