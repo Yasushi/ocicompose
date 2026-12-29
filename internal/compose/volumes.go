@@ -402,6 +402,8 @@ func (d *decoder) classifyVolume(v *volumeElem) (*Bind, error) {
 //   - : で区切る。ただし、${...} の中の : と、1 文字の英字（unicode.IsLetter）だけの区間に続く :（Windows のドライブ文字）では区切らない。
 //   - 区間が 1 つなら、匿名ボリュームのターゲットにする（source は空）。2 つならソースとターゲット、3 つ目は指定である。
 //   - 空の区間は empty section between colons、指定のあとの区間は too many colons とする。
+//   - 閉じていない ${ は unclosed "${" とする。この規則だけは format.ParseVolume と異なる。
+//     format.ParseVolume は最後の区間を黙って捨てるので、/x${A のようなターゲットが失われ、ソースをターゲットと取り違える。
 //   - 指定はカンマで分ける。format.ParseVolume は ro、rw、nocopy、伝播、SELinux を読み、それ以外を黙って捨てるが、
 //     ここでは分けた結果をすべて返し、警告するかは classifyVolume が決める。
 func splitVolume(spec string) (source, target string, options []string, reason string) {
@@ -438,6 +440,11 @@ func splitVolume(spec string) (source, target string, options []string, reason s
 		default:
 			buf = append(buf, ch)
 		}
+	}
+	// ${ が閉じないまま終わると、終端の印でも区切らないので、最後の区間が sections に入っていない。
+	// 書いた値の一部を失ったまま続けないように、ここで止める。これより先では sections は 1 つ以上ある。
+	if inVar > 0 {
+		return "", "", nil, `unclosed "${"`
 	}
 	switch len(sections) {
 	case 1:

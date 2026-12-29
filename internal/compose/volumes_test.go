@@ -42,6 +42,13 @@ func TestSplitVolume(t *testing.T) {
 		{spec: "./x::/y", reason: "empty section between colons"},
 		{spec: "./x:/y:", reason: "empty section between colons"},
 		{spec: "./x:/y:ro:z", reason: "too many colons"},
+		// 閉じていない ${ は、どの区間にあってもエラーにする。1 つ目の区間では、区間が 1 つもないまま終わる。
+		{spec: "${DATA:/x", reason: `unclosed "${"`},
+		{spec: "./d:/x${A", reason: `unclosed "${"`},
+		{spec: "./d:/x:${A", reason: `unclosed "${"`},
+		// 入れ子の ${ は、外側が閉じていなければエラーにする。
+		{spec: "${A:-${B}:/x", reason: `unclosed "${"`},
+		{spec: "${A:-${B}}:/x", source: "${A:-${B}}", target: "/x"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.spec, func(t *testing.T) {
@@ -84,6 +91,11 @@ func TestParseVolumeErrors(t *testing.T) {
 			want: `c.yml:5:9: services.a.volumes[0]: invalid volume "./x::/y": empty section between colons`},
 		{name: "余分な区間", yaml: head + "      - ./x:/y:ro:z\n",
 			want: `c.yml:5:9: services.a.volumes[0]: invalid volume "./x:/y:ro:z": too many colons`},
+		// --bake-binds の有無によらずエラーにする。
+		{name: "閉じていない ${", yaml: head + "      - ${DATA:/x\n",
+			want: `c.yml:5:9: services.a.volumes[0]: invalid volume "${DATA:/x": unclosed "${"`},
+		{name: "ターゲットの閉じていない ${（--bake-binds）", bake: true, yaml: head + "      - ./d:/x${A\n",
+			want: `c.yml:5:9: services.a.volumes[0]: invalid volume "./d:/x${A": unclosed "${"`},
 		{name: "長い書式の type がない", yaml: head + "      - source: ./d\n        target: /d\n",
 			want: "c.yml:5:9: services.a.volumes[0].type: type is required"},
 		{name: "長い書式の target がない", yaml: head + "      - type: volume\n        source: v\n",
