@@ -29,6 +29,7 @@
 - `0009`（完了 2026-11-22）: `examples/runner-debian/README.md` に、Java と Node.js のテストに使う場合の拡張の方法と、bind mount したファイルの所有者と uid を書いた。docs/runner.md との分担を、この issue の設計方針で決める。
 - `0026`（open）: docker compose 用の compose ファイルを書き換えずに流用する方法の検討。結論によっては、docs/compose.md に書く未対応の項目の扱いや `x-ocicompose` の渡し方が変わる。0026 の結論がこの issue の着手より前に出れば、0026 がこの issue を polish して流用の手順を加える。後に出れば、結論を実装する issue が docs/compose.md を更新する。
 - `0027`（open）: `--no-bake-env`。この issue より先に完了していれば、docs/compose.md に書く。後に完了するなら、0027 が docs/compose.md を更新する。前提にしないのは、0027 が Low であり、利用者向けの文書を 0027 の完了まで待たせないためである。
+- `0029`（完了 2026-12-29）: `/oc` のシンボリックリンク。docs/run.md の `docker exec` の例を `/oc` で書き、実体のパス `/.ocicompose/ocicompose` は一度だけ書く。
 
 ## 目的
 
@@ -74,6 +75,7 @@ examples：
 
 - `cmd/ocicompose/build.go` の `buildUsage` が示す `build` のオプションは、`-f`、`-t`、`--load`、`-o`、`--platform`、`--interpolate`、`--env-file`、`--bake-binds`、`--strict` である（`--interpolate` と `--env-file` は 0016 で、`--bake-binds` は 0017 で加えた）。`--pull`（0018）、`--no-bake-env`（0027）は未実装である。`buildUsage` は、オプションとは別の `Environment:` の欄に、環境変数 `OCICOMPOSE_INIT_BINARY`（埋め込んだイメージ内用バイナリの代わりに使うファイル）を表示する。イメージ内用バイナリを埋め込まずにビルドした ocicompose で `build` を実行すると、`loadInitBinary` のエラーも、`make build` でビルドするか `OCICOMPOSE_INIT_BINARY` を設定するよう案内する。docs/design.md の「ホスト用 CLI」と `envInitBinary` のコメントは、この変数を開発者向けの「隠しオプション」と呼んでいるが、使い方の表示から隠れてはいない。
 - `internal/compose/compose.go` は、未対応のキーを警告して無視し、`version`、`ports`、`networks`、`build` の警告には代わりの方法か削除してよいことを添える。たとえば `ports` には `the integrated image inherits EXPOSE from each image, so publish ports with "docker run -P" or "-p"` を添える。`volumes` は要素ごとに警告し、`--bake-binds` なしの bind には `--bake-binds` を案内する（`internal/compose/volumes.go`）。`profiles` も警告して無視するので、`profiles` を書いたサービスも統合イメージに入る。
+- イメージ内用バイナリは、統合イメージの `/.ocicompose/ocicompose` に置かれ、`/oc` のシンボリックリンクからも呼べる（0029）。
 - `cmd/ocicompose-init/main.go` の `usage` は、`init`、`wait`、`run`、`exec`、`version` を示し、`exec` に `debug only; do not use for test commands` と添えている。
 - `OCICOMPOSE_USER`（0019）と runner イメージの検査（0020）は未実装である。
 - `internal/supervisor/supervisor_linux.go` の `prepare` は、起動のたびに `/run/ocicompose/ready` を消し、`writeServiceEnvs` が `/run/ocicompose/env/` を作り直す。どちらも、`docker commit` で焼き込んだイメージに前回の実行のファイルが残っている場合に備えたものである。
@@ -273,7 +275,7 @@ docs/design.md の「リポジトリの構成」にある 3 つに、統合イ�
 1. 起動のオプション：`--cap-add SYS_ADMIN` が要る理由（各サービスの rootfs に `/proc` を mount する）、AppArmor が有効なホストでの `--security-opt apparmor=unconfined`、付けない場合の代替モード（`/proc` を使わないイメージだけで動く）と init のログの案内、全サービスがネットワーク名前空間を共有するので同じポートで待ち受けるサービスを置けないこと、ポートの公開（`-p`、`-P`）。
 2. テストコマンドと終了コード：`docker run` の引数がテストコマンドになること、全サービスが準備完了になってから実行すること、docs/design.md の「終了コード」の表のうち起動時に関わる行。
 3. 起動時の環境変数：`OCICOMPOSE_READY_TIMEOUT`、`OCICOMPOSE_STOP_TIMEOUT`、`OCICOMPOSE_USER` を表にする（書式、既定値、誤りのときの終了コード 2）。`OCICOMPOSE_USER` の詳細は docs/runner.md へリンクする。値なしの変数を `-e` で渡すこと、渡すべき変数を `docker image inspect` でラベルから確かめる方法、init のログ（変数の名前だけを出す）を書く。
-4. 常駐させて使う：テストコマンドを指定せずに `docker run -d` で起動し、ホストのテストから公開ポートで接続する使い方、`docker exec <コンテナ> /.ocicompose/ocicompose wait` で準備完了を待つ方法、`docker exec <コンテナ> /.ocicompose/ocicompose run -- <コマンド>` でテストコマンドと同じく権限を落としてコマンドを実行する方法。`exec` はサービスの rootfs の中で root のままケーパビリティを保って実行するデバッグ用の機能であり、テストコマンドに使わないこと。
+4. 常駐させて使う：テストコマンドを指定せずに `docker run -d` で起動し、ホストのテストから公開ポートで接続する使い方、`docker exec <コンテナ> /oc wait` で準備完了を待つ方法、`docker exec <コンテナ> /oc run -- <コマンド>` でテストコマンドと同じく権限を落としてコマンドを実行する方法。`/oc` が `/.ocicompose/ocicompose` へのシンボリックリンクであること。`exec` はサービスの rootfs の中で root のままケーパビリティを保って実行するデバッグ用の機能であり、テストコマンドに使わないこと。
 5. 停止：停止の処理の順序（テストコマンド、依存する側のサービスから順にサービス、停止の処理の待ち時間を過ぎたら SIGKILL）、停止の処理の待ち時間（`OCICOMPOSE_STOP_TIMEOUT`）は `docker stop` の猶予より短くすること、Docker Desktop がデーモンの `default-stop-timeout` を 3 秒にしている場合の挙動と `docker stop -t 10`。README.md（0021）の注意は要点だけにし、詳細を docs/run.md のこの節に書く。
 6. テストコマンドの権限：`run` がケーパビリティを落とし、`no_new_privs` を立て、ユーザーを切り替えること。`x-ocicompose.privileged`。この機能はテストコマンドがサービスに意図せず干渉するのを防ぐための補助機能であり、`docker exec` で特権のままコマンドを実行できるので、悪意のあるコードを閉じ込める用途には使えないこと。
 7. 初期状態の焼き込み：次の小節で定める。
