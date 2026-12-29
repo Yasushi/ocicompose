@@ -170,3 +170,4 @@ macOS で `make e2e` を実行した環境は次のとおりである。
 ### PR とマージコミット
 
 - PR: https://github.com/Yasushi/ocicompose/pull/26
+- マージコミット: `7eff018` (`0029 統合イメージに /oc から /.ocicompose/ocicompose へのシンボリックリンクを置く (#26)`)
