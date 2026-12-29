@@ -166,3 +166,8 @@ macOS で `make e2e` を実行した環境は次のとおりである。
 - ホスト：Ubuntu 24.04.5 LTS（クラウドのコンテナ、Linux 6.18）、x86_64
 - Docker：Docker Engine 29.10.2（linux/amd64）
 - Go：go1.27.5 linux/amd64
+
+PR とマージコミット：
+
+- PR：https://github.com/Yasushi/ocicompose/pull/26
+- マージコミット：未記入（PR 26 のマージ後に追記する）
