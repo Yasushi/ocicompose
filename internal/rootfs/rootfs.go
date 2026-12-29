@@ -29,6 +29,10 @@ const maxSymlinks = 40
 // Docker がコンテナに設定する既定の PATH と同じ値にする。
 const defaultPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
+// ErrTooManyLinks は、解決の途中でたどったシンボリックリンクが maxSymlinks 個を超えたことを表す。
+// Linux の ELOOP に当たる。
+var ErrTooManyLinks = errors.New("too many levels of symbolic links")
+
 // Resolve は、root を / とみなして p のシンボリックリンクをすべて解決し、root の中の絶対パスを返す。
 //
 // p は root の中のパスであり、/ で始まらない場合も root の / を起点とする。
@@ -36,8 +40,44 @@ const defaultPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bi
 // .. は root の / より上へ出ない。root の / で .. をたどった結果は / である。
 // シンボリックリンクを maxSymlinks 回より多くたどった場合と、途中または最後の要素が存在しない場合はエラーを返す。
 // 返すパスは / で始まる。ホストのパスは filepath.Join(root, 返り値) で得る。
+//
+// 解決の規則は ResolveFunc にあり、Resolve はホストのファイルシステムを os.Lstat で調べる探索関数を渡す。
 func Resolve(root, p string) (string, error) {
-	// cur は、ここまでに解決した root の中のパスである。シンボリックリンクを含まない。
+	lookup := func(q string) (string, bool, error) {
+		host := filepath.Join(root, filepath.FromSlash(q))
+		fi, err := os.Lstat(host)
+		if err != nil {
+			return "", false, err
+		}
+		if fi.Mode()&fs.ModeSymlink == 0 {
+			return "", false, nil
+		}
+		target, err := os.Readlink(host)
+		if err != nil {
+			return "", false, err
+		}
+		return target, true, nil
+	}
+	resolved, err := ResolveFunc(p, lookup, false)
+	if err != nil {
+		return "", fmt.Errorf("resolve %q in %s: %w", p, root, err)
+	}
+	return resolved, nil
+}
+
+// ResolveFunc は、lookup が表すファイルシステムの / を起点に p のシンボリックリンクをすべて解決し、/ で始まる絶対パスを返す。
+// 解決の規則は Resolve と同じである。
+//
+// lookup は、シンボリックリンクを含まない / で始まるパス q について、q がシンボリックリンクならそのリンク先と true を、
+// シンボリックリンクでなければ false を返す。q が存在しなければ、fs.ErrNotExist を包んだエラーを返す。
+//
+// allowMissing が false なら、lookup のエラーをそのまま返す。
+// true なら、存在しない要素（lookup が fs.ErrNotExist を包んだエラーを返した要素）をシンボリックリンクではないものとして続ける。
+// 呼び出し側が、存在しない要素を作るディレクトリとして扱えるようにするためである（bind の焼き込みのターゲットの解決）。
+// lookup が返すそれ以外のエラーは、allowMissing によらずそのまま返す。
+// シンボリックリンクを maxSymlinks 回より多くたどった場合は ErrTooManyLinks を返す。
+func ResolveFunc(p string, lookup func(q string) (link string, isLink bool, err error), allowMissing bool) (string, error) {
+	// cur は、ここまでに解決したパスである。シンボリックリンクを含まない。
 	cur := "/"
 	// rest は、まだたどっていない残りのパスである。
 	rest := p
@@ -54,30 +94,29 @@ func Resolve(root, p string) (string, error) {
 			continue
 		case "..":
 			// cur はシンボリックリンクを含まないので、親ディレクトリは文字列の操作で求まる。
-			// path.Dir("/") は "/" なので、root の / より上へは出ない。
+			// path.Dir("/") は "/" なので、/ より上へは出ない。
 			cur = path.Dir(cur)
 			continue
 		}
 		next := path.Join(cur, name)
-		host := filepath.Join(root, filepath.FromSlash(next))
-		fi, err := os.Lstat(host)
+		target, isLink, err := lookup(next)
 		if err != nil {
-			return "", fmt.Errorf("resolve %q in %s: %w", p, root, err)
+			if allowMissing && errors.Is(err, fs.ErrNotExist) {
+				cur = next
+				continue
+			}
+			return "", err
 		}
-		if fi.Mode()&fs.ModeSymlink == 0 {
+		if !isLink {
 			cur = next
 			continue
 		}
 		links++
 		if links > maxSymlinks {
-			return "", fmt.Errorf("resolve %q in %s: too many levels of symbolic links", p, root)
-		}
-		target, err := os.Readlink(host)
-		if err != nil {
-			return "", fmt.Errorf("resolve %q in %s: %w", p, root, err)
+			return "", ErrTooManyLinks
 		}
 		if path.IsAbs(target) {
-			// 絶対パスのリンク先は、ホストの / ではなく root の / からたどる。
+			// 絶対パスのリンク先は、/ からたどり直す。
 			cur = "/"
 		}
 		// 相対パスのリンク先は、リンクのあるディレクトリ（cur）からたどる。
