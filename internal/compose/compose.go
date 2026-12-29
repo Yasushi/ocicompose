@@ -2,6 +2,8 @@
 //
 // 取り出すのは、compose ファイルに書かれた値と、env_file に書いたファイルの中身だけである。
 // env_file のファイルを読むのは Load であり、Parse は compose ファイルの中身だけを扱う。
+// --bake-binds（LoadOptions.BakeBinds）では、Parse が volumes から焼き込む bind を選び、Load がそのソースのホストの絶対パスを解決して存在を確かめる。
+// ソースの中身の走査と焼き込みは build（internal/image）が行う。
 // 変数展開（--interpolate）は、Parse が compose ファイルの値を、Load が env_file の値を展開する。
 // 展開に使う .env と --env-file のファイルは Load が読み、Parse には変数の探索関数（Variables）として渡す。
 // 展開しないときは、変数の記法を含む値を書いたとおりに使い、警告する（docs/design.md の「変数展開」）。
@@ -95,6 +97,11 @@ type Service struct {
 	DependsOn map[string]spec.Condition
 	// Healthcheck は healthcheck の値である。nil は書かなかったことを表す。
 	Healthcheck *Healthcheck
+	// Binds は、volumes のうち焼き込む bind である（ParseOptions.BakeBinds が true のときだけ）。
+	// 同じターゲットの要素を捨て、警告して除いた bind を除いたものを、compose ファイルに書いた順に並べる。
+	// BakeBinds が false の場合と、焼き込む bind がない場合は nil である。
+	// HostPath は Load が決めるので、Parse の結果では空である。
+	Binds []Bind
 }
 
 // EnvVar は environment に書いた 1 つの変数である。
@@ -165,8 +172,8 @@ var (
 // そのため、先頭を英数字に限り、2 文字目以降も英数字、_、.、- に限る。
 var serviceNamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
 
-// LoadOptions は Load のオプションである。ゼロ値は、変数を展開しないことを表す。
-// 0017（BakeBinds）と 0027（DiscardEnvValues）は、この構造体にフィールドを加える。
+// LoadOptions は Load のオプションである。ゼロ値は、変数を展開せず、bind を焼き込まないことを表す。
+// 0027（DiscardEnvValues）は、この構造体にフィールドを加える。
 type LoadOptions struct {
 	// Interpolate は、変数を展開するかどうかである（build の --interpolate）。
 	Interpolate bool
@@ -178,13 +185,20 @@ type LoadOptions struct {
 	// 空でなければ、compose ファイルと同じディレクトリの .env は読まない。相対パスは作業ディレクトリを起点に解決する。
 	// Interpolate が false なら空でなければならない。build が先に検査する。
 	EnvFiles []string
+	// BakeBinds は、ホストのファイルやディレクトリを bind する volumes を焼き込むかどうかである（build の --bake-binds）。
+	// Parse に渡し、true なら Load が各 Bind のソースのパスを解決する。
+	BakeBinds bool
 }
 
-// ParseOptions は Parse のオプションである。ゼロ値は、変数を展開しないこと（変数の記法を含む値を警告すること）を表す。
-// 0017（BakeBinds）は、この構造体にフィールドを加える。
+// ParseOptions は Parse のオプションである。
+// ゼロ値は、変数を展開しないこと（変数の記法を含む値を警告すること）と、bind を焼き込まないことを表す。
 type ParseOptions struct {
 	// Vars は、compose ファイルの値の展開に使う変数である。
 	Vars Variables
+	// BakeBinds は、ホストのファイルやディレクトリを bind する volumes を焼き込むかどうかである。
+	// true なら、焼き込む bind を Service.Binds に入れ、焼き込みに固有の検査と警告を行う。
+	// false なら、bind を警告して無視する（volumes のコメントを参照）。
+	BakeBinds bool
 }
 
 // Load は、path にある compose ファイルを読んで解析し、各サービスの env_file のファイルを読む。
@@ -198,6 +212,9 @@ type ParseOptions struct {
 // env_file のファイルを読めない場合のエラーの File は path であり、位置はその宣言である。
 // env_file のファイルの中身の誤りと展開のエラーの File は解決した env_file のパスであり、Line はその定義が始まる行、Column は 0 である。
 //
+// opts.BakeBinds なら、env_file のファイルを読んだあとに、resolveBindSources で各サービスの Binds のソースのパスを解決する。
+// ソースが存在しない場合などのエラーの File は path であり、位置は volumes の要素である。
+//
 // 返すエラーは、ファイルを読めない場合も含めてすべて *Error である。
 // どれも利用者が指定した compose ファイルか引数の誤りなので、呼び出し側は終了コード 2 で終える（docs/design.md の「終了コード」）。
 func Load(path string, opts LoadOptions) (*Project, error) {
@@ -210,7 +227,7 @@ func Load(path string, opts LoadOptions) (*Project, error) {
 	}
 	var penv *projectEnv
 	var envWarnings []Warning
-	var popts ParseOptions
+	popts := ParseOptions{BakeBinds: opts.BakeBinds}
 	if opts.Interpolate {
 		if penv, envWarnings, err = loadProjectEnv(path, opts); err != nil {
 			return nil, err
@@ -227,6 +244,9 @@ func Load(path string, opts LoadOptions) (*Project, error) {
 	if err := loadEnvFiles(p, path, penv); err != nil {
 		return nil, err
 	}
+	if err := resolveBindSources(p, path, opts.Interpolate); err != nil {
+		return nil, err
+	}
 	return p, nil
 }
 
@@ -241,6 +261,7 @@ func Load(path string, opts LoadOptions) (*Project, error) {
 // false なら展開せず、decoder が読む値に変数の記法があれば checkSyntax で警告する。
 func Parse(data []byte, filename string, opts ParseOptions) (*Project, error) {
 	d := newDecoder(filename, opts.Vars)
+	d.bakeBinds = opts.BakeBinds
 	root, err := d.loadDocument(data)
 	if err != nil {
 		return nil, err
@@ -375,6 +396,8 @@ func (d *decoder) service(name string, n *yaml.Node, p string) (Service, []depen
 			deps, err = d.dependsOn(e.value, kp)
 		case "healthcheck":
 			s.Healthcheck, err = d.healthcheck(e.value, kp)
+		case "volumes":
+			s.Binds, err = d.volumes(e.value, kp)
 		default:
 			d.unsupportedKey(e, kp, serviceHints)
 		}

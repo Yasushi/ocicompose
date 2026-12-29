@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -912,6 +913,7 @@ func TestBuildHelp(t *testing.T) {
 				t.Errorf("終了コードが %d、期待値は %d", code, exitOK)
 			}
 			checkOutput(t, "標準出力", stdout.String(), "ocicompose build")
+			checkOutput(t, "標準出力", stdout.String(), "--bake-binds")
 			checkOutput(t, "標準エラー出力", stderr.String(), "")
 		})
 	}
@@ -1214,6 +1216,221 @@ func TestBuildWarnings(t *testing.T) {
 		}
 		if strings.Contains(stderr, "warning") {
 			t.Errorf("警告のないファイルなのに、標準エラー出力に警告が含まれている: %q", stderr)
+		}
+	})
+}
+
+// bakeCompose は、TestBuildBakeBinds で使う compose ファイルである。
+// db は、ディレクトリ（:ro 付き）とファイルの bind と、名前付きボリュームを持つ。plain は volumes を持たない。
+const bakeCompose = `services:
+  db:
+    image: docker-archive:svc.tar
+    volumes:
+      - ./initdb:/docker-entrypoint-initdb.d:ro
+      - ./my.cnf:/etc/my.cnf
+      - data:/var/lib/mysql
+  plain:
+    image: docker-archive:svc.tar
+`
+
+// writeBakeInputs は、bakeCompose が参照する入力のイメージと bind のソースを dir の下に書き出す。
+// イメージには、焼き込みで隠れる /docker-entrypoint-initdb.d/old.sql と、ファイルを焼き込む先の親の /etc を置く。
+func writeBakeInputs(t *testing.T, dir string) {
+	t.Helper()
+	writeTestImage(t, dir, "svc.tar", linuxAmd64, v1.Config{Cmd: []string{"/bin/svc"}},
+		testLayer(t, testItem{hdr: tar.Header{Typeflag: tar.TypeDir, Name: "etc/", Mode: 0o755}},
+			testFile("docker-entrypoint-initdb.d/old.sql", "old")))
+	writeBakeSource(t, dir, "initdb/01.sql", "create table t (x int);")
+	writeBakeSource(t, dir, "initdb/02.sql", "insert into t values (1);")
+	writeBakeSource(t, dir, "my.cnf", "[mysqld]\n")
+}
+
+// writeBakeSource は、dir の下の rel に中身 body の bind のソースのファイルを書く。
+func writeBakeSource(t *testing.T, dir, rel, body string) {
+	t.Helper()
+	p := filepath.Join(dir, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+		t.Fatalf("bind のソースのディレクトリを作れなかった: %v", err)
+	}
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatalf("bind のソース %s を書き出せなかった: %v", rel, err)
+	}
+}
+
+// layerDigests は、レイヤーのダイジェストを順に返す。
+func layerDigests(t *testing.T, layers []v1.Layer) []v1.Hash {
+	t.Helper()
+	out := make([]v1.Hash, 0, len(layers))
+	for _, l := range layers {
+		d, err := l.Digest()
+		if err != nil {
+			t.Fatalf("レイヤーのダイジェストを求められなかった: %v", err)
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+// TestBuildBakeBinds は、--bake-binds で焼き込みのレイヤーを作ることと、ビルドのログと、--bake-binds なしの警告を確かめる。
+func TestBuildBakeBinds(t *testing.T) {
+	t.Run("--bake-binds", func(t *testing.T) {
+		e := newBuildEnv(t)
+		writeBakeInputs(t, e.src)
+		composePath := writeCompose(t, e.src, bakeCompose)
+		out := filepath.Join(e.out, "image.tar")
+		log := e.mustBuild(t, "-f", composePath, "-t", "example/it:1", "-o", out, "--platform", "linux/amd64", "--bake-binds")
+
+		for _, want := range []string{
+			"build: warning: " + composePath + `:5:9: services.db.volumes[0]: ":ro" is ignored when baking; ` +
+				"the baked files are writable in the container and changes are not written back to the host\n",
+			"build: warning: " + composePath + `:7:9: services.db.volumes[2]: named volume "data" at "/var/lib/mysql" is not supported by ocicompose and is ignored` + "\n",
+			// 項目の数はソースのディレクトリそのものを除いて数え、大きさは通常のファイルの合計である。
+			"service db: baked directory " + filepath.Join(e.src, "initdb") + " into /docker-entrypoint-initdb.d (2 entries, 48 bytes)\n",
+			"service db: baked file " + filepath.Join(e.src, "my.cnf") + " into /etc/my.cnf (9 bytes)\n",
+		} {
+			if !strings.Contains(log, want) {
+				t.Errorf("ビルドのログに %q がない\n%s", want, log)
+			}
+		}
+
+		// レイヤーは、db の平坦化したレイヤー、db の焼き込みのレイヤー、plain の平坦化したレイヤー、制御用のレイヤーの順に並ぶ。
+		// 焼き込む bind のない plain には、焼き込みのレイヤーがない。
+		_, _, layers, _ := loadOutput(t, out)
+		if len(layers) != 4 {
+			t.Fatalf("レイヤーの数が %d、期待値は 4", len(layers))
+		}
+		want := []string{
+			"svc/db/docker-entrypoint-initdb.d/", "svc/db/docker-entrypoint-initdb.d/.wh..wh..opq",
+			"svc/db/docker-entrypoint-initdb.d/01.sql", "svc/db/docker-entrypoint-initdb.d/02.sql", "svc/db/etc/my.cnf",
+		}
+		if got := entryNames(readLayerEntries(t, layers[1])); !reflect.DeepEqual(got, want) {
+			t.Errorf("焼き込みのレイヤーの項目が期待と異なる:\n got: %q\nwant: %q", got, want)
+		}
+		if got := entryNames(readLayerEntries(t, layers[2])); !slices.Contains(got, "svc/plain/") {
+			t.Errorf("3 枚目のレイヤーが plain の平坦化したレイヤーではない: %q", got)
+		}
+	})
+
+	t.Run("--bake-binds なし", func(t *testing.T) {
+		e := newBuildEnv(t)
+		writeBakeInputs(t, e.src)
+		composePath := writeCompose(t, e.src, bakeCompose)
+		out := filepath.Join(e.out, "image.tar")
+		log := e.mustBuild(t, "-f", composePath, "-t", "example/it:1", "-o", out, "--platform", "linux/amd64")
+		for _, want := range []string{
+			"build: warning: " + composePath + `:5:9: services.db.volumes[0]: bind mount of "./initdb" at "/docker-entrypoint-initdb.d" is ignored; ` +
+				"use --bake-binds to copy it into the image at build time\n",
+			"build: warning: " + composePath + `:6:9: services.db.volumes[1]: bind mount of "./my.cnf" at "/etc/my.cnf" is ignored; ` +
+				"use --bake-binds to copy it into the image at build time\n",
+		} {
+			if !strings.Contains(log, want) {
+				t.Errorf("ビルドのログに %q がない\n%s", want, log)
+			}
+		}
+		if strings.Contains(log, "baked") {
+			t.Errorf("--bake-binds なしで焼き込んだ行がある\n%s", log)
+		}
+		if _, _, layers, _ := loadOutput(t, out); len(layers) != 3 {
+			t.Errorf("レイヤーの数が %d、期待値は 3（焼き込みのレイヤーがない）", len(layers))
+		}
+	})
+
+	// 同じ入力からは同じダイジェストの統合イメージができる。
+	// ソースの中身を変えると、焼き込みのレイヤーのダイジェストだけが変わり、平坦化したレイヤーのダイジェストは変わらない。
+	t.Run("再現性", func(t *testing.T) {
+		e := newBuildEnv(t)
+		writeBakeInputs(t, e.src)
+		composePath := writeCompose(t, e.src, bakeCompose)
+		build := func(file string) (v1.Hash, []v1.Hash) {
+			t.Helper()
+			out := filepath.Join(e.out, file)
+			e.mustBuild(t, "-f", composePath, "-t", "example/it:1", "-o", out, "--platform", "linux/amd64", "--bake-binds")
+			img, _, layers, _ := loadOutput(t, out)
+			d, err := img.Digest()
+			if err != nil {
+				t.Fatalf("%s のダイジェストを求められなかった: %v", file, err)
+			}
+			return d, layerDigests(t, layers)
+		}
+		first, firstLayers := build("first.tar")
+		second, _ := build("second.tar")
+		if first != second {
+			t.Errorf("同じ入力からビルドした統合イメージのダイジェストが一致しない: %s と %s", first, second)
+		}
+
+		writeBakeSource(t, e.src, "initdb/02.sql", "insert into t values (2);")
+		_, changedLayers := build("changed.tar")
+		if firstLayers[0] != changedLayers[0] {
+			t.Errorf("ソースを変えたら db の平坦化したレイヤーのダイジェストが変わった: %s と %s", firstLayers[0], changedLayers[0])
+		}
+		if firstLayers[1] == changedLayers[1] {
+			t.Errorf("ソースを変えても焼き込みのレイヤーのダイジェストが変わらない: %s", firstLayers[1])
+		}
+	})
+}
+
+// TestBuildBakeBindsErrors は、--bake-binds の失敗の終了コードとメッセージを確かめる。
+// 存在しないソースと --strict での警告は compose ファイルの誤りとして終了コード 2 で、イメージを取得する前に止まる。
+// イメージとの衝突は、イメージを平坦化したあとに分かるので終了コード 1 である。
+func TestBuildBakeBindsErrors(t *testing.T) {
+	t.Run("存在しないソース", func(t *testing.T) {
+		e := newBuildEnv(t)
+		writeTestImage(t, e.src, "svc.tar", linuxAmd64, v1.Config{Cmd: []string{"/bin/svc"}})
+		composePath := writeCompose(t, e.src, "services:\n  db:\n    image: docker-archive:svc.tar\n    volumes: [./missing:/d]\n")
+		code, _, stderr := e.runBuildCmd(t, "-f", composePath, "-t", "example/it:1", "-o", filepath.Join(e.out, "image.tar"),
+			"--platform", "linux/amd64", "--bake-binds")
+		if code != exitUsage {
+			t.Errorf("終了コードが %d、期待値は %d。標準エラー出力: %s", code, exitUsage, stderr)
+		}
+		checkOutput(t, "標準エラー出力", stderr, composePath+":4:15: services.db.volumes[0]: bind source "+filepath.Join(e.src, "missing")+" does not exist")
+		if strings.Contains(stderr, "fetching") {
+			t.Errorf("イメージを取得する前に止まっていない: %q", stderr)
+		}
+	})
+
+	// ソケットを含むソースの警告は、--strict ではエラーになり、イメージを取得する前に止まる。
+	t.Run("--strict でソケットを含むソース", func(t *testing.T) {
+		e := newBuildEnv(t)
+		writeTestImage(t, e.src, "svc.tar", linuxAmd64, v1.Config{Cmd: []string{"/bin/svc"}})
+		// ソケットのパスは macOS の上限（104 バイト）を超えないように、/tmp の下の短いパスに作る。
+		src, err := os.MkdirTemp("/tmp", "ocb")
+		if err != nil {
+			t.Fatalf("一時ディレクトリを作れなかった: %v", err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(src) })
+		ln, err := net.Listen("unix", filepath.Join(src, "s.sock"))
+		if err != nil {
+			t.Fatalf("ソケットを作れなかった: %v", err)
+		}
+		t.Cleanup(func() { _ = ln.Close() })
+		composePath := writeCompose(t, e.src, "services:\n  db:\n    image: docker-archive:svc.tar\n    volumes: ['"+src+":/d']\n")
+		code, _, stderr := e.runBuildCmd(t, "-f", composePath, "-t", "example/it:1", "-o", filepath.Join(e.out, "image.tar"),
+			"--platform", "linux/amd64", "--bake-binds", "--strict")
+		if code != exitUsage {
+			t.Errorf("終了コードが %d、期待値は %d。標準エラー出力: %s", code, exitUsage, stderr)
+		}
+		checkOutput(t, "標準エラー出力", stderr, "build: "+composePath+":4:15: services.db.volumes[0]: s.sock in bind source "+src+
+			" is a socket and is not baked; sockets, named pipes and devices cannot be copied into an image")
+		checkOutput(t, "標準エラー出力", stderr, "build: the compose file has 1 warning(s), which are errors with --strict")
+		if strings.Contains(stderr, "fetching") {
+			t.Errorf("イメージを取得する前に止まっていない: %q", stderr)
+		}
+	})
+
+	t.Run("イメージとの衝突", func(t *testing.T) {
+		e := newBuildEnv(t)
+		writeTestImage(t, e.src, "svc.tar", linuxAmd64, v1.Config{Cmd: []string{"/bin/svc"}},
+			testLayer(t, testItem{hdr: tar.Header{Typeflag: tar.TypeDir, Name: "etc/", Mode: 0o755}}))
+		writeBakeSource(t, e.src, "my.cnf", "x")
+		composePath := writeCompose(t, e.src, "services:\n  db:\n    image: docker-archive:svc.tar\n    volumes: [./my.cnf:/etc]\n")
+		code, _, stderr := e.runBuildCmd(t, "-f", composePath, "-t", "example/it:1", "-o", filepath.Join(e.out, "image.tar"),
+			"--platform", "linux/amd64", "--bake-binds")
+		if code != exitFailure {
+			t.Errorf("終了コードが %d、期待値は %d。標準エラー出力: %s", code, exitFailure, stderr)
+		}
+		checkOutput(t, "標準エラー出力", stderr, "build: service db: cannot bake file "+filepath.Join(e.src, "my.cnf")+" into /etc: the target is a directory")
+		if entries, err := os.ReadDir(e.out); err != nil || len(entries) != 0 {
+			t.Errorf("失敗したのに、書き出し先のディレクトリに %d 個の項目が残っている（%v）", len(entries), err)
 		}
 	})
 }

@@ -39,7 +39,7 @@ const envInitBinary = "OCICOMPOSE_INIT_BINARY"
 
 // buildUsage は build サブコマンドの使い方である。
 const buildUsage = `Usage:
-  ocicompose build [-f compose.yml] -t <tag> (--load | -o <file.tar>) [--platform linux/<arch>] [--interpolate] [--env-file <path>]... [--strict]
+  ocicompose build [-f compose.yml] -t <tag> (--load | -o <file.tar>) [--platform linux/<arch>] [--interpolate] [--env-file <path>]... [--bake-binds] [--strict]
 
 Options:
   -f <file>             compose file (default "compose.yml")
@@ -51,6 +51,7 @@ Options:
                         the expanded values are written into the integrated image
   --env-file <path>     read variables for --interpolate from this file instead of the .env next to the compose file;
                         can be repeated, and later files take precedence; requires --interpolate
+  --bake-binds          copy the host files and directories of bind mounts into the image
   --strict              fail if the compose file has warnings, such as keys that ocicompose does not support
 
 Environment:
@@ -76,6 +77,8 @@ type buildOptions struct {
 	// envFiles は、--env-file で指定したファイルのパスである。指定した順に並ぶ。
 	// interpolate が false なら空である（parseBuildArgs が検査する）。
 	envFiles []string
+	// bakeBinds が true なら、ホストのファイルやディレクトリを bind する volumes を焼き込む。
+	bakeBinds bool
 }
 
 // errHelp は、-h か --help で使い方の表示を求められたことを示す。
@@ -95,6 +98,7 @@ func parseBuildArgs(args []string) (*buildOptions, error) {
 	platform := fs.String("platform", "linux/"+runtime.GOARCH, "")
 	strict := fs.Bool("strict", false, "")
 	interpolate := fs.Bool("interpolate", false, "")
+	bakeBinds := fs.Bool("bake-binds", false, "")
 	// --env-file は複数回指定でき、指定した順に読む。
 	var envFiles []string
 	fs.Func("env-file", "", func(v string) error {
@@ -134,7 +138,7 @@ func parseBuildArgs(args []string) (*buildOptions, error) {
 	}
 	return &buildOptions{
 		file: *file, tag: t, load: *load, output: *output, platform: p, strict: *strict,
-		interpolate: *interpolate, envFiles: envFiles,
+		interpolate: *interpolate, envFiles: envFiles, bakeBinds: *bakeBinds,
 	}, nil
 }
 
@@ -221,7 +225,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 // --interpolate では、展開に使った変数の名前を、警告のあとに interpolated variables: の 1 行で log に書く。値は書かない。
 // 作業ディレクトリは、成功、失敗、中断のどの場合も、戻る前に消す。
 func build(ctx context.Context, opts *buildOptions, log io.Writer) (err error) {
-	loadOpts := compose.LoadOptions{Interpolate: opts.interpolate, EnvFiles: opts.envFiles}
+	loadOpts := compose.LoadOptions{Interpolate: opts.interpolate, EnvFiles: opts.envFiles, BakeBinds: opts.bakeBinds}
 	if opts.interpolate {
 		loadOpts.Environ = os.Environ()
 	}
@@ -229,9 +233,14 @@ func build(ctx context.Context, opts *buildOptions, log io.Writer) (err error) {
 	if err != nil {
 		return usageError{err}
 	}
+	// bind のソースは、警告を処理する前に走査する。走査で見つけたソケットなどの警告も、--strict でイメージの取得の前に止めるためである。
+	bakes, bakeWarnings, err := scanBinds(project, opts.file)
+	if err != nil {
+		return err
+	}
 	// 警告は、イメージ内用バイナリを読む前とイメージを取得する前に処理する。
 	// --strict で止める場合に、取得と平坦化の時間を無駄にしないためである。
-	if err = reportWarnings(project.Warnings, opts.strict, log); err != nil {
+	if err = reportWarnings(append(slices.Clone(project.Warnings), bakeWarnings...), opts.strict, log); err != nil {
 		return usageError{err}
 	}
 	// 展開した値は統合イメージに平文で残るので、何を焼き込んだかを利用者が確かめられるように、変数の名前を出す。
@@ -282,7 +291,7 @@ func build(ctx context.Context, opts *buildOptions, log io.Writer) (err error) {
 		}
 	}
 
-	s, assembled, err := servicesOf(ctx, project, images, workDir)
+	s, assembled, err := servicesOf(ctx, project, images, bakes, workDir, log)
 	if err != nil {
 		return err
 	}
@@ -329,8 +338,10 @@ func build(ctx context.Context, opts *buildOptions, log io.Writer) (err error) {
 
 // servicesOf は、各サービスのイメージを平坦化し、起動設定と統合イメージに入れるサービスの一覧を作る。
 // images は project.Services と同じ順に並べたサービスのイメージである。
+// bakes は、サービス名から、そのサービスに焼き込む bind への対応である（scanBinds の結果）。
+// 焼き込む bind があるサービスは、平坦化したレイヤーの上に焼き込みのレイヤーを作り、焼き込んだ bind ごとに 1 行を log に書く。
 // 返す Spec の Runner は設定しないので、呼び出し側が設定する。
-func servicesOf(ctx context.Context, project *compose.Project, images []v1.Image, workDir string) (*spec.Spec, []image.AssembledService, error) {
+func servicesOf(ctx context.Context, project *compose.Project, images []v1.Image, bakes map[string][]bakeBind, workDir string, log io.Writer) (*spec.Spec, []image.AssembledService, error) {
 	s := &spec.Spec{SchemaVersion: spec.SchemaVersion, Services: make([]spec.Service, 0, len(project.Services))}
 	assembled := make([]image.AssembledService, 0, len(project.Services))
 	for i := range project.Services {
@@ -343,18 +354,112 @@ func servicesOf(ctx context.Context, project *compose.Project, images []v1.Image
 		if err != nil {
 			return nil, nil, err
 		}
-		// Flatten は ctx を受け取らないので、サービスごとに中断を確かめる。
+		// Flatten と BakeLayer は ctx を受け取らないので、サービスごとに中断を確かめる。
 		if err = ctx.Err(); err != nil {
 			return nil, nil, err
 		}
-		layer, err := image.Flatten(images[i], strings.TrimPrefix(ss.Root, "/"), workDir)
+		prefix := strings.TrimPrefix(ss.Root, "/")
+		layer, err := image.Flatten(images[i], prefix, workDir)
 		if err != nil {
 			return nil, nil, fmt.Errorf("service %s: %w", svc.Name, err)
 		}
+		as := image.AssembledService{Name: svc.Name, Image: images[i], Layer: layer, RuntimeEnv: ss.RuntimeEnv}
+		if bs := bakes[svc.Name]; len(bs) > 0 {
+			in := make([]image.Bake, 0, len(bs))
+			for _, b := range bs {
+				in = append(in, image.Bake{Target: b.bind.Target, Source: b.source})
+			}
+			var resolved []string
+			if as.Bake, resolved, err = image.BakeLayer(layer, prefix, in, workDir); err != nil {
+				return nil, nil, fmt.Errorf("service %s: %w", svc.Name, err)
+			}
+			reportBaked(svc.Name, bs, resolved, log)
+		}
 		s.Services = append(s.Services, ss)
-		assembled = append(assembled, image.AssembledService{Name: svc.Name, Image: images[i], Layer: layer, RuntimeEnv: ss.RuntimeEnv})
+		assembled = append(assembled, as)
 	}
 	return s, assembled, nil
+}
+
+// bakeBind は、焼き込む 1 つの bind と、そのソースを走査した結果である。
+type bakeBind struct {
+	bind   compose.Bind
+	source *image.BindSource
+}
+
+// bindSpecialHint は、イメージに複製できない種類の項目の警告に添える理由である。
+const bindSpecialHint = "sockets, named pipes and devices cannot be copied into an image"
+
+// scanBinds は、project の各サービスの Binds のソースを image.ScanBindSource で走査し、サービス名から焼き込む bind への対応を返す。
+// composePath は compose ファイルのパスであり、警告の File に使う。
+//
+// 次の項目は焼き込まずに警告する。警告は compose.Warning として、サービス名の昇順、Binds の順、走査の順に並べて返す。
+//   - ソースそのものが、通常のファイルでもディレクトリでもない（/var/run/docker.sock など）。その bind を焼き込まない。
+//   - ディレクトリのソースの中の、通常のファイル、ディレクトリ、シンボリックリンクのどれでもない項目。
+//
+// 走査の失敗は、service <名前>: read bind source <パス>: <原因> のエラーにする。
+// ソースのパスは compose.Load で確かめ終えており、失敗の原因はホストのファイルの状態にあるので、usageError で包まない（終了コード 1）。
+func scanBinds(project *compose.Project, composePath string) (map[string][]bakeBind, []compose.Warning, error) {
+	bakes := map[string][]bakeBind{}
+	var warnings []compose.Warning
+	for i := range project.Services {
+		svc := &project.Services[i]
+		for _, b := range svc.Binds {
+			src, err := image.ScanBindSource(b.HostPath)
+			if err != nil {
+				return nil, nil, fmt.Errorf("service %s: read bind source %s: %w", svc.Name, b.HostPath, err)
+			}
+			warn := func(format string, args ...any) {
+				warnings = append(warnings, compose.Warning{
+					File: composePath, Line: b.Line, Column: b.Column, Path: b.KeyPath, Reason: fmt.Sprintf(format, args...),
+				})
+			}
+			if src.Special != "" {
+				warn("bind source %s is a %s and the bind is ignored; %s", b.HostPath, src.Special, bindSpecialHint)
+				continue
+			}
+			for _, e := range src.Skipped {
+				warn("%s in bind source %s is a %s and is not baked; %s", e.Path, b.HostPath, e.Special, bindSpecialHint)
+			}
+			bakes[svc.Name] = append(bakes[svc.Name], bakeBind{bind: b, source: src})
+		}
+	}
+	return bakes, warnings, nil
+}
+
+// reportBaked は、サービス name に焼き込んだ bind ごとに 1 行を log に書く。
+// ホストの認証情報なども焼き込まれうるので、何を焼き込んだかを利用者が確かめられるようにするためである（docs/design.md の「bind の焼き込み」）。
+//
+// ターゲットは compose ファイルに書いたもの（path.Clean したもの）であり、シンボリックリンクを解決したパスが異なる場合だけ -> <解決したパス> を添える。
+// ディレクトリの項目の数（ソースのディレクトリそのものを除く）と大きさの合計は、走査した結果から、焼き込まない項目を除いて数える。
+// あとの bind に一部を置き換えられた場合も、ソースの値のまま書く。
+// resolved は bs と同じ順に並べた解決したターゲットである。
+func reportBaked(name string, bs []bakeBind, resolved []string, log io.Writer) {
+	for i, b := range bs {
+		target := b.bind.Target
+		if resolved[i] != target {
+			target += " -> " + resolved[i]
+		}
+		if b.source.Dir {
+			fmt.Fprintf(log, "service %s: baked directory %s into %s (%s, %s)\n",
+				name, b.bind.HostPath, target, plural(len(b.source.Entries), "entry", "entries"), plural64(b.source.Size, "byte", "bytes"))
+			continue
+		}
+		fmt.Fprintf(log, "service %s: baked file %s into %s (%s)\n", name, b.bind.HostPath, target, plural64(b.source.Size, "byte", "bytes"))
+	}
+}
+
+// plural は、n と、n が 1 なら one を、それ以外なら many をつないだ文字列を返す。
+func plural(n int, one, many string) string {
+	return plural64(int64(n), one, many)
+}
+
+// plural64 は、plural の int64 版である。
+func plural64(n int64, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, many)
 }
 
 // reportRuntimeEnv は、値なしの変数を持つサービスごとに、起動時のコンテナの環境変数から値を取る変数の名前を log に 1 行で書く。

@@ -36,6 +36,8 @@ type AssembledService struct {
 	Image v1.Image
 	// Layer は、Image を Flatten で svc/<サービス名> の下に平坦化したレイヤーである。
 	Layer v1.Layer
+	// Bake は、BakeLayer で作った焼き込みのレイヤーである。nil なら焼き込みのレイヤーはない。
+	Bake v1.Layer
 	// RuntimeEnv は、起動時のコンテナの環境変数から値を取る変数の名前である（spec.Service の RuntimeEnv と同じ値）。
 	// 空でなければ、ラベル LabelRuntimeEnvPrefix<サービス名> を付ける。
 	RuntimeEnv []string
@@ -59,7 +61,9 @@ type Assembly struct {
 
 // Assemble は統合イメージを組み立てる。
 //
-// レイヤーは、下から runner イメージのレイヤー、サービスのレイヤー（a.Services の順）、制御用のレイヤーの順に重ねる。
+// レイヤーは、下から runner イメージのレイヤー、サービスごとのレイヤー（a.Services の順）、制御用のレイヤーの順に重ねる。
+// サービスごとのレイヤーは、平坦化したレイヤーと、その直後に焼き込みのレイヤー（Bake が nil でなければ）である。
+// 焼き込みのレイヤーを平坦化したレイヤーと分けるのは、ホストのファイルを変えても、平坦化したレイヤーのダイジェストが変わらないようにするためである。
 // 制御用のレイヤーには、spec.Dir のディレクトリ、イメージ内用バイナリ（spec.BinPath）、起動設定（spec.SpecPath）を置く。
 //
 // イメージの設定は、runner イメージの設定を複製して次のとおりに変える。それ以外の項目（Env、WorkingDir など）は runner イメージのものを残す。
@@ -86,10 +90,13 @@ func Assemble(a *Assembly) (v1.Image, error) {
 		return nil, fmt.Errorf("assemble: %w", err)
 	}
 
-	layers := make([]v1.Layer, 0, len(a.Services)+1)
+	layers := make([]v1.Layer, 0, 2*len(a.Services)+1)
 	names := make([]string, 0, len(a.Services))
 	for _, s := range a.Services {
 		layers = append(layers, s.Layer)
+		if s.Bake != nil {
+			layers = append(layers, s.Bake)
+		}
 		names = append(names, s.Name)
 	}
 	layers = append(layers, control)

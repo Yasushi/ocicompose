@@ -135,8 +135,17 @@ func command(t *testing.T, name string, args ...string) result {
 // 統合イメージは、テストの終了時に消す。
 func buildImage(t *testing.T, composeFile, name string) string {
 	t.Helper()
+	tag, _ := buildImageWithLog(t, composeFile, name)
+	return tag
+}
+
+// buildImageWithLog は、buildImage と同じく統合イメージを作り、そのタグと、build の実行結果（ビルドのログは標準エラー出力）を返す。
+// extraArgs は、build に加えるオプションである。
+func buildImageWithLog(t *testing.T, composeFile, name string, extraArgs ...string) (string, result) {
+	t.Helper()
 	tag := fmt.Sprintf("ocicompose-e2e/%s:%s", name, nameSuffix)
-	r := command(t, ocicomposeBin, "build", "-f", composeFile, "-t", tag, "--load")
+	args := append([]string{"build", "-f", composeFile, "-t", tag, "--load"}, extraArgs...)
+	r := command(t, ocicomposeBin, args...)
 	t.Cleanup(func() {
 		// テストの成否によらず消す。失敗しても後続のテストには影響しないので、ログに残すだけにする。
 		if out, err := cleanupDocker("image", "rm", "-f", tag); err != nil {
@@ -147,7 +156,7 @@ func buildImage(t *testing.T, composeFile, name string) string {
 		t.Fatalf("統合イメージ %s を作れなかった\n%s", tag, r)
 	}
 	t.Logf("統合イメージ %s を作った", tag)
-	return tag
+	return tag, r
 }
 
 // runContainer は、統合イメージを docker run --rm で起動し、テストコマンドの終了まで待って結果を返す。

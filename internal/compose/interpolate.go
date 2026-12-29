@@ -278,6 +278,7 @@ func (d *decoder) checkSyntax(n *yaml.Node, p string) {
 		return
 	}
 	d.syntaxChecked[r] = true
+	d.syntaxMarks = append(d.syntaxMarks, r)
 	if s := firstSyntax(r.Value); s != "" {
 		d.warnf(n, p, "%s", syntaxWarning(s))
 	}
