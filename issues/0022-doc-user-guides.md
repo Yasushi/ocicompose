@@ -6,7 +6,7 @@
 - Model: Opus 5.5
 - Branch: feature/doc-user-guides
 - Polished: 2026-12-27
-- Refreshed: 2026-12-28
+- Refreshed: 2026-12-29
 
 ## 前提となる issue
 
@@ -18,7 +18,7 @@
 - `0014`（完了 2026-11-30）: docs/compose.md に書く `healthcheck.retries` の扱いを確定させるため。
 - `0015`（完了 2026-12-04）: docs/compose.md と docs/run.md に書く値なしの `environment` の扱いを確定させるため。
 - `0016`（完了 2026-12-28）: docs/compose.md に書く `--interpolate` と `--env-file` を確定させるため。
-- `0017`（open）: docs/compose.md に書く `--bake-binds` を確定させるため。
+- `0017`（完了 2026-12-29）: docs/compose.md に書く `--bake-binds` を確定させるため。
 - `0018`（open）: docs/compose.md に書く `--pull` と、ローカルの Docker から先に探す動作を確定させるため。
 - `0019`（open）: docs/runner.md に書く `OCICOMPOSE_USER` を確定させるため。
 - `0020`（open）: docs/runner.md に書く runner イメージの検査のエラーと警告を確定させるため。
@@ -72,8 +72,8 @@ examples：
 
 実装（2026-12-20 時点）：
 
-- `cmd/ocicompose/build.go` の `buildUsage` が示す `build` のオプションは、`-f`、`-t`、`--load`、`-o`、`--platform`、`--interpolate`、`--env-file`、`--strict` である（`--interpolate` と `--env-file` は 0016 で加えた）。`--pull`（0018）、`--bake-binds`（0017）、`--no-bake-env`（0027）は未実装である。`buildUsage` は、オプションとは別の `Environment:` の欄に、環境変数 `OCICOMPOSE_INIT_BINARY`（埋め込んだイメージ内用バイナリの代わりに使うファイル）を表示する。イメージ内用バイナリを埋め込まずにビルドした ocicompose で `build` を実行すると、`loadInitBinary` のエラーも、`make build` でビルドするか `OCICOMPOSE_INIT_BINARY` を設定するよう案内する。docs/design.md の「ホスト用 CLI」と `envInitBinary` のコメントは、この変数を開発者向けの「隠しオプション」と呼んでいるが、使い方の表示から隠れてはいない。
-- `internal/compose/compose.go` は、未対応のキーを警告して無視し、`version`、`ports`、`networks`、`build` の警告には代わりの方法か削除してよいことを添える。たとえば `ports` には `the integrated image inherits EXPOSE from each image, so publish ports with "docker run -P" or "-p"` を添える。`profiles` も警告して無視するので、`profiles` を書いたサービスも統合イメージに入る。
+- `cmd/ocicompose/build.go` の `buildUsage` が示す `build` のオプションは、`-f`、`-t`、`--load`、`-o`、`--platform`、`--interpolate`、`--env-file`、`--bake-binds`、`--strict` である（`--interpolate` と `--env-file` は 0016 で、`--bake-binds` は 0017 で加えた）。`--pull`（0018）、`--no-bake-env`（0027）は未実装である。`buildUsage` は、オプションとは別の `Environment:` の欄に、環境変数 `OCICOMPOSE_INIT_BINARY`（埋め込んだイメージ内用バイナリの代わりに使うファイル）を表示する。イメージ内用バイナリを埋め込まずにビルドした ocicompose で `build` を実行すると、`loadInitBinary` のエラーも、`make build` でビルドするか `OCICOMPOSE_INIT_BINARY` を設定するよう案内する。docs/design.md の「ホスト用 CLI」と `envInitBinary` のコメントは、この変数を開発者向けの「隠しオプション」と呼んでいるが、使い方の表示から隠れてはいない。
+- `internal/compose/compose.go` は、未対応のキーを警告して無視し、`version`、`ports`、`networks`、`build` の警告には代わりの方法か削除してよいことを添える。たとえば `ports` には `the integrated image inherits EXPOSE from each image, so publish ports with "docker run -P" or "-p"` を添える。`volumes` は要素ごとに警告し、`--bake-binds` なしの bind には `--bake-binds` を案内する（`internal/compose/volumes.go`）。`profiles` も警告して無視するので、`profiles` を書いたサービスも統合イメージに入る。
 - `cmd/ocicompose-init/main.go` の `usage` は、`init`、`wait`、`run`、`exec`、`version` を示し、`exec` に `debug only; do not use for test commands` と添えている。
 - `OCICOMPOSE_USER`（0019）と runner イメージの検査（0020）は未実装である。
 - `internal/supervisor/supervisor_linux.go` の `prepare` は、起動のたびに `/run/ocicompose/ready` を消し、`writeServiceEnvs` が `/run/ocicompose/env/` を作り直す。どちらも、`docker commit` で焼き込んだイメージに前回の実行のファイルが残っている場合に備えたものである。
