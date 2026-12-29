@@ -133,7 +133,7 @@ docs/design.md の「リポジトリの構成」にあるほかのパッケー�
 | `examples/mysql-redis/` | 公式の mysql と redis を使う結合テストの例。E2E テストの入力を兼ねる |
 | `e2e/` | E2E テスト。ビルドタグ `e2e` を付けたファイルにだけテストを置く。`e2e/testdata/` に、権限を落とした結果を出力する `check.sh` と、代替モード（`fallback/`）、停止の処理（`stop/`、`stop-kill/`）、unhealthy による終了（`unhealthy/`）、起動時の環境変数（`runtime-env/`）、bind の焼き込み（`bake-binds/`）の確認に使う compose ファイルと入力を置く |
 | `docs/` | 設計書などの文書 |
-| `issues/` | issue の Markdown ファイル。運用は issues-workflow スキルに従う |
+| `issues/` | issue の Markdown ファイル。運用は issues-workflow-pr スキルに従う |
 
 `internal/version` は docs/design.md の構成にないパッケージである。
 ホスト用 CLI とイメージ内用バイナリの両方が同じバージョン文字列を使うため、共有のパッケージとして設けた。
@@ -163,5 +163,6 @@ docs/design.md の「リポジトリの構成」にあるほかのパッケー�
 ## ブランチと issue
 
 統合ブランチは `main` であり、`develop` ブランチは作らない。
-issues-workflow スキルの規約は統合ブランチを `develop` と想定しているので、このリポジトリでは `main` と読み替える。
-issue の起票、polish、refresh、pending 化などは `main` 上で行い、実装は `feature/*` ブランチで行う。
+issue の運用は issues-workflow-pr スキルの規約に従い、`main` への変更は `issues/` だけの変更も含めてすべて PR で行う。
+実装は issue の `Branch:` に書いた `feature/*` ブランチで行い、1 つの issue を 1 つの PR にして squash merge する。
+起票、polish、refresh、pending 化、マージコミットの追記などの `issues/` だけの変更は、実装とは別の PR にして rebase merge する。
