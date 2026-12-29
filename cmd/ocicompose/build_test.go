@@ -427,6 +427,18 @@ func TestBuildFull(t *testing.T) {
 		}
 	}
 
+	// 取得元は、runner イメージと各サービスについて、取得を始めた行とは別の行に出す。
+	runnerRef := "docker-archive:images/runner.tar"
+	wantFetched := []string{"fetched runner image " + runnerRef + " from a docker save archive\n"}
+	for _, svc := range []string{"app", "cache", "db", "web"} {
+		wantFetched = append(wantFetched, "fetched image docker-archive:images/"+svc+".tar for service "+svc+" from a docker save archive\n")
+	}
+	for _, line := range wantFetched {
+		if !strings.Contains(log, line) {
+			t.Errorf("ビルドのログに取得元の行 %q がない\n%s", line, log)
+		}
+	}
+
 	_, cf, layers, s := loadOutput(t, out)
 
 	// レイヤーは、runner イメージの 1 枚、サービスの 4 枚（サービス名の昇順）、制御用の 1 枚の順に重なる。
@@ -921,8 +933,49 @@ func TestBuildHelp(t *testing.T) {
 			}
 			checkOutput(t, "標準出力", stdout.String(), "ocicompose build")
 			checkOutput(t, "標準出力", stdout.String(), "--bake-binds")
+			checkOutput(t, "標準出力", stdout.String(), "--pull missing|always|never")
 			checkOutput(t, "標準エラー出力", stderr.String(), "")
 		})
+	}
+}
+
+// TestParseBuildArgsPull は、--pull の既定値と、値の 2 通りの書き方の解析を確かめる。
+// 未知の値のエラーと終了コードは TestBuildErrors で確かめる。
+func TestParseBuildArgsPull(t *testing.T) {
+	cases := []struct {
+		name string
+		args []string
+		want image.PullPolicy
+	}{
+		{name: "既定", want: image.PullMissing},
+		{name: "空白で区切った値", args: []string{"--pull", "always"}, want: image.PullAlways},
+		{name: "= でつないだ値", args: []string{"--pull=never"}, want: image.PullNever},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			opts, err := parseBuildArgs(append([]string{"-t", "example/it:1", "--load"}, tc.args...))
+			if err != nil {
+				t.Fatalf("引数の解析に失敗した: %v", err)
+			}
+			if opts.pull != tc.want {
+				t.Errorf("--pull の値が %v、期待値は %v", opts.pull, tc.want)
+			}
+		})
+	}
+}
+
+// TestBuildPullNeverArchive は、docker CLI がない環境でも、docker-archive: だけのビルドが --pull never で成功することを確かめる。
+// --pull は接頭辞なしの参照だけに効き、docker-archive: では docker CLI を探さないためである。
+func TestBuildPullNeverArchive(t *testing.T) {
+	e := newBuildEnv(t)
+	t.Setenv("PATH", t.TempDir())
+	writeTestImage(t, e.src, "svc.tar", linuxAmd64, v1.Config{Cmd: []string{"/bin/svc"}},
+		testLayer(t, testFile("bin/svc", "svc")))
+	composePath := writeCompose(t, e.src, "services:\n  only:\n    image: docker-archive:svc.tar\n")
+	log := e.mustBuild(t, "-f", composePath, "-t", "example/it:1", "-o", filepath.Join(e.out, "image.tar"),
+		"--platform", "linux/amd64", "--pull", "never")
+	if strings.Contains(log, "docker command not found") {
+		t.Errorf("docker CLI を使わないビルドのログに、docker CLI が見つからないことが出ている\n%s", log)
 	}
 }
 
@@ -966,6 +1019,12 @@ func TestBuildErrors(t *testing.T) {
 		{name: "--platform が arm64/v8 以外の variant", compose: okCompose,
 			args:     []string{"-t", "example/it:1", "-o", "{out}", "--platform", "linux/amd64/v2"},
 			wantCode: exitUsage, wantStderr: "the only variant accepted is linux/arm64/v8"},
+		{name: "--pull が未知の値", compose: okCompose,
+			args:     []string{"-t", "example/it:1", "-o", "{out}", "--pull", "Always"},
+			wantCode: exitUsage, wantStderr: `invalid --pull value "Always": must be one of missing, always, never`, notStderr: "fetching"},
+		{name: "--pull が空", compose: okCompose,
+			args:     []string{"-t", "example/it:1", "-o", "{out}", "--pull="},
+			wantCode: exitUsage, wantStderr: `invalid --pull value ""`, notStderr: "fetching"},
 		{name: "位置引数", compose: okCompose, args: []string{"-t", "example/it:1", "-o", "{out}", "extra"},
 			wantCode: exitUsage, wantStderr: "unexpected arguments"},
 		{name: "未知のフラグ", compose: okCompose, args: []string{"-t", "example/it:1", "-o", "{out}", "--nope"},

@@ -1,4 +1,4 @@
-// Package image は、compose ファイルに書かれた参照からイメージを取得する処理（Fetcher.Fetch）、
+// Package image は、compose ファイルに書かれた参照からイメージをローカルの Docker、docker save 形式の tar、レジストリのどれかから取得する処理（Fetcher.Fetch）、
 // サービスのイメージを統合イメージの 1 枚のレイヤーに平坦化する処理（Flatten）、
 // runner イメージとサービスのレイヤーから統合イメージを組み立てる処理（Assemble）を提供する。
 //
@@ -9,6 +9,7 @@
 // 作業ディレクトリの作成と削除は呼び出し側が受け持つ。
 //
 // このパッケージは標準出力と標準エラー出力に書かない。失敗はすべてエラーとして返す。
+// イメージの取得元と、docker CLI が見つからなかったことは Fetched で返し、ログは呼び出し側が書く。
 package image
 
 import (
@@ -54,47 +55,63 @@ type Fetcher struct {
 	WorkDir string
 	// BaseDir は docker-archive: の相対パスの起点である。compose ファイルのあるディレクトリを渡す。
 	BaseDir string
+	// Pull は接頭辞なしの参照の取得元の決め方である。docker-daemon: と docker-archive: の参照には効かない。
+	Pull PullPolicy
 }
 
-// Fetch は参照 ref からイメージを取得し、そのプラットフォームが f.Platform と一致することを確かめて返す。
+// Fetch は参照 ref からイメージを取得し、そのプラットフォームが f.Platform と一致することを確かめて、取得元と一緒に返す。
 //
 // ref の書き方は次の 3 種類である。
 //   - docker-daemon:<ref>：docker save で WorkDir の下に書き出した tar から読む。
 //   - docker-archive:<path>：docker save 形式の tar から読む。相対パスは BaseDir を起点に解決する。
-//   - 接頭辞なし：レジストリから取得し、WorkDir の下の tar に書き出してから読む。
+//   - 接頭辞なし：f.Pull に従い、ローカルの Docker かレジストリから取得する。
+//     ローカルの Docker からは docker-daemon: と同じ手順で読む。
+//     レジストリから取得したイメージは、WorkDir の下の tar に書き出してから読む。
+//
+// f.Pull が docker-daemon: と docker-archive: の参照に効かないのは、
+// 参照ごとに接頭辞で明示した取得元のほうが、ビルド全体に効く指定より具体的だからである。
 //
 // docker-daemon: と接頭辞なしの参照から取得したイメージは、読み出すたびに WorkDir の下の tar を開く。
 // そのため、WorkDir は統合イメージを書き出し終えるまで消してはならない。
-func (f *Fetcher) Fetch(ctx context.Context, ref string) (v1.Image, error) {
+func (f *Fetcher) Fetch(ctx context.Context, ref string) (*Fetched, error) {
 	var (
-		img v1.Image
-		err error
+		fetched *Fetched
+		err     error
 	)
 	switch {
 	case strings.HasPrefix(ref, DaemonPrefix):
-		img, err = f.fetchDaemon(ctx, strings.TrimPrefix(ref, DaemonPrefix))
+		fetched, err = f.fetchDaemon(ctx, strings.TrimPrefix(ref, DaemonPrefix))
 	case strings.HasPrefix(ref, ArchivePrefix):
-		img, err = f.fetchArchive(strings.TrimPrefix(ref, ArchivePrefix))
+		fetched, err = f.fetchArchive(strings.TrimPrefix(ref, ArchivePrefix))
 	default:
-		img, err = f.fetchRemote(ctx, ref)
+		fetched, err = f.fetchUnprefixed(ctx, ref)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("fetch image %q: %w", ref, err)
 	}
-	if err = f.checkPlatform(img); err != nil {
+	if err = f.checkPlatform(fetched.Image); err != nil {
 		return nil, fmt.Errorf("fetch image %q: %w", ref, err)
 	}
-	return img, nil
+	return fetched, nil
 }
 
-// fetchDaemon は docker save でローカルの Docker からイメージを WorkDir の下の tar に書き出し、それを読む。
-//
-// docker save に参照を 1 つだけ渡すので、tar にはイメージが 1 つだけ入る。
-// そのため、タグを指定せずに読む。タグで選ぶと、ダイジェストの参照（mysql@sha256:...）を扱えない。
-func (f *Fetcher) fetchDaemon(ctx context.Context, ref string) (v1.Image, error) {
+// fetchDaemon は、docker-daemon: の参照のイメージをローカルの Docker から読む。
+func (f *Fetcher) fetchDaemon(ctx context.Context, ref string) (*Fetched, error) {
 	if ref == "" {
 		return nil, errors.New("empty docker-daemon reference")
 	}
+	img, err := f.dockerSave(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	return &Fetched{Image: img, Source: SourceDocker}, nil
+}
+
+// dockerSave は docker save でローカルの Docker からイメージを WorkDir の下の tar に書き出し、それを読む。
+//
+// docker save に参照を 1 つだけ渡すので、tar にはイメージが 1 つだけ入る。
+// そのため、タグを指定せずに読む。タグで選ぶと、ダイジェストの参照（mysql@sha256:...）を扱えない。
+func (f *Fetcher) dockerSave(ctx context.Context, ref string) (v1.Image, error) {
 	tmpPath, err := f.createTemp("docker-save-*.tar")
 	if err != nil {
 		return nil, err
@@ -149,7 +166,7 @@ func (f *Fetcher) createTemp(pattern string) (string, error) {
 // 相対パスは BaseDir を起点に解決する。
 // docs/design.md の -f の説明にある、compose ファイルに書いた相対パスの起点に揃えるためである。
 // tar に複数のイメージが入っている場合は、tarball.ImageFromPath がエラーを返す。
-func (f *Fetcher) fetchArchive(p string) (v1.Image, error) {
+func (f *Fetcher) fetchArchive(p string) (*Fetched, error) {
 	if p == "" {
 		return nil, errors.New("empty docker-archive path")
 	}
@@ -160,10 +177,10 @@ func (f *Fetcher) fetchArchive(p string) (v1.Image, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read docker archive %s: %w", p, err)
 	}
-	return img, nil
+	return &Fetched{Image: img, Source: SourceArchive}, nil
 }
 
-// fetchRemote はレジストリからイメージを取得し、WorkDir の下の tar に書き出してから読む。
+// fetchRemote はレジストリから参照 r のイメージを取得し、WorkDir の下の tar に書き出してから読む。
 //
 // マルチプラットフォームのイメージからは f.Platform に該当するものを選ぶ。
 // 単一プラットフォームのイメージは、f.Platform と一致しなくてもそのまま返る。
@@ -174,11 +191,7 @@ func (f *Fetcher) fetchArchive(p string) (v1.Image, error) {
 //     平坦化はレイヤーを 2 回読むので、書き出さなければ転送量と Docker Hub の pull の回数が 2 倍になる。
 //   - レイヤーのダイジェストを確かめる。go-containerregistry は、レイヤーを最後まで読んだときにだけダイジェストを比べる。
 //     tar への書き出しはレイヤーを最後まで読むので、manifest と異なる中身のレイヤーをここでエラーにできる。
-func (f *Fetcher) fetchRemote(ctx context.Context, ref string) (v1.Image, error) {
-	r, err := name.ParseReference(ref)
-	if err != nil {
-		return nil, fmt.Errorf("parse reference: %w", err)
-	}
+func (f *Fetcher) fetchRemote(ctx context.Context, r name.Reference) (v1.Image, error) {
 	img, err := remote.Image(r,
 		remote.WithContext(ctx),
 		remote.WithAuthFromKeychain(authn.DefaultKeychain),

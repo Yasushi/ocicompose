@@ -1,0 +1,7 @@
+# --pull の確認に使う compose ファイル。
+# ローカルの Docker を使えない状態で、レジストリから取得できることを確かめる。
+# docker CLI を必要とする docker-daemon: の参照を含めないように、x-ocicompose を書かない。
+services:
+  box:
+    image: busybox
+    command: ["sleep", "3600"]

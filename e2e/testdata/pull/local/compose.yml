@@ -1,0 +1,10 @@
+# --pull の確認に使う compose ファイル。
+# runner イメージとサービスのどちらも、ローカルの Docker にだけあるタグを接頭辞なしで指す。
+# このタグは Docker Hub にないので、ビルドが成功すれば、ローカルの Docker から読んだことになる。
+x-ocicompose:
+  base: ocicompose-e2e/runner-debian:latest
+
+services:
+  app:
+    image: ocicompose-e2e/runner-debian:latest
+    command: ["sleep", "3600"]
