@@ -261,3 +261,39 @@ docs/design.md で決めたのはリポジトリの文書の言語であり、�
 - CHANGELOG.md の `## develop` に、`ADD` として「Apache License 2.0 の LICENSE と、README.md、CONTRIBUTING.md、SECURITY.md、issue のテンプレート（不具合の報告と機能の要望）を追加した」を記載している。
 
 ## 解決方法
+
+設計方針のとおりに、`LICENSE`、`README.md`、`CONTRIBUTING.md`、`SECURITY.md`、`.github/ISSUE_TEMPLATE/` の 3 つのファイルを加え、`CHANGELOG.md`、`CODEBASE.md`、`docs/design.md` を変えた。
+0028 は未完了なので、`bug_report.yml` は `version`、`host`、`runtime`、`docker-version` の 4 つの欄で作った。
+
+### 設計方針で決めていなかった細部
+
+- 2 つのフォームの冒頭の SECURITY.md へのリンクは、GitHub の URL（`main` のファイル）で書いた。フォームは issue の作成画面に表示され、リポジトリの中の相対パスを起点にできないためである。
+- `bug_report.yml` の `what-happened` の説明で、終了コードに加えて再現の手順も求めた。CONTRIBUTING.md が再現の手順を書くよう求めているためである。
+
+### 検証
+
+確かめた項目と結果は次のとおりである。
+
+- LICENSE：SHA-256 が `cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30` と一致した。
+- 相対リンク：README.md、CONTRIBUTING.md、SECURITY.md のリンク先がすべてリポジトリの中にある。
+- issue のテンプレート：3 つのファイルを YAML として読めた。`bug` と `enhancement` のラベルはリポジトリにある。
+- README.md の「使い方」の 3 つのコマンドは、`examples/mysql-redis/README.md` のコマンドと一致した。未実装の機能の記述はない。
+- インストールの手順：新しく clone したディレクトリで `make build` が成功し、`bin/ocicompose version` がコミットの短縮ハッシュを表示した。Go は環境に導入済みの go1.27.5 を使った。
+- 「使い方」の手順 2 と 3：書いたとおりのコマンドで `IT OK` が出て、`docker run` は終了コード 0 で終わった。runner イメージには、手順 1 のものではなく、公式の `mariadb:11.8` に `redis:7` の `redis-cli` を加えた代替のイメージを使った。
+- `--cap-add SYS_ADMIN` を付けずに起動すると、init が `add --cap-add SYS_ADMIN to docker run` を案内した。
+
+実行した環境は次のとおりである。
+
+- ホスト：Linux 6.18（クラウドの VM）、amd64。AppArmor は無効である。
+- コンテナランタイム：Docker Engine。`docker version` の Server の版は 29.10.2 である。
+
+次の 2 つは、実行した環境のネットワーク制限で確かめられなかった。
+手元の環境で確かめるまで、この issue を close しない。
+
+- `mise install` と `mise exec -- make build`。`dl.google.com` と `mise-versions.jdx.dev` に接続できず、ツールを取得できなかった。
+- 「使い方」の手順 1（`examples/runner-debian` の `docker build`）と、そのイメージを使った手順 2 と 3。`deb.debian.org` に接続できず、パッケージを取得できなかった。
+
+### マージ後と公開時の作業
+
+- マージ後に、GitHub の新しい issue の画面で 2 つのテンプレートが表示され、エラーが出ないことを確かめる。
+- 公開時に、GitHub の設定で非公開の脆弱性報告（Private vulnerability reporting）を有効にする。有効にするまで、SECURITY.md と `config.yml` の報告先は使えない。
