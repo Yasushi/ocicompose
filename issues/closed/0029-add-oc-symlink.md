@@ -160,7 +160,8 @@ runner イメージの `/oc` が黙って見えなくなり、テストコマン
 
 macOS でテストを実行した環境は次のとおりである。
 
-- macOS。macOS の版、アーキテクチャ、Docker の種類と版は未確認である。
+- ホスト：macOS 27.3.1、arm64
+- Docker：Docker Desktop 4.103.0、client と server ともに 29.10.2（server は linux/arm64）
 
 `make check` と、置き換えた runner イメージで E2E テストを実行した環境は次のとおりである。
 
