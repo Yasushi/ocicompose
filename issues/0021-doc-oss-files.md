@@ -6,7 +6,7 @@
 - Model: Opus 5.5
 - Branch: feature/doc-oss-files
 - Polished: 2026-12-28
-- Refreshed: 2026-12-28
+- Refreshed: 2026-12-29
 
 ## 関連 issue
 
@@ -14,7 +14,8 @@
 - `0011`（完了 2026-11-22）: 未対応の項目の警告と `--strict`。README.md の「制約と注意」は、この動作を前提にする。
 - `0015`（完了 2026-12-04）: 値なしの変数を起動時の環境変数から渡す。README.md の「制約と注意」で、値を焼き込まない書き方として案内する。
 - `0016`（完了 2026-12-28）: `--interpolate` と `--env-file`。この issue より先に完了したので、README.md は最初から 0016 の動作を前提に書く（「README.md」の節の 7）。0016 は、この issue が先に完了した場合に README.md の変数展開の項目を書き換えるとしていたが、その手順は要らなくなった。
-- `0017`、`0018`、`0019`、`0020`、`0027`（いずれも open）: README.md には書かない未実装の機能を実装する。0017 は `--bake-binds`、0018 は `--pull`、0019 は `OCICOMPOSE_USER`、0020 は runner イメージの検査、0027 は `--no-bake-env` である。完了したときに README.md の記述を変えるかは、それぞれの issue で決める。
+- `0017`（完了 2026-12-29）: `--bake-binds`。この issue の polish のあとに完了した。「README.md」の節は、未実装の機能として README.md に書かないとしている。
+- `0018`、`0019`、`0020`、`0027`（いずれも open）: README.md には書かない未実装の機能を実装する。0018 は `--pull`、0019 は `OCICOMPOSE_USER`、0020 は runner イメージの検査、0027 は `--no-bake-env` である。完了したときに README.md の記述を変えるかは、それぞれの issue で決める。
 - `0028`（open）: 不具合の報告に要る情報を集めて表示するサブコマンド。この issue の派生である。`bug_report.yml` で必須にする欄のうち、機械的に集められるもの（ocicompose のバージョン、ホスト OS とアーキテクチャ、コンテナランタイム、`docker version` の出力）を集める。`version`、`host`、`runtime`、`docker-version` の 4 つの欄は、0028 の `ocicompose info` の出力を貼る 1 つの欄（`environment`）にまとめる（2026-12-28 のユーザーの判断）。両方の issue のうち後に実装するほうがテンプレートに反映する（0028 の「設計方針」の「不具合報告のテンプレート」）。
 - `0022`（open）: 利用者向けの文書（docs/background.md、docs/compose.md、docs/runner.md、docs/run.md）。README.md の「文書」の節にそれらへの案内を加えるのは 0022 である。
 - `0023`（pending）: GitHub Releases での配布。README.md の mise でのインストールの手順と、正式対応する Docker の版の記載は 0023 で加える。
@@ -49,11 +50,11 @@ docs/design.md：
 - 「イメージ内用バイナリ」は、`exec` がデバッグ用の機能であり、テストコマンドに使わせないことを文書に明記するとしている。
 - 「停止」は、Docker Desktop の `default-stop-timeout` が 3 秒の場合に `docker stop -t 10` で猶予を明示する方法を書いている。
 - 「動作環境」は、正式対応する Docker の版を、リリースごとに README と CHANGELOG に記載するとしている。
-- 設計書であり、未実装の機能（`--bake-binds`、`--pull`、`OCICOMPOSE_USER`、runner イメージの検査）も書いている。`--interpolate` と `--env-file` は 0016 で実装した。0027 の `--no-bake-env` は書いていない（0027 が完了するときに「ホスト用 CLI」の書式に加える）。
+- 設計書であり、未実装の機能（`--pull`、`OCICOMPOSE_USER`、runner イメージの検査）も書いている。`--interpolate` と `--env-file` は 0016 で、`--bake-binds` は 0017 で実装した。0027 の `--no-bake-env` は書いていない（0027 が完了するときに「ホスト用 CLI」の書式に加える）。
 
 ホスト用 CLI（`cmd/ocicompose/`）：
 
-- 使い方（`main.go` の `usage`）は `ocicompose build [-f compose.yml] -t <tag> (--load | -o <file.tar>) [--platform linux/<arch>] [--interpolate] [--env-file <path>]... [--strict]` と `ocicompose version` である。
+- 使い方（`main.go` の `usage`）は `ocicompose build [-f compose.yml] -t <tag> (--load | -o <file.tar>) [--platform linux/<arch>] [--interpolate] [--env-file <path>]... [--bake-binds] [--strict]` と `ocicompose version` である。
 - `build -h` は `buildUsage` を標準出力に書いて終了コード 0 で終わる。
 - `internal/image` の `Fetcher.Fetch` は、接頭辞なしの参照を常にレジストリから取得する。ローカルの Docker から先に探す動作（0018）はまだない。
 - `--load` は `docker load` を、`docker-daemon:` の参照は `docker save` を呼ぶ。レジストリからの取得は docker CLI を使わない。
