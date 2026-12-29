@@ -2,7 +2,7 @@
 
 - Priority: Medium
 - Created: 2026-12-27
-- Completed: {YYYY-MM-DD}
+- Completed: 2026-12-29
 - Model: Claude
 - Branch: feature/add-oc-symlink
 - Polished: 2026-12-28
@@ -133,8 +133,7 @@ runner イメージの `/oc` が黙って見えなくなり、テストコマン
 ## 解決方法
 
 設計方針のとおりに実装した。
-テストコマンドから mysql と redis に接続する E2E テスト（`TestMySQLRedis` の「起動と結合テスト」）は、作業した環境では実行できず、未確認である。
-そのため、完了条件の `make e2e` をまだ満たしておらず、issue は open のままにしている。
+`make check` はクラウドのコンテナで、`make e2e` は macOS で成功した。
 
 変更は次のとおりである。
 
@@ -152,12 +151,14 @@ runner イメージの `/oc` が黙って見えなくなり、テストコマン
 ### 検証
 
 - `make check`：成功した（golangci-lint は 0 件）。
-- `make e2e`：未実行である。環境のネットワーク設定が `deb.debian.org` への接続を拒否し、`examples/runner-debian` の `apt-get install` が失敗するためである。
-- 代わりに、`examples/runner-debian/Dockerfile` から `apt-get` の行を除いたリポジトリの写しで、`make build` のホスト用 CLI を使って E2E テストを実行した。この runner イメージには mysql と redis のクライアントがない。
+- `make e2e`：ユーザーが手元の macOS で PR のブランチを実行し、成功した（2026-12-29 のユーザーの報告）。
+- クラウドのコンテナでは `make e2e` を実行できなかった。環境のネットワーク設定が `deb.debian.org` への接続を拒否し、`examples/runner-debian` の `apt-get install` が失敗したためである。`make e2e` を macOS で実行する前に、`examples/runner-debian/Dockerfile` から `apt-get` の行を除いたリポジトリの写しで、`make build` のホスト用 CLI を使って E2E テストを実行した。この runner イメージには mysql と redis のクライアントがない。
   - 成功した：`TestShortPath`、`TestFallback`、`TestRuntimeEnv`、`TestStop`、`TestUnhealthy` と、`TestMySQLRedis` の「起動と結合テスト」以外のサブテスト。
   - 失敗した：`TestMySQLRedis` の「起動と結合テスト」。`it.sh` が `mysql: not found` で終わった。
 
-実行した環境は次のとおりである。
+`make e2e` を実行した環境は macOS である。macOS の版、アーキテクチャ、Docker の種類と版は未確認である。
+
+`make check` と、`apt-get` の行を除いた E2E テストを実行した環境は次のとおりである。
 
 - ホスト：Ubuntu 24.04.5 LTS（クラウドのコンテナ、Linux 6.18）、x86_64
 - Docker：Docker Engine 29.10.2（linux/amd64）
