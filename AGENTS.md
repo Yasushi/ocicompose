@@ -27,4 +27,4 @@
 
 ## issues について
 
-issues を作成・管理するときは issues-workflow スキルを参照すること
+issues の操作には issues-workflow-pr スキルを使い、issues-workflow スキルは使わないこと
