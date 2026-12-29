@@ -1,0 +1,28 @@
+# --bake-binds の確認に使う compose ファイル。
+# db は、公式の mysql の初期化スクリプトのディレクトリを bind する（:ro は焼き込みでは無視して警告する）。
+# probe は、runner イメージの /etc/apt をディレクトリで、/opt/ocicompose/marker.txt をファイルで bind する。
+# /etc/apt は runner-debian にもとの中身があり、opaque whiteout で隠れることを確かめる。/opt/ocicompose はイメージにないので作る。
+# 新しいイメージを取得しないように、ほかの E2E テストで使うイメージだけを使う。
+x-ocicompose:
+  base: docker-daemon:ocicompose-e2e/runner-debian:latest
+
+services:
+  db:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: app
+      MYSQL_USER: app
+      MYSQL_PASSWORD: app
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "--silent"]
+      interval: 1s
+      timeout: 3s
+    volumes:
+      - ./initdb:/docker-entrypoint-initdb.d:ro
+  probe:
+    image: docker-daemon:ocicompose-e2e/runner-debian:latest
+    command: ["sleep", "infinity"]
+    volumes:
+      - ./apt:/etc/apt
+      - ./files/marker.txt:/opt/ocicompose/marker.txt

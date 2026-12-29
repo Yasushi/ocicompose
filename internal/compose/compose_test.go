@@ -107,7 +107,20 @@ func formatService(s Service) string {
 		"working_dir=" + s.WorkingDir,
 		"depends_on=" + formatDeps(s.DependsOn),
 		"healthcheck=" + hc,
+		"binds=" + formatBinds(s.Binds),
 	}, " ")
+}
+
+// formatBinds は、Service.Binds を 1 行に書き出す。nil は "nil" と書き、長さ 0 のスライスと区別する。
+func formatBinds(bs []Bind) string {
+	if bs == nil {
+		return "nil"
+	}
+	out := make([]string, 0, len(bs))
+	for _, b := range bs {
+		out = append(out, b.KeyPath+"="+b.Source+"("+b.HostPath+")->"+b.Target+"@"+strconv.Itoa(b.Line)+":"+strconv.Itoa(b.Column))
+	}
+	return "[" + strings.Join(out, ",") + "]"
 }
 
 // formatArgs は、nil を "nil"、長さ 0 のスライスを "[]" として、2 つを区別して書き出す。
@@ -932,11 +945,13 @@ func TestParseWarnings(t *testing.T) {
 	tests := []struct {
 		name string
 		yaml string
+		// bake は、ParseOptions.BakeBinds に渡す値である。
+		bake bool
 		// want は、期待する警告を並びのとおりに書いたものである。nil は警告がないことを表す。
 		want []string
 	}{
 		{
-			// トップレベルの未対応のキーには、案内を添えない。version だけは案内を添える。
+			// トップレベルの未対応のキーには、案内を添えない。トップレベルの volumes も、未対応のキーとして警告する。version だけは案内を添える。
 			name: "トップレベルの未対応のキー",
 			yaml: "version: \"3.8\"\nname: p\nservices:\n  a:\n    image: x\nvolumes:\n  data: {}\nnetworks: {}\nconfigs: {}\nsecrets: {}\n",
 			want: []string{
@@ -950,18 +965,59 @@ func TestParseWarnings(t *testing.T) {
 			},
 		},
 		{
-			// サービスの networks には案内を添え、restart、tmpfs、profiles、volumes には添えない。
+			// サービスの networks には案内を添え、restart、tmpfs、profiles には添えない。
 			// env_file は対応するキーなので警告しない（Parse はファイルを読まないので、.env がなくてもよい）。
 			name: "サービスの未対応のキー",
 			yaml: "services:\n  a:\n    image: x\n    networks: [n]\n    restart: always\n    tmpfs: /tmp\n" +
-				"    profiles: [p]\n    volumes: [./d:/d]\n    env_file: .env\n",
+				"    profiles: [p]\n    env_file: .env\n",
 			want: []string{
 				`c.yml:4:5: services.a.networks: "networks" is not supported by ocicompose and is ignored; ` +
 					`all services share the network namespace of the container and reach each other by service name`,
 				`c.yml:5:5: services.a.restart: "restart" is not supported by ocicompose and is ignored`,
 				`c.yml:6:5: services.a.tmpfs: "tmpfs" is not supported by ocicompose and is ignored`,
 				`c.yml:7:5: services.a.profiles: "profiles" is not supported by ocicompose and is ignored`,
-				`c.yml:8:5: services.a.volumes: "volumes" is not supported by ocicompose and is ignored`,
+			},
+		},
+		{
+			// volumes は要素ごとに警告する。位置は、短い書式では要素の文字列、長い書式では要素のマップである。
+			// --bake-binds なしの bind は、--bake-binds を案内して無視する。
+			name: "volumes の警告",
+			yaml: "services:\n  a:\n    image: x\n    volumes:\n" +
+				"      - data:/var/lib/data\n" +
+				"      - /anon\n" +
+				"      - type: tmpfs\n        target: /run/t\n" +
+				"      - ./initdb:/docker-entrypoint-initdb.d:ro\n" +
+				"      - type: bind\n        source: ./my.cnf\n        target: /etc/my.cnf\n",
+			want: []string{
+				`c.yml:5:9: services.a.volumes[0]: named volume "data" at "/var/lib/data" is not supported by ocicompose and is ignored`,
+				`c.yml:6:9: services.a.volumes[1]: anonymous volume at "/anon" is not supported by ocicompose and is ignored`,
+				`c.yml:7:9: services.a.volumes[2]: volume of type "tmpfs" at "/run/t" is not supported by ocicompose and is ignored`,
+				`c.yml:9:9: services.a.volumes[3]: bind mount of "./initdb" at "/docker-entrypoint-initdb.d" is ignored; ` +
+					`use --bake-binds to copy it into the image at build time`,
+				`c.yml:10:9: services.a.volumes[4]: bind mount of "./my.cnf" at "/etc/my.cnf" is ignored; ` +
+					`use --bake-binds to copy it into the image at build time`,
+			},
+		},
+		{
+			// --bake-binds では、焼き込む bind の :ro、read_only: true、未知の指定を警告する。
+			// rw、z、cached は焼き込みに意味を持たないので警告しない。
+			// /proc の下と /etc/hosts へのターゲットは、init が起動時に隠すか作り直すので、警告して無視する。
+			name: "volumes の警告（--bake-binds）",
+			bake: true,
+			yaml: "services:\n  a:\n    image: x\n    volumes:\n" +
+				"      - ./initdb:/docker-entrypoint-initdb.d:ro\n" +
+				"      - type: bind\n        source: ./my.cnf\n        target: /etc/my.cnf\n        read_only: true\n" +
+				"      - ./x:/x:rw,z,cached,bogus\n" +
+				"      - ./p:/proc/x\n" +
+				"      - ./h:/etc/hosts:ro\n",
+			want: []string{
+				`c.yml:5:9: services.a.volumes[0]: ":ro" is ignored when baking; ` +
+					`the baked files are writable in the container and changes are not written back to the host`,
+				`c.yml:9:9: services.a.volumes[1].read_only: "read_only" is ignored when baking; ` +
+					`the baked files are writable in the container and changes are not written back to the host`,
+				`c.yml:10:9: services.a.volumes[2]: unknown volume option "bogus" is ignored`,
+				`c.yml:11:9: services.a.volumes[3]: bind target "/proc/x" is under "/proc", which ocicompose mounts at startup, so the bind is ignored`,
+				`c.yml:12:9: services.a.volumes[4]: bind target "/etc/hosts" is rewritten by ocicompose at startup, so the bind is ignored`,
 			},
 		},
 		{
@@ -1019,7 +1075,7 @@ func TestParseWarnings(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			p, err := Parse([]byte(tt.yaml), "c.yml", ParseOptions{})
+			p, err := Parse([]byte(tt.yaml), "c.yml", ParseOptions{BakeBinds: tt.bake})
 			if err != nil {
 				t.Fatalf("解析に失敗した: %v", err)
 			}

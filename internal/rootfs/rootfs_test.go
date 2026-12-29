@@ -199,6 +199,88 @@ func TestResolveNotExist(t *testing.T) {
 	}
 }
 
+// mapLookup は、links と files で表したファイルシステムを引く、ResolveFunc の探索関数を返す。
+// links はシンボリックリンクのパスからリンク先への対応、files はシンボリックリンクではない項目のパスの集合である。
+// どちらにもないパスには、fs.ErrNotExist を包んだエラーを返す。
+func mapLookup(links map[string]string, files map[string]bool) func(string) (string, bool, error) {
+	return func(q string) (string, bool, error) {
+		if target, ok := links[q]; ok {
+			return target, true, nil
+		}
+		if files[q] {
+			return "", false, nil
+		}
+		return "", false, &fs.PathError{Op: "lookup", Path: q, Err: fs.ErrNotExist}
+	}
+}
+
+// TestResolveFunc は、探索関数で表したファイルシステムの中で、存在しない要素を許す場合と許さない場合の解決を確かめる。
+// 存在しない要素を許す解決は、bind の焼き込みでターゲットのパスを決めるのに使う（docs/design.md の「bind の焼き込み」）。
+func TestResolveFunc(t *testing.T) {
+	// /var/run -> /run、/etc/alt -> ../opt/alt、/loop -> /loop の構成である。/run と /opt はディレクトリとして存在する。
+	links := map[string]string{"/var/run": "/run", "/etc/alt": "../opt/alt", "/loop": "/loop"}
+	files := map[string]bool{"/var": true, "/run": true, "/etc": true, "/opt": true}
+	lookup := mapLookup(links, files)
+
+	tests := []struct {
+		name         string
+		p            string
+		allowMissing bool
+		want         string
+		// wantNotExist は、fs.ErrNotExist を満たすエラーを期待することを表す。
+		wantNotExist bool
+		// wantLoop は、ErrTooManyLinks を期待することを表す。
+		wantLoop bool
+	}{
+		// 存在しない要素を許すと、存在しない要素をシンボリックリンクではないものとしてたどる。
+		{name: "許す：リンクの先の存在しない要素", p: "/var/run/x/y", allowMissing: true, want: "/run/x/y"},
+		{name: "許す：途中から存在しない", p: "/srv/data/x", allowMissing: true, want: "/srv/data/x"},
+		// 存在しない先を指す相対パスのリンクも、リンク先へたどってから続ける。
+		{name: "許す：存在しない先を指すリンク", p: "/etc/alt/conf", allowMissing: true, want: "/opt/alt/conf"},
+		{name: "許す：..", p: "/var/run/../x", allowMissing: true, want: "/x"},
+		// 存在しない要素を許さないと、lookup のエラーをそのまま返す。
+		{name: "許さない：存在しない要素", p: "/var/run/x", allowMissing: false, wantNotExist: true},
+		{name: "許さない：存在する要素だけ", p: "/var/run", allowMissing: false, want: "/run"},
+		// リンクの循環は、存在しない要素を許すかによらずエラーになる。
+		{name: "許す：循環", p: "/loop/x", allowMissing: true, wantLoop: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := ResolveFunc(tt.p, lookup, tt.allowMissing)
+			switch {
+			case tt.wantNotExist:
+				if !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("fs.ErrNotExist を満たすエラーを期待したが、結果は %q, %v", got, err)
+				}
+			case tt.wantLoop:
+				if !errors.Is(err, ErrTooManyLinks) {
+					t.Errorf("ErrTooManyLinks を期待したが、結果は %q, %v", got, err)
+				}
+			default:
+				if err != nil {
+					t.Fatalf("解決に失敗した: %v", err)
+				}
+				if got != tt.want {
+					t.Errorf("解決したパスが期待と異なる: got %q, want %q", got, tt.want)
+				}
+			}
+		})
+	}
+}
+
+// TestResolveLoopMessage は、Resolve のリンクの循環のエラーが、ResolveFunc に切り出す前と同じ文言であることを確かめる。
+func TestResolveLoopMessage(t *testing.T) {
+	root := t.TempDir()
+	symlink(t, root, "a", "/a")
+	_, err := Resolve(root, "/a")
+	if want := `resolve "/a" in ` + root + ": too many levels of symbolic links"; err == nil || err.Error() != want {
+		t.Errorf("エラーが期待と異なる: got %v, want %s", err, want)
+	}
+	if !errors.Is(err, ErrTooManyLinks) {
+		t.Errorf("エラーが ErrTooManyLinks を満たさない: %v", err)
+	}
+}
+
 // TestLookPath は、PATH に従ってコマンドを探す規則を確かめる。
 func TestLookPath(t *testing.T) {
 	root := t.TempDir()

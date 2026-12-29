@@ -11,6 +11,8 @@
 
 ## develop
 
+- UPDATE
+  - サービスの `volumes` の警告を、名前付きボリュームなどの bind 以外のもの、`--bake-binds` なしの bind、焼き込みで無視する `:ro` と `read_only` に分けた。これまでは `volumes` を 1 つの未対応のキーとして警告していた
 - ADD
   - 統合イメージの起動設定 `/.ocicompose/services.json` の型と読み書きを `internal/spec` に定義した
   - compose ファイルの解析を `internal/compose` に実装した。試作で対応していた項目（`image`、`entrypoint`、`command`、`environment`、`user`、`working_dir`、`depends_on`、`healthcheck`、`x-ocicompose`）を読み、誤りを位置つきのエラーとして返す
@@ -30,5 +32,6 @@
   - `environment` に値なしで書いた変数（リスト形式の `=` を含まない要素とマップ形式の null の要素）と、`env_file` の `=` を含まない行を、統合イメージを起動したときのコンテナの環境変数から値を取る変数として扱うようにした。init は、起動時に定義されている変数をサービスとヘルスチェックの環境変数に加え、定義されていない変数はイメージの `ENV` の値を残す。`exec` も同じ値を使えるように、init はサービスごとの環境変数を `/run/ocicompose/env/<サービス名>.json`（root 所有、0600）に書く。変数の名前は、`services.json` の `runtimeEnv`、ビルドのログ、統合イメージのラベル `io.ocicompose.runtime-env.<サービス名>` に記録する
   - `build` に `--interpolate` と `--env-file` を加えた。`--interpolate` を付けると、compose ファイルの値と `env_file` の値（引用符なしと二重引用符）の変数を、compose の仕様の書き方（`$VAR`、`${VAR}`、`:-`、`-`、`:?`、`?`、`:+`、`+`、`$$`）で展開する。展開には compose-go v2.17.0（docker compose v5.8.1 と同じ版）の `template` パッケージを使う。変数の値は、シェルの環境変数、次に `--env-file` で指定したファイル（指定がなければ compose ファイルと同じディレクトリの `.env`）の順で探す。`--env-file` は複数回指定でき、あとのファイルが優先する。`env_file` の値の展開では、同じサービスの `environment` と、先に読んだ `env_file` の変数も探す。未定義の変数は空文字列にして警告し、`${VAR:?message}` が満たされなければ終了コード 2 で終わる。`healthcheck.retries`、`healthcheck.disable`、`depends_on` の `required` に変数を書いた場合は、展開した値を整数か真偽値に変換する。展開に使った変数の名前を、ビルドのログに `interpolated variables:` の行で出す。展開した値は統合イメージに平文で残る
   - `build` が、`--interpolate` なしで compose ファイルと `env_file` の値に変数の記法（`$VAR`、`${...}`、`$$`）を書いた箇所を警告するようにした。値は書いたとおりに使う。`--strict` ではエラーになる
+  - `build` に `--bake-binds` を加えた。ホストのファイルやディレクトリを bind する `volumes`（短い書式でソースが `.`、`/`、`~` で始まるものと、長い書式の `type: bind`）を、サービスごとに 1 枚のレイヤーにしてサービスの rootfs に焼き込む。ターゲットはイメージの中でシンボリックリンクを解決して決め、ディレクトリには opaque whiteout を置く。所有者は root、更新時刻は固定値にする。存在しないソースはエラーにし、ソケットなどは警告して焼き込まない。焼き込んだソースとターゲットをビルドのログに出す
 - FIX
   - `services.json` の読み込みで、大文字と小文字だけが違うキー、重複したキー、未知の依存の条件を拒否するようにした。負の時間と未知の依存の条件を書き出さないようにした。読み込みと書き出しで、UTF-8 として不正なバイト列を U+FFFD に置き換えずに拒否するようにした

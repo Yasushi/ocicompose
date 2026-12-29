@@ -126,8 +126,13 @@ type decoder struct {
 	interpolated map[*yaml.Node]bool
 	// syntaxChecked は、checkSyntax が変数の記法を確かめたノードである。アンカーで共有したノードを 1 回だけ警告するために使う。
 	syntaxChecked map[*yaml.Node]bool
+	// syntaxMarks は、checkSyntax が syntaxChecked に記録したノードを、記録した順に並べたものである。
+	// volumes の要素を読み直すときに、読む前の状態へ syntaxChecked を戻すために使う（volumes のコメントを参照）。
+	syntaxMarks []*yaml.Node
 	// used は、compose ファイルの値の展開に使い、定義されていた変数の名前である。Project.InterpolatedVars を作るために使う。
 	used map[string]bool
+	// bakeBinds は、bind を焼き込むかどうかである（ParseOptions.BakeBinds）。
+	bakeBinds bool
 }
 
 // newDecoder は、ファイル名 file の compose ファイルを、変数 vars で解析する decoder を作る。
