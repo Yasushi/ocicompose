@@ -156,8 +156,9 @@ runner イメージの `/oc` が黙って見えなくなり、テストコマン
   - 成功した：`TestShortPath`、`TestFallback`、`TestRuntimeEnv`、`TestStop`、`TestUnhealthy` と、`TestMySQLRedis` の「起動と結合テスト」以外のサブテスト。
   - 失敗した：`TestMySQLRedis` の「起動と結合テスト」。`it.sh` が `mysql: not found` で終わった。
 - `main`（0017 の完了後、`fd035f7`）を取り込んだあと：`make check` は成功した。`make e2e` は再実行していない。代わりに、runner イメージを `mariadb:11.8` に `redis:7` の `redis-cli` を加えたものに置き換えて E2E テストを実行し、`TestBakeBinds` と `TestMySQLRedis` を含むすべてのテストが成功した。その後、`main`（`e30da1b`）の上に rebase し、`make check` は成功した。`fd035f7` から `e30da1b` までの `main` の変更は文書だけなので、E2E テストは再実行していない。`fd035f7` の取り込みで衝突したのは CHANGELOG.md、CODEBASE.md と、`Assemble` のコメントだけである。
+- マージ後の `main`（`7eff018`）：ユーザーが手元の macOS で単体テスト（test）と E2E テスト（e2e）を実行し、どちらも成功した（2026-12-29 のユーザーの報告）。
 
-macOS で `make e2e` を実行した環境は次のとおりである。
+macOS でテストを実行した環境は次のとおりである。
 
 - macOS。macOS の版、アーキテクチャ、Docker の種類と版は未確認である。
 
