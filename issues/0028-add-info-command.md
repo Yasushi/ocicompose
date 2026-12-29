@@ -6,6 +6,7 @@
 - Model: Claude
 - Branch: feature/add-info-command
 - Polished: 2026-12-28
+- Refreshed: 2026-12-29
 
 ## 関連 issue
 
@@ -51,7 +52,7 @@
 
 ### イメージ内用バイナリと統合イメージ
 
-- イメージ内用バイナリは、`init`、`run`、`wait`、`exec`、`version` のサブコマンドを持つ。統合イメージには `/.ocicompose/ocicompose`（`spec.BinPath`）として置かれる。
+- イメージ内用バイナリは、`init`、`run`、`wait`、`exec`、`version` のサブコマンドを持つ。統合イメージには `/.ocicompose/ocicompose`（`spec.BinPath`）として置かれ、`/oc`（`spec.LinkPath`）のシンボリックリンクからも呼べる（0029）。
 - 統合イメージには、ラベル `io.ocicompose.version`（`image.LabelVersion`）と `io.ocicompose.services`（`image.LabelServices`）が付く（`internal/image/assemble.go`）。
 
 ### docker CLI の出力（2026-12-28 にこの環境で確かめた値）
