@@ -21,7 +21,7 @@
 - `0017`（完了 2026-12-29）: docs/compose.md に書く `--bake-binds` を確定させるため。
 - `0018`（完了 2026-12-29）: docs/compose.md に書く `--pull` と、ローカルの Docker から先に探す動作を確定させるため。
 - `0019`（完了 2026-12-29）: docs/runner.md に書く `OCICOMPOSE_USER` を確定させるため。
-- `0020`（open）: docs/runner.md に書く runner イメージの検査のエラーと警告を確定させるため。
+- `0020`（完了 2026-12-30）: docs/runner.md に書く runner イメージの検査のエラーと警告を確定させるため。
 - `0021`（open）: README.md を作るため。この issue は、README.md の文書を案内する節に利用者向けの文書を加え、docs/design.md への案内を利用者向けの文書への案内に変える。
 
 ## 関連 issue
@@ -77,7 +77,7 @@ examples：
 - `internal/compose/compose.go` は、未対応のキーを警告して無視し、`version`、`ports`、`networks`、`build`、`pull_policy` の警告には代わりの方法か削除してよいことを添える。たとえば `ports` には `the integrated image inherits EXPOSE from each image, so publish ports with "docker run -P" or "-p"` を添える。`volumes` は要素ごとに警告し、`--bake-binds` なしの bind には `--bake-binds` を案内する（`internal/compose/volumes.go`）。`profiles` も警告して無視するので、`profiles` を書いたサービスも統合イメージに入る。
 - イメージ内用バイナリは、統合イメージの `/.ocicompose/ocicompose` に置かれ、`/oc` のシンボリックリンクからも呼べる（0029）。
 - `cmd/ocicompose-init/main.go` の `usage` は、`init`、`wait`、`run`、`exec`、`version` を示し、`exec` に `debug only; do not use for test commands` と添えている。
-- `OCICOMPOSE_USER` は 0019 で実装した。init が起動時にユーザーを決めて `/run/ocicompose/runner.json` に書き、`run` がそれを読む。詳細は docs/design.md の「実行時にユーザーを変える」にある。runner イメージの検査（0020）は未実装である。
+- `OCICOMPOSE_USER` は 0019 で実装した。init が起動時にユーザーを決めて `/run/ocicompose/runner.json` に書き、`run` がそれを読む。詳細は docs/design.md の「実行時にユーザーを変える」にある。runner イメージの検査は 0020 で実装した。`cmd/ocicompose/runner.go` の `checkRunner` が、サービスのイメージを取得する前に検査する。検査の内容と終了コードは docs/design.md の「要件」にある。
 - `internal/supervisor/supervisor_linux.go` は、起動のたびに、`run` の先頭で `/run/ocicompose/runner.json` と `/run/ocicompose/ready` を消し、`prepare` で `/run/ocicompose/env/` を作り直して `runner.json` を書く。どれも、`docker commit` で焼き込んだイメージに前回の実行のファイルが残っている場合に備えたものである。
 - `internal/supervisor/supervisor_linux.go` の `killRemaining` は、停止の処理の待ち時間（`OCICOMPOSE_STOP_TIMEOUT`、既定 8 秒）を過ぎると `stop timeout <時間> exceeded` と、SIGKILL を送ったテストコマンドとサービスごとに `<名前>: SIGKILL` をログに出す。
 - `internal/image/assemble.go` の `Assemble` は、runner イメージの設定を複製して統合イメージの設定を作る。サービスのイメージの `VOLUME` は統合イメージに引き継がない。runner イメージの `VOLUME` は残る。
