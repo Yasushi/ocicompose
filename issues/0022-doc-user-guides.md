@@ -28,7 +28,7 @@
 
 - `0009`（完了 2026-11-22）: `examples/runner-debian/README.md` に、Java と Node.js のテストに使う場合の拡張の方法と、bind mount したファイルの所有者と uid を書いた。docs/runner.md との分担を、この issue の設計方針で決める。
 - `0026`（open）: docker compose 用の compose ファイルを書き換えずに流用する方法の検討。結論によっては、docs/compose.md に書く未対応の項目の扱いや `x-ocicompose` の渡し方が変わる。0026 の結論がこの issue の着手より前に出れば、0026 がこの issue を polish して流用の手順を加える。後に出れば、結論を実装する issue が docs/compose.md を更新する。
-- `0027`（open）: `--no-bake-env`。この issue より先に完了していれば、docs/compose.md に書く。後に完了するなら、0027 が docs/compose.md を更新する。前提にしないのは、0027 が Low であり、利用者向けの文書を 0027 の完了まで待たせないためである。
+- `0027`（完了 2026-12-30）: `--no-bake-env`。この issue より先に完了したので、docs/compose.md に書く。
 - `0029`（完了 2026-12-29）: `/oc` のシンボリックリンク。docs/run.md の `docker exec` の例を `/oc` で書き、実体のパス `/.ocicompose/ocicompose` は一度だけ書く。
 
 ## 目的
@@ -73,7 +73,7 @@ examples：
 
 実装（2026-12-20 時点）：
 
-- `cmd/ocicompose/build.go` の `buildUsage` が示す `build` のオプションは、`-f`、`-t`、`--load`、`-o`、`--platform`、`--pull`、`--interpolate`、`--env-file`、`--bake-binds`、`--strict` である（`--interpolate` と `--env-file` は 0016 で、`--bake-binds` は 0017 で、`--pull` は 0018 で加えた）。`--no-bake-env`（0027）は未実装である。`buildUsage` は、オプションとは別の `Environment:` の欄に、環境変数 `OCICOMPOSE_INIT_BINARY`（埋め込んだイメージ内用バイナリの代わりに使うファイル）を表示する。イメージ内用バイナリを埋め込まずにビルドした ocicompose で `build` を実行すると、`loadInitBinary` のエラーも、`make build` でビルドするか `OCICOMPOSE_INIT_BINARY` を設定するよう案内する。docs/design.md の「ホスト用 CLI」と `envInitBinary` のコメントは、この変数を開発者向けの「隠しオプション」と呼んでいるが、使い方の表示から隠れてはいない。
+- `cmd/ocicompose/build.go` の `buildUsage` が示す `build` のオプションは、`-f`、`-t`、`--load`、`-o`、`--platform`、`--pull`、`--interpolate`、`--env-file`、`--bake-binds`、`--no-bake-env`、`--strict` である（`--interpolate` と `--env-file` は 0016 で、`--bake-binds` は 0017 で、`--pull` は 0018 で、`--no-bake-env` は 0027 で加えた）。`buildUsage` は、オプションとは別の `Environment:` の欄に、環境変数 `OCICOMPOSE_INIT_BINARY`（埋め込んだイメージ内用バイナリの代わりに使うファイル）を表示する。イメージ内用バイナリを埋め込まずにビルドした ocicompose で `build` を実行すると、`loadInitBinary` のエラーも、`make build` でビルドするか `OCICOMPOSE_INIT_BINARY` を設定するよう案内する。docs/design.md の「ホスト用 CLI」と `envInitBinary` のコメントは、この変数を開発者向けの「隠しオプション」と呼んでいるが、使い方の表示から隠れてはいない。
 - `internal/compose/compose.go` は、未対応のキーを警告して無視し、`version`、`ports`、`networks`、`build`、`pull_policy` の警告には代わりの方法か削除してよいことを添える。たとえば `ports` には `the integrated image inherits EXPOSE from each image, so publish ports with "docker run -P" or "-p"` を添える。`volumes` は要素ごとに警告し、`--bake-binds` なしの bind には `--bake-binds` を案内する（`internal/compose/volumes.go`）。`profiles` も警告して無視するので、`profiles` を書いたサービスも統合イメージに入る。
 - イメージ内用バイナリは、統合イメージの `/.ocicompose/ocicompose` に置かれ、`/oc` のシンボリックリンクからも呼べる（0029）。
 - `cmd/ocicompose-init/main.go` の `usage` は、`init`、`wait`、`run`、`exec`、`version` を示し、`exec` に `debug only; do not use for test commands` と添えている。
@@ -231,7 +231,7 @@ docs/design.md の「リポジトリの構成」にある 3 つに、統合イ�
 
 章立てを次のとおりにする。
 
-1. `build` の書式とオプション：`buildUsage` と同じ書式を示し、オプションを表にする（`-f`、`-t`、`--load`、`-o`、`--platform`、`--pull`、`--interpolate`、`--env-file`、`--bake-binds`、`--strict`、0027 が完了していれば `--no-bake-env`）。各オプションは、詳しく書いた節へリンクする。`buildUsage` の `Environment:` の欄にある環境変数 `OCICOMPOSE_INIT_BINARY` は、オプションの表には書かない。開発者が手元でビルドしたイメージ内用バイナリを試すための変数であり（docs/design.md の「ホスト用 CLI」）、利用者が使うものではないためである。代わりに、表の下に次の 2 点を一言で書く。この変数は `-h` の表示と、イメージ内用バイナリを埋め込まずにビルドした ocicompose のエラーで利用者の目に触れるためである。
+1. `build` の書式とオプション：`buildUsage` と同じ書式を示し、オプションを表にする（`-f`、`-t`、`--load`、`-o`、`--platform`、`--pull`、`--interpolate`、`--env-file`、`--bake-binds`、`--no-bake-env`、`--strict`）。各オプションは、詳しく書いた節へリンクする。`buildUsage` の `Environment:` の欄にある環境変数 `OCICOMPOSE_INIT_BINARY` は、オプションの表には書かない。開発者が手元でビルドしたイメージ内用バイナリを試すための変数であり（docs/design.md の「ホスト用 CLI」）、利用者が使うものではないためである。代わりに、表の下に次の 2 点を一言で書く。この変数は `-h` の表示と、イメージ内用バイナリを埋め込まずにビルドした ocicompose のエラーで利用者の目に触れるためである。
    - `Environment:` の欄の `OCICOMPOSE_INIT_BINARY` は開発者向けの変数であること。
    - `build` がイメージ内用バイナリを埋め込んでいないというエラー（`loadInitBinary` が `embedded.ErrNotEmbedded` を包んで返すもの）で終わった場合は、`make build` でビルドした ocicompose を使うこと。エラーの文言は、実際の出力から写す。
 2. 対応する項目：キーごとに、扱いと docker compose との違いを表にする。次の違いは必ず書く。
@@ -248,10 +248,10 @@ docs/design.md の「リポジトリの構成」にある 3 つに、統合イ�
    - トップレベルの `version`：削除してよい。
 4. イメージの参照と取得：`image` と `x-ocicompose.base` に書ける 3 種類の参照（`docker-daemon:`、`docker-archive:`、接頭辞なし）と、`--pull` の `missing`、`always`、`never`。アーキテクチャが一致しない場合のエラーと案内（`docker pull --platform` か `--pull always`）。
 5. `x-ocicompose`：`base`、`user`、`privileged`。`base` と `user` の詳細は docs/runner.md へリンクする。
-6. 環境変数：`environment` と `env_file` の書き方と優先順位（イメージの `ENV`、`env_file`、`environment` の順に強い）、`env_file` の書式（`format` の省略と `raw`、`required`）。値なしの変数（`environment` のリスト形式で `=` を含まない要素、`environment` のマップ形式で値が null の要素、`env_file` のファイル中で `=` を含まない行の 3 つの書き方）について、起動時のコンテナの環境変数から値を取ること、ビルドのログの行、ラベル `io.ocicompose.runtime-env.<サービス名>`。公式の mysql の `MYSQL_ROOT_PASSWORD` を値なしにして `docker run -e` で渡す例を載せる（0015 が 0022 で扱うとした例）。公式の mysql は `MYSQL_ROOT_PASSWORD` などを初回の初期化でだけ使うので、初期状態を焼き込んだイメージでは起動時に値を変えても効果がないことを書き、docs/run.md の「初期状態の焼き込み」へリンクする。0027 が完了していれば `--no-bake-env` も書く。
+6. 環境変数：`environment` と `env_file` の書き方と優先順位（イメージの `ENV`、`env_file`、`environment` の順に強い）、`env_file` の書式（`format` の省略と `raw`、`required`）。値なしの変数（`environment` のリスト形式で `=` を含まない要素、`environment` のマップ形式で値が null の要素、`env_file` のファイル中で `=` を含まない行の 3 つの書き方）について、起動時のコンテナの環境変数から値を取ること、ビルドのログの行、ラベル `io.ocicompose.runtime-env.<サービス名>`。公式の mysql の `MYSQL_ROOT_PASSWORD` を値なしにして `docker run -e` で渡す例を載せる（0015 が 0022 で扱うとした例）。公式の mysql は `MYSQL_ROOT_PASSWORD` などを初回の初期化でだけ使うので、初期状態を焼き込んだイメージでは起動時に値を変えても効果がないことを書き、docs/run.md の「初期状態の焼き込み」へリンクする。`--no-bake-env` も書く（0027）。
 7. 変数展開：`--interpolate` と `--env-file`、書き方の表、変数を探す順序（`env_file` の値の展開の順序を含む）、未定義の変数の警告、`--interpolate` なしで変数の記法を書いた場合の警告、ビルドのログの `interpolated variables:` の行。既定で無効にした理由と、展開した値が統合イメージに平文で残ることを書く。`--interpolate` と値なしの変数が互いに独立していること（`${VAR}` はビルド時の値を焼き込み、値なしは起動時の値を使う）を書く。
 8. bind の焼き込み：`--bake-binds` の対象（短い書式でソースが `.`、`/`、`~` で始まるものと、`type: bind`）、焼き込みの規則（ソースがなければエラー、ディレクトリはイメージの中身を隠す、所有者は root、`:ro` は無視、ソケットなどは複製しない）、ビルドのログに出るソースとターゲットの組。ホストの認証情報（`~/.aws`、`~/.ssh` など）を bind した compose ファイルに `--bake-binds` を付けると、認証情報もイメージに入ることを書く。
-9. 統合イメージに残る値：利用者が意図せず値をイメージに残す経路を 1 つの表にまとめる。行は、`environment` と `env_file` に書いた値、`--interpolate` で展開した値、`--bake-binds` で焼き込んだファイル、初期状態の焼き込みで `docker run -e` に渡した値（docs/run.md へリンク）とする。列は、残る場所、ログやラベルでの確かめ方、残さない方法（値なしの変数、0027 が完了していれば `--no-bake-env`）とする。統合イメージをレジストリに push する前に確かめるよう書く。
+9. 統合イメージに残る値：利用者が意図せず値をイメージに残す経路を 1 つの表にまとめる。行は、`environment` と `env_file` に書いた値、`--interpolate` で展開した値、`--bake-binds` で焼き込んだファイル、初期状態の焼き込みで `docker run -e` に渡した値（docs/run.md へリンク）とする。列は、残る場所、ログやラベルでの確かめ方、残さない方法（値なしの変数、`--no-bake-env`）とする。統合イメージをレジストリに push する前に確かめるよう書く。
 
 ### docs/runner.md
 
@@ -323,7 +323,7 @@ docker run --rm --cap-add SYS_ADMIN --security-opt apparmor=unconfined \
 - 「コードの配置」の `docs/` の行を「設計書（`design.md`）と利用者向けの文書（`background.md`、`compose.md`、`runner.md`、`run.md`）」に変える。
 - 「利用者向けの文書」の節を加え、次を書く。
   - 各文書の役割（上の表）と、docs/design.md との役割分担（上の「docs/design.md との役割分担」の要点）。
-  - 利用者から見える挙動（オプション、警告とエラーのメッセージ、ログの行、終了コード、環境変数、ラベル）を変える変更では、docs/design.md と合わせて、該当する利用者向けの文書と README.md を同じ PR で更新すること。issue の完了条件にも、文書の更新を含めること。この規則は、0026 と 0027 のように、この issue より後に実装する issue が文書を更新する根拠になる。
+  - 利用者から見える挙動（オプション、警告とエラーのメッセージ、ログの行、終了コード、環境変数、ラベル）を変える変更では、docs/design.md と合わせて、該当する利用者向けの文書と README.md を同じ PR で更新すること。issue の完了条件にも、文書の更新を含めること。この規則は、0026 のように、この issue より後に実装する issue が文書を更新する根拠になる。
   - 文書に載せる出力（警告、ログの行、エラーのメッセージ）は、手で書かずに実際の出力から写すこと。
 
 ### CHANGELOG.md
