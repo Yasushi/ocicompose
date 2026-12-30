@@ -39,7 +39,7 @@ const envInitBinary = "OCICOMPOSE_INIT_BINARY"
 
 // buildUsage は build サブコマンドの使い方である。
 const buildUsage = `Usage:
-  ocicompose build [-f compose.yml] -t <tag> (--load | -o <file.tar>) [--platform linux/<arch>] [--interpolate] [--env-file <path>]... [--bake-binds] [--strict]
+  ocicompose build [-f compose.yml] -t <tag> (--load | -o <file.tar>) [--platform linux/<arch>] [--pull missing|always|never] [--interpolate] [--env-file <path>]... [--bake-binds] [--strict]
 
 Options:
   -f <file>             compose file (default "compose.yml")
@@ -47,6 +47,8 @@ Options:
   --load                load the integrated image into the local Docker with "docker load"
   -o <file.tar>         write the integrated image as a tar file that "docker load" can read
   --platform <platform> target platform of the integrated image (default "linux/<host arch>")
+  --pull <policy>       where to get images without a prefix: missing (the local Docker, then the registry),
+                        always (the registry), never (the local Docker only) (default "missing")
   --interpolate         expand variables such as ${VAR} in the compose file and env files;
                         the expanded values are written into the integrated image
   --env-file <path>     read variables for --interpolate from this file instead of the .env next to the compose file;
@@ -70,6 +72,8 @@ type buildOptions struct {
 	output string
 	// platform は統合イメージのプラットフォームである。
 	platform v1.Platform
+	// pull は、接頭辞なしの参照の取得元の決め方である。
+	pull image.PullPolicy
 	// strict が true なら、compose ファイルの警告をエラーにする。
 	strict bool
 	// interpolate が true なら、compose ファイルと env_file の変数を展開する。
@@ -96,6 +100,7 @@ func parseBuildArgs(args []string) (*buildOptions, error) {
 	load := fs.Bool("load", false, "")
 	output := fs.String("o", "", "")
 	platform := fs.String("platform", "linux/"+runtime.GOARCH, "")
+	pull := fs.String("pull", image.PullMissing.String(), "")
 	strict := fs.Bool("strict", false, "")
 	interpolate := fs.Bool("interpolate", false, "")
 	bakeBinds := fs.Bool("bake-binds", false, "")
@@ -132,12 +137,16 @@ func parseBuildArgs(args []string) (*buildOptions, error) {
 	if err != nil {
 		return nil, usageError{err}
 	}
+	pullPolicy, err := image.ParsePullPolicy(*pull)
+	if err != nil {
+		return nil, usageError{fmt.Errorf("invalid --pull value %q: %w", *pull, err)}
+	}
 	// --interpolate なしの --env-file は、指定したファイルの変数を使う場面がないので、指定の誤りとみなす。
 	if len(envFiles) > 0 && !*interpolate {
 		return nil, usageError{errors.New("--env-file requires --interpolate")}
 	}
 	return &buildOptions{
-		file: *file, tag: t, load: *load, output: *output, platform: p, strict: *strict,
+		file: *file, tag: t, load: *load, output: *output, platform: p, pull: pullPolicy, strict: *strict,
 		interpolate: *interpolate, envFiles: envFiles, bakeBinds: *bakeBinds,
 	}, nil
 }
@@ -271,22 +280,39 @@ func build(ctx context.Context, opts *buildOptions, log io.Writer) (err error) {
 		Platform: opts.platform,
 		WorkDir:  workDir,
 		BaseDir:  filepath.Dir(opts.file),
+		Pull:     opts.pull,
+	}
+
+	// fetch は、参照 ref のイメージを取得し、取得の開始と取得元を log に書く。what は、ログに書くイメージの説明である。
+	// レジストリからの取得は時間がかかるので、取得元が決まる前に、取得を始めたことを書く。
+	// docker CLI が見つからずにローカルの Docker を探さなかったことは、すべての参照に共通するので、初めの 1 回だけ書く。
+	dockerNotFoundLogged := false
+	fetch := func(what, ref string) (v1.Image, error) {
+		fmt.Fprintf(log, "fetching %s\n", what)
+		fetched, ferr := fetcher.Fetch(ctx, ref)
+		if ferr != nil {
+			return nil, ferr
+		}
+		if fetched.DockerNotFound && !dockerNotFoundLogged {
+			fmt.Fprintln(log, "docker command not found in PATH; pulling images without a prefix from the registry")
+			dockerNotFoundLogged = true
+		}
+		fmt.Fprintf(log, "fetched %s from %s\n", what, fetched.Source)
+		return fetched.Image, nil
 	}
 
 	// 取得するのは runner イメージと、サービス名の昇順の各サービスのイメージである。
 	// compose.Load は Services をサービス名の昇順に並べて返す。
 	runner := empty.Image
 	if project.X.Base != "" {
-		fmt.Fprintf(log, "fetching runner image %s\n", project.X.Base)
-		if runner, err = fetcher.Fetch(ctx, project.X.Base); err != nil {
+		if runner, err = fetch("runner image "+project.X.Base, project.X.Base); err != nil {
 			return err
 		}
 	}
 	images := make([]v1.Image, len(project.Services))
 	for i := range project.Services {
 		svc := &project.Services[i]
-		fmt.Fprintf(log, "fetching image %s for service %s\n", svc.Image, svc.Name)
-		if images[i], err = fetcher.Fetch(ctx, svc.Image); err != nil {
+		if images[i], err = fetch("image "+svc.Image+" for service "+svc.Name, svc.Image); err != nil {
 			return fmt.Errorf("service %s: %w", svc.Name, err)
 		}
 	}

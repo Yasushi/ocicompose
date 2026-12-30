@@ -18,8 +18,8 @@ import (
 
 const (
 	// runnerImage は、examples/runner-debian から作る runner イメージのタグである。
-	// examples/mysql-redis/compose.yml と e2e/testdata/fallback/compose.yml の x-ocicompose.base が、
-	// docker-daemon: の接頭辞を付けてこのタグを指す。
+	// E2E テストの compose ファイルの x-ocicompose.base が、docker-daemon: の接頭辞を付けてこのタグを指す。
+	// e2e/testdata/pull/local/compose.yml だけは、--pull の確認のために接頭辞なしで指す。
 	runnerImage = "ocicompose-e2e/runner-debian:latest"
 
 	// commandTimeout は、外部のコマンド 1 回あたりの待ち時間の上限である。
@@ -35,6 +35,9 @@ var (
 	fallbackRunArgs = []string{}
 )
 
+// officialImages は、E2E テストの compose ファイルが接頭辞なしで指す公式のイメージである。
+var officialImages = []string{"mysql:8.4", "redis:7", "busybox"}
+
 var (
 	// ocicomposeBin は、make build で作ったホスト用 CLI の絶対パスである。
 	ocicomposeBin string
@@ -45,7 +48,7 @@ var (
 	nameSuffix = fmt.Sprintf("%d", os.Getpid())
 )
 
-// TestMain は、E2E テストの前提を確かめ、runner イメージを作ってからテストを実行する。
+// TestMain は、E2E テストの前提を確かめ、runner イメージと公式のイメージを用意してからテストを実行する。
 // 前提が満たされない場合は、テストを飛ばさずに失敗にする。
 // make e2e は Docker があることを前提に実行するものであり、成功として飛ばすと確かめていないことに気付けないためである。
 func TestMain(m *testing.M) {
@@ -56,7 +59,7 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// setup は、ホスト用 CLI と Docker を確かめ、runner イメージを作る。
+// setup は、ホスト用 CLI と Docker を確かめ、runner イメージを作り、公式のイメージを取得する。
 func setup() error {
 	bin := os.Getenv("OCICOMPOSE_BIN")
 	if bin == "" {
@@ -89,6 +92,13 @@ func setup() error {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("runner イメージ %s を作れない: %w\n%s", runnerImage, err, out)
 	}
+	// 既定の --pull missing のビルドが、ホストの状態によらずローカルの Docker から読む経路を通るように、公式のイメージを取得しておく。
+	// runner イメージと同じく、次の実行で再利用するために消さない。
+	for _, image := range officialImages {
+		if out, err := exec.CommandContext(ctx, "docker", "pull", image).CombinedOutput(); err != nil { //nolint:gosec // G204: officialImages の決まったイメージを取得する。
+			return fmt.Errorf("公式のイメージ %s を取得できない: %w\n%s", image, err, out)
+		}
+	}
 	return nil
 }
 
@@ -111,9 +121,17 @@ func (r result) String() string {
 // コマンドを起動できない場合と、commandTimeout を超えた場合はテストを止める。
 func command(t *testing.T, name string, args ...string) result {
 	t.Helper()
+	return commandEnv(t, nil, name, args...)
+}
+
+// commandEnv は、command と同じく外部のコマンドを実行する。
+// env は、テストの環境変数に加える KEY=VALUE の並びである。同じ名前の環境変数は env の値で上書きする。
+func commandEnv(t *testing.T, env []string, name string, args ...string) result {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), commandTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // G204: 実行するのは docker とホスト用 CLI だけで、引数はテストの中で組み立てたものである。
+	cmd.Env = append(os.Environ(), env...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -202,7 +220,26 @@ var containerSeq int
 // TestMySQLRedis は、examples/mysql-redis の統合イメージを作って起動し、init と run の動作を確かめる。
 func TestMySQLRedis(t *testing.T) {
 	composeFile := filepath.Join(repoRoot, "examples", "mysql-redis", "compose.yml")
-	image := buildImage(t, composeFile, "mysql-redis")
+	image, build := buildImageWithLog(t, composeFile, "mysql-redis")
+
+	// 既定の --pull missing では、setup が取得した公式のイメージをローカルの Docker から読む。
+	t.Run("既定の取得元", func(t *testing.T) {
+		checkBuildLog(t, build,
+			"fetched image mysql:8.4 for service db from the local Docker",
+			"fetched image redis:7 for service cache from the local Docker")
+	})
+
+	// --pull always では、ローカルの Docker にある公式のイメージも Docker Hub から取得する。
+	// Docker Hub への接続先を書き換える処理（internal/image の hubTransport）を通る経路の確認を兼ねる。
+	// runner イメージは docker-daemon: で指しているので、--pull always でもローカルの Docker から読む。
+	t.Run("--pull always", func(t *testing.T) {
+		alwaysImage, alwaysBuild := buildImageWithLog(t, composeFile, "mysql-redis-always", "--pull", "always")
+		checkBuildLog(t, alwaysBuild,
+			"fetched runner image docker-daemon:"+runnerImage+" from the local Docker",
+			"fetched image mysql:8.4 for service db from the registry",
+			"fetched image redis:7 for service cache from the registry")
+		checkIT(t, alwaysImage)
+	})
 
 	// docker-daemon: で取得した runner イメージと、2 つのサービスが統合イメージに入っていることを、ラベルで確かめる。
 	// ラベルの値は、サービス名を昇順にカンマでつないだ文字列である。
@@ -221,13 +258,7 @@ func TestMySQLRedis(t *testing.T) {
 
 	// runner の rootfs から、サービス名と既定のポートで mysql と redis に接続できることを確かめる。
 	t.Run("起動と結合テスト", func(t *testing.T) {
-		r := runContainer(t, image, privilegedRunArgs, filepath.Join(repoRoot, "examples", "mysql-redis"), "./it.sh")
-		if r.code != 0 {
-			t.Fatalf("it.sh が終了コード 0 で終わらなかった\n%s", r)
-		}
-		if !hasLine(r.stdout, "IT OK") {
-			t.Errorf("it.sh の出力に IT OK がない\n%s", r)
-		}
+		checkIT(t, image)
 	})
 
 	// テストコマンドの終了コードが、そのまま docker run の終了コードになることを確かめる。
@@ -278,6 +309,18 @@ func TestMySQLRedis(t *testing.T) {
 		rootImage := buildImage(t, rootCompose, "mysql-redis-root")
 		checkPrivileges(t, rootImage, "0")
 	})
+}
+
+// checkIT は、examples/mysql-redis の統合イメージで it.sh をテストコマンドとして実行し、成功することを確かめる。
+func checkIT(t *testing.T, image string) {
+	t.Helper()
+	r := runContainer(t, image, privilegedRunArgs, filepath.Join(repoRoot, "examples", "mysql-redis"), "./it.sh")
+	if r.code != 0 {
+		t.Fatalf("it.sh が終了コード 0 で終わらなかった\n%s", r)
+	}
+	if !hasLine(r.stdout, "IT OK") {
+		t.Errorf("it.sh の出力に IT OK がない\n%s", r)
+	}
 }
 
 // checkPrivileges は、e2e/testdata/check.sh をテストコマンドとして実行し、権限を落とした結果を確かめる。

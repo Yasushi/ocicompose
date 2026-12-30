@@ -9,12 +9,15 @@ Debian 13（`debian:13-slim`）に、`examples/mysql-redis` の結合テスト�
 docker build -t ocicompose-e2e/runner-debian:latest examples/runner-debian
 ```
 
-compose ファイルの `x-ocicompose.base` には、`docker-daemon:` を付けてこのタグを書く。
+compose ファイルの `x-ocicompose.base` には、このタグを書く。
 
 ```yaml
 x-ocicompose:
-  base: docker-daemon:ocicompose-e2e/runner-debian:latest
+  base: ocicompose-e2e/runner-debian:latest
 ```
+
+`build` の既定の `--pull missing` は、手元の Docker にあるイメージを先に探すので、接頭辞は要らない。
+レジストリを探さずに手元の Docker だけから読ませたい場合は、`docker-daemon:ocicompose-e2e/runner-debian:latest` のように `docker-daemon:` を付ける。
 
 ## Dockerfile の構成
 

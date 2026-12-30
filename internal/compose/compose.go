@@ -160,9 +160,10 @@ var (
 	}
 	// serviceHints は、サービスの未対応のキーへの案内である。
 	serviceHints = map[string]string{
-		"ports":    `the integrated image inherits EXPOSE from each image, so publish ports with "docker run -P" or "-p"`,
-		"networks": "all services share the network namespace of the container and reach each other by service name",
-		"build":    `build the image beforehand and refer to it with "image"`,
+		"ports":       `the integrated image inherits EXPOSE from each image, so publish ports with "docker run -P" or "-p"`,
+		"networks":    "all services share the network namespace of the container and reach each other by service name",
+		"build":       `build the image beforehand and refer to it with "image"`,
+		"pull_policy": `ocicompose chooses where to get images with "ocicompose build --pull missing|always|never" for all services`,
 	}
 )
 

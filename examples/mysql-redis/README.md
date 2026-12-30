@@ -40,9 +40,11 @@
 
 `compose.yml` の `x-ocicompose.base` は、手順 1 で作った runner イメージを指している。
 自分の runner イメージを使う場合は、そのタグに書き換える。
-手元の Docker にあるイメージを使うときは、`docker-daemon:` を付ける。
 
 ```yaml
 x-ocicompose:
-  base: docker-daemon:<自分の runner イメージのタグ>
+  base: <自分の runner イメージのタグ>
 ```
+
+`build` の既定の `--pull missing` は、手元の Docker にあるイメージを先に探し、なければレジストリから取得する。
+レジストリを探さずに手元の Docker だけから読ませたい場合は、`compose.yml` と同じように、タグの前に `docker-daemon:` を付ける。

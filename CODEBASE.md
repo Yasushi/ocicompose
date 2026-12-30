@@ -59,12 +59,20 @@ E2E テストは、公式の mysql と redis を使う統合イメージを手�
 `make e2e` の前提は次のとおりである。
 
 - 手元で Docker（Docker Desktop か colima）が動いている。docker CLI が見つからない場合と `docker info` が失敗する場合は、テストを飛ばさずに失敗にする。
-- Docker Hub に接続できる。初回は `debian:13-slim`、`mysql:8.4`、`redis:7`、`busybox` を取得する。イメージを取得済みの 2 回目以降の所要時間は、Apple Silicon の macOS と Docker Desktop で 110 秒ほどである。
-- 対象のアーキテクチャは、ホストのアーキテクチャだけである。
+- Docker Hub に接続できる。初回は `debian:13-slim`、`mysql:8.4`、`redis:7`、`busybox` を取得する。`--pull always` などのレジストリから取得する経路も確かめるので、手元の Docker にイメージがある 2 回目以降も、`mysql:8.4`、`redis:7`、`busybox` を Docker Hub から取得する。2 回目以降の所要時間は、クラウドのコンテナ（Ubuntu 24.04、x86_64、Docker Engine 29.10.2）で 230 秒ほどである。
+- 統合イメージを起動して確かめるのは、ホストのアーキテクチャだけである。ほかのアーキテクチャのイメージは、`--pull` の確認でプラットフォームの不一致を起こすために作るだけで、起動しない。
 
 テストは、`examples/runner-debian` から runner イメージ `ocicompose-e2e/runner-debian:latest` を作り、`bin/ocicompose build --load` で統合イメージを作って起動する。
 作るイメージとコンテナの名前は `ocicompose-e2e` で始める。
+テストの準備で、runner イメージを作るのに加えて、`mysql:8.4`、`redis:7`、`busybox` を `docker pull` する。
+既定の `--pull missing` のビルドが、ホストの状態によらず手元の Docker から読む経路を通るようにするためである。
 統合イメージとコンテナはテストの終了時に消し、runner イメージと公式のイメージは次の実行で再利用するために残す。
+
+`--pull` を確かめる `TestPull` は、ホストと異なるアーキテクチャのイメージを `docker build --platform` で作り、テストの終了時に消す。
+`RUN` のない Dockerfile を使うので、エミュレーションは要らない。
+複数のプラットフォームを持つイメージのサブテストは、containerd image store を使う Docker でだけ実行し、classic の image store では飛ばす。
+classic の image store は、1 つの参照に複数のプラットフォームのイメージを持てないためである。
+
 停止の処理を確かめるテストは、`docker stop -t 10` で猶予を明示する。
 Docker Desktop はデーモンの `default-stop-timeout` を 3 秒に設定することがあり、`-t` を省くと init の既定の待ち時間（8 秒）に届く前に Docker がコンテナを強制終了するためである。
 
@@ -119,7 +127,7 @@ docs/design.md の「リポジトリの構成」にあるほかのパッケー�
 
 | パス | 内容 |
 |---|---|
-| `cmd/ocicompose/` | ホスト用 CLI。`build` サブコマンド（`--pull` を除く）と `version` サブコマンドを実装している。`build` は、引数の解析、サービスの起動設定の合成、統合イメージの書き出しを受け持ち、イメージの取得、平坦化、bind のソースの走査と焼き込み、統合イメージの組み立ては `internal/image` に任せる |
+| `cmd/ocicompose/` | ホスト用 CLI。`build` サブコマンドと `version` サブコマンドを実装している。`build` は、引数の解析、サービスの起動設定の合成、統合イメージの書き出しを受け持ち、イメージの取得、平坦化、bind のソースの走査と焼き込み、統合イメージの組み立ては `internal/image` に任せる |
 | `cmd/ocicompose-init/` | イメージ内用バイナリ。統合イメージには `/.ocicompose/ocicompose` の名前で置き、`/oc` のシンボリックリンクからも呼べる。`init`、`run`、`wait`、`exec`、`version` サブコマンドを実装している。`init` は引数を `internal/supervisor` に、`run`、`wait`、`exec` は引数を `internal/runner` に渡し、その戻り値を終了コードにする |
 | `internal/embedded/` | イメージ内用バイナリの埋め込み |
 | `internal/version/` | バージョン文字列 |
@@ -131,7 +139,7 @@ docs/design.md の「リポジトリの構成」にあるほかのパッケー�
 | `internal/supervisor/` | イメージ内用バイナリの `init` サブコマンドの本体。引数と環境変数の解析、依存の検査、起動できるサービスの選択、`/etc/hosts` に書く内容の生成、終了コードの決定、サービスの出力への接頭辞の付与、rootfs の中のディレクトリとファイルの用意はビルドタグのないファイルに置き、プロセスの起動、chroot、mount、mknod、ゾンビプロセスの回収、シグナルの受信は `supervisor_linux.go` に置く |
 | `examples/runner-debian/` | runner イメージのサンプルの Dockerfile と README |
 | `examples/mysql-redis/` | 公式の mysql と redis を使う結合テストの例。E2E テストの入力を兼ねる |
-| `e2e/` | E2E テスト。ビルドタグ `e2e` を付けたファイルにだけテストを置く。`e2e/testdata/` に、権限を落とした結果を出力する `check.sh` と、代替モード（`fallback/`）、停止の処理（`stop/`、`stop-kill/`）、unhealthy による終了（`unhealthy/`）、起動時の環境変数（`runtime-env/`）、bind の焼き込み（`bake-binds/`）の確認に使う compose ファイルと入力を置く |
+| `e2e/` | E2E テスト。ビルドタグ `e2e` を付けたファイルにだけテストを置く。`e2e/testdata/` に、権限を落とした結果を出力する `check.sh` と、代替モード（`fallback/`）、停止の処理（`stop/`、`stop-kill/`）、unhealthy による終了（`unhealthy/`）、起動時の環境変数（`runtime-env/`）、bind の焼き込み（`bake-binds/`）、`--pull` の値ごとの取得元（`pull/`）の確認に使う compose ファイルと入力を置く |
 | `docs/` | 設計書などの文書 |
 | `issues/` | issue の Markdown ファイル。運用は issues-workflow-pr スキルに従う |
 

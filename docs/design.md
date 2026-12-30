@@ -367,9 +367,22 @@ x-ocicompose:
 | `always` | 常にレジストリから取得する |
 | `never` | ローカルの Docker だけを探し、なければエラーにする |
 
+`--pull` は、接頭辞なしの参照だけに効く。
+`x-ocicompose.base` の runner イメージも、サービスのイメージと同じ規則で探す。
+`docker-daemon:` と `docker-archive:` の参照には、どの値も効かない。
+たとえば `--pull always` でも、`docker-daemon:` の参照はローカルの Docker から読む。
+参照ごとに接頭辞で明示した取得元のほうが、ビルド全体に効くオプションより具体的な指定だからである。
+
 `missing` を既定にした理由は、docker compose と同じ解決順にして、ローカルでビルドしたイメージを compose.yml の書き換えなしで使えるようにするためである。
 
-ローカルの Docker にイメージがあるかどうかは、`docker image inspect` で調べる。
+ローカルの Docker にイメージがあるかどうかは、`docker image inspect` で次のように調べる。
+
+1. プラットフォームを指定せずに `docker image inspect` を実行する。標準エラー出力に `No such image:` があれば、ローカルにないとみなす。
+2. 返ったイメージの OS とアーキテクチャが `--platform` と一致すれば、そのイメージを使う。
+3. 一致しなければ、`--platform` を付けて `docker image inspect` を実行し、対象のプラットフォームのイメージもあるかを調べる。containerd image store は 1 つの参照に複数のプラットフォームのイメージを持て、1 ではホストのプラットフォームのものを優先して返すためである。
+
+1 でプラットフォームを指定しないのは、イメージがない場合と、対象のプラットフォームのものだけがない場合を区別するためである。
+
 イメージの読み出しには、試作と同じく `docker save` を使う。
 Docker API を直接使わず docker CLI を呼ぶ理由は、依存ライブラリを増やさず、利用者の docker context 設定（colima などの接続先）をそのまま使えるからである。
 
@@ -377,7 +390,24 @@ Docker API を直接使わず docker CLI を呼ぶ理由は、依存ライブラ
 取得したイメージのアーキテクチャが `--platform` と一致しない場合は、ビルドを止める。
 `missing` でローカルのイメージのアーキテクチャが一致しない場合も、レジストリへの切り替えはせずにエラーにする。
 エラーメッセージでは、`docker pull --platform` で取り直すか、`--pull always` を付けるよう案内する。
+`never` では、`--pull always` を案内しない。
 黙ってレジストリに切り替えないのは、利用者がローカルで用意したイメージとは別のイメージが混ざるのを避けるためである。
+
+ローカルの Docker を調べられない場合は、次のように扱う。
+
+| 状況 | `missing` | `never` |
+|---|---|---|
+| docker CLI が見つからない | レジストリから取得する | エラーにする |
+| docker CLI はあるが、デーモンに接続できないなどの理由で調べられない | エラーにする | エラーにする |
+
+docker CLI が見つからないときに `missing` で続けるのは、`-o` だけを使うビルドを、Docker のない環境でも既定の設定で行えるようにするためである。
+この場合は、Docker が動いていて docker CLI だけが PATH にない環境で、同じタグの別のイメージをレジストリから取得する可能性がある。
+利用者が気付けるように、docker CLI が見つからなかったことをビルドのログに 1 回出し、レジストリからの取得に失敗したときのエラーにも含める。
+ローカルのイメージだけを使う場合は、`--pull never` か `docker-daemon:` を指定すれば、docker CLI が見つからないことがエラーになる。
+デーモンに接続できないときに `missing` でもエラーにするのは、docker CLI がある環境では、利用者がローカルにイメージを用意している可能性があるためである。
+`always` は、接頭辞なしの参照のために docker CLI を起動しないので、どちらの状況でもレジストリから取得する。
+
+ビルドのログには、runner イメージと各サービスのイメージについて、取得元（ローカルの Docker、レジストリ、`docker save` 形式の tar ファイル）を 1 行ずつ出す。
 
 レジストリの認証には、go-containerregistry の既定の keychain（`~/.docker/config.json` と credential helper）を使う。
 Docker Hub への接続先を `registry-1.docker.io` に揃える処理（試作の `hubTransport`）は残す。
@@ -673,7 +703,12 @@ macOS のホストでは、Linux コンテナを動かす環境（Docker Desktop
 Docker のバージョンは、CI（GitHub Actions の Ubuntu ランナー）に入っている版だけを正式対応とする。
 リリースのたびに、そのリリースの CI で検証した Docker Engine の版を README と CHANGELOG に記載する。
 それより古い版と新しい版は非保証とする。
-ocicompose が使う docker CLI の機能（`image inspect`、`save`、`load`）は古い版から変わっていないので、多くの版で動くと見込んでいるが、確かめるのは CI の版だけである。
+ocicompose が使う docker CLI の機能のうち、次の 2 つは Docker Engine の版に下限がある。
+
+- `docker save --platform`：Docker Engine 28.0（API 1.48）以降が要る。ローカルの Docker からイメージを読むときに必ず使う。
+- `docker image inspect --platform`：Docker Engine 28.1（API 1.49）以降が要る。ローカルのイメージについて Docker が既定で返すプラットフォームが、`--platform` の対象と異なるときにだけ使う。
+
+これらの版以降なら動くと見込んでいるが、確かめるのは CI の版だけである。
 ランナーの更新で Docker の版が上がったときは、次のリリースで記載を改める。
 
 ## 配布
@@ -775,7 +810,7 @@ mknod による代替モードの検証は、`/proc` を使わない小さなイ
 |---|---|---|
 | 単体テスト | compose の解析、`shellSplit`、`env_file` の読み込み、変数展開の有効と無効（無効時の警告を含む）、bind の判定（短い書式と長い書式）、PATH とユーザーの解決、平坦化（whiteout、ハードリンク） | macOS と Linux |
 | 結合テスト | 統合イメージの組み立て結果（レイヤーの中身、設定、ラベル、焼き込みのレイヤーの opaque whiteout と所有者） | macOS と Linux。Docker なしで、`docker-archive:` の入力を使う |
-| E2E テスト | 公式の mysql と redis を使った起動、`--bake-binds` で焼き込んだ初期化スクリプト（`/docker-entrypoint-initdb.d`）の実行、`docker run -e` で渡した `MYSQL_ROOT_PASSWORD` での接続、テストコマンドの終了コード、権限を落とす処理の確認、代替モード、停止処理 | GitHub Actions の Ubuntu ランナー（amd64、arm64）。Docker Engine を使う |
+| E2E テスト | 公式の mysql と redis を使った起動、`--bake-binds` で焼き込んだ初期化スクリプト（`/docker-entrypoint-initdb.d`）の実行、`docker run -e` で渡した `MYSQL_ROOT_PASSWORD` での接続、テストコマンドの終了コード、権限を落とす処理の確認、代替モード、停止処理、`--pull` の値ごとのイメージの取得元 | GitHub Actions の Ubuntu ランナー（amd64、arm64）。Docker Engine を使う |
 
 E2E テストでは、試作の `demo-runner/check.sh` と同じ観点（uid、CapEff、CapBnd、NoNewPrivs、mount の可否、ほかのサービスへのシグナルの可否）を確かめる。
 macOS のホストでの E2E テストは CI に含めず、リリース前に手動で確かめる。

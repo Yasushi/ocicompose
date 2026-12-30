@@ -979,6 +979,15 @@ func TestParseWarnings(t *testing.T) {
 			},
 		},
 		{
+			// pull_policy には、ビルド全体の取得元を決める --pull を案内する。
+			name: "pull_policy の案内",
+			yaml: "services:\n  a:\n    image: x\n    pull_policy: always\n",
+			want: []string{
+				`c.yml:4:5: services.a.pull_policy: "pull_policy" is not supported by ocicompose and is ignored; ` +
+					`ocicompose chooses where to get images with "ocicompose build --pull missing|always|never" for all services`,
+			},
+		},
+		{
 			// volumes は要素ごとに警告する。位置は、短い書式では要素の文字列、長い書式では要素のマップである。
 			// --bake-binds なしの bind は、--bake-binds を案内して無視する。
 			name: "volumes の警告",

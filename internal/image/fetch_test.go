@@ -61,7 +61,7 @@ func TestFetchArchive(t *testing.T) {
 		if err != nil {
 			t.Fatalf("絶対パスの docker-archive: を読めなかった: %v", err)
 		}
-		assertDiffIDs(t, got, img)
+		assertDiffIDs(t, got.Image, img)
 	})
 	t.Run("BaseDir を起点にした相対パス", func(t *testing.T) {
 		// カレントディレクトリは BaseDir と異なるので、カレントディレクトリを起点にすると読めない。
@@ -69,7 +69,7 @@ func TestFetchArchive(t *testing.T) {
 		if err != nil {
 			t.Fatalf("相対パスの docker-archive: を読めなかった: %v", err)
 		}
-		assertDiffIDs(t, got, img)
+		assertDiffIDs(t, got.Image, img)
 	})
 }
 

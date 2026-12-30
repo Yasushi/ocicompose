@@ -2,7 +2,7 @@
 
 - Priority: Medium
 - Created: 2026-11-16
-- Completed: {YYYY-MM-DD}
+- Completed: 2026-12-29
 - Model: Opus 5.5
 - Branch: feature/add-pull-policy
 - Polished: 2026-12-27
@@ -310,3 +310,37 @@ E2E テスト：
 - CHANGELOG.md の `## develop` の `ADD` に、次の趣旨のエントリがある：`build` に `--pull missing|always|never` を加えた。既定の `missing` では、接頭辞なしの参照（`image` と `x-ocicompose.base`）をローカルの Docker から先に探し、なければレジストリから取得する。`always` は常にレジストリから、`never` はローカルの Docker だけから取得する。ローカルのイメージに対象のプラットフォームがない場合と、Docker のデーモンに接続できない場合は、レジストリに切り替えずにエラーにする。docker CLI が見つからない場合は、`missing` ではレジストリから取得し、取得に失敗したときはローカルを探していないことをエラーに含める。`docker-daemon:` と `docker-archive:` の参照には効かない。ビルドのログに各イメージの取得元を出す。サービスの `pull_policy` の警告に `--pull` の案内を添える。
 
 ## 解決方法
+
+`build` に `--pull missing|always|never` を加え、既定の `missing` で、接頭辞なしの参照をローカルの Docker から先に探すようにした。
+`make check` と `make e2e` は、どちらもクラウドのコンテナで成功した。
+
+変更は次のとおりである。
+
+- `internal/image/pull.go`（新規）：`PullPolicy`、`ParsePullPolicy`、`Source`、`Fetched` を定義した。`fetchUnprefixed` が接頭辞なしの参照を `Fetcher.Pull` に従って取得し、`findLocal` がローカルの Docker にあるかを調べる。
+- `internal/image/fetch.go`：`Fetcher` に `Pull` を加え、`Fetch` の戻り値を `*Fetched` にした。`docker save` で読む処理を `dockerSave` に分け、`docker-daemon:` の参照と、ローカルで見つかった接頭辞なしの参照の両方で使う。
+- `cmd/ocicompose/build.go`：`--pull` の解析と、取得元のログを加えた。
+- `internal/compose/compose.go`：`serviceHints` に `pull_policy` の案内を加えた。
+- テスト：`internal/image/pull_test.go`、`e2e/pull_test.go`（`TestPull`）、`e2e/testdata/pull/` を加えた。`TestMySQLRedis` に既定の取得元と `--pull always` の確認を加え、E2E テストの `setup` で公式のイメージを `docker pull` するようにした。
+- 文書：docs/design.md の「イメージの取得」「動作環境」「テストと CI」、CODEBASE.md、`examples/mysql-redis/README.md`、`examples/runner-debian/README.md`、CHANGELOG.md の `## develop` の `ADD` を更新した。
+
+設計方針に書いていない動作を 1 つ加えた。
+シグナルによる中断で `docker image inspect` が止まった場合は、Docker の起動やプラットフォームの不一致を案内せず、中断したことだけをエラーにする。
+この動作を確かめるテストはない。
+
+### 検証
+
+- `make check`：成功した（golangci-lint は 0 件）。
+- `make e2e`：成功した（229 秒）。`TestPull` の、複数のプラットフォームを持つイメージのサブテストも実行した。
+- コードレビューの指摘で、`TestPull` の「missing で docker CLI がない」を直した。このサブテストは PATH を空のディレクトリにするので、Docker Desktop のように `~/.docker/config.json` に `credsStore` がある環境では、credential helper が見つからずに失敗する。`DOCKER_CONFIG` も空のディレクトリにして、設定を読ませないようにした。`credsStore` を書いた設定ファイルを使い、修正前の条件で失敗し、修正後の条件で成功することを、クラウドのコンテナで確かめた。修正後は `make check` に当たる検査と `TestPull` を実行し、成功した。ほかの E2E テストは変更の影響を受けないので、再実行していない。
+- 未確認：macOS での実行と、classic の image store での実行。
+- CODEBASE.md の `make e2e` の所要時間は、macOS では測り直せないので、下の環境で測った値に書き換えた。
+
+実行した環境は次のとおりである。
+
+- ホスト：Ubuntu 24.04.5 LTS（クラウドのコンテナ、Linux 6.18）、x86_64
+- Docker：Docker Engine 29.10.2（client と server、API 1.57、linux/amd64）、containerd image store
+- Go：go1.27.5 linux/amd64
+
+### PR とマージコミット
+
+- PR: https://github.com/Yasushi/ocicompose/pull/31
