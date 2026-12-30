@@ -2,7 +2,7 @@
 
 - Priority: Medium
 - Created: 2026-11-16
-- Completed: {YYYY-MM-DD}
+- Completed: 2026-12-30
 - Model: Opus 5.5
 - Branch: feature/doc-user-guides
 - Polished: 2026-12-27
@@ -22,7 +22,7 @@
 - `0018`（完了 2026-12-29）: docs/compose.md に書く `--pull` と、ローカルの Docker から先に探す動作を確定させるため。
 - `0019`（完了 2026-12-29）: docs/runner.md に書く `OCICOMPOSE_USER` を確定させるため。
 - `0020`（完了 2026-12-30）: docs/runner.md に書く runner イメージの検査のエラーと警告を確定させるため。
-- `0021`（open）: README.md を作るため。この issue は、README.md の文書を案内する節に利用者向けの文書を加え、docs/design.md への案内を利用者向けの文書への案内に変える。
+- `0021`（完了 2026-12-30）: README.md を作るため。この issue は、README.md の文書を案内する節に利用者向けの文書を加え、docs/design.md への案内を利用者向けの文書への案内に変える。
 
 ## 関連 issue
 
@@ -52,7 +52,7 @@ docs/design.md が「文書に明記する」「文書で案内する」とし�
 文書：
 
 - docs/ には design.md だけがある。
-- README.md、LICENSE、CONTRIBUTING.md、SECURITY.md はない（0021 で作る）。
+- README.md、LICENSE、CONTRIBUTING.md、SECURITY.md は 0021 で作った。
 - docs/design.md の「リポジトリの構成」は、docs/ に `background.md`（起動方式の比較）、`runner.md`（runner イメージの作り方）、`compose.md`（compose の対応範囲）を置くとしている。この 3 つに、統合イメージの起動の仕方を書く文書はない。
 - docs/design.md の「目的と位置づけ」は、ほかの方式（Docker-in-Docker、Pod 型、proot など）との比較が試作に付属する方式比較表にあるとし、その比較を docs/background.md として文書化するとしている。比較表（`poc/静的composeの起動方式比較 - 起動方式の比較.csv`）はリポジトリに含めていない。CODEBASE.md も「試作（`poc/`）はリポジトリに含めていない」としている。比較表の中身は、2026-12-27 にユーザーの回答を受けて、この issue の「起動方式の比較表の写し」に転記した。
 - docs/design.md が利用者向けの文書に書くとした事項は次のとおりである（節の名前で示す）。
@@ -385,7 +385,9 @@ docker run --rm --cap-add SYS_ADMIN --security-opt apparmor=unconfined \
 ## 解決方法
 
 利用者向けの文書を 4 つ加え、docs/design.md、CODEBASE.md、`examples/runner-debian/README.md`、CHANGELOG.md、`cmd/ocicompose/build.go` のコメントを設計方針のとおりに変えた。
-README.md の変更は、0021 のマージのあとに行う。
+0021 のマージのあとに main を取り込み、README.md の文書の節に 4 つの文書へのリンクを加えた。
+README.md の制約と停止の説明は要点だけを残し、詳細の案内先を docs/design.md から該当する文書の節に変えた。
+起動オプションの表は、最初の起動に要るので README.md にも残した。
 
 設計方針から変えた点は次のとおりである。
 
@@ -414,7 +416,8 @@ README.md の変更は、0021 のマージのあとに行う。
 | 常駐、`-p`、`-P`、`/oc wait`、`/oc run`、`/oc exec` | 接続、終了コード、ユーザーとケーパビリティ | 文書のとおり |
 | SIGTERM を無視するサービスの `docker stop -t 3` と `-t 10` | 終了コード 137 と 0、SIGKILL のログ | 文書のとおり |
 | `OCICOMPOSE_USER`（`/etc/passwd` にない uid）、`x-ocicompose.privileged` | ユーザー名、`HOME`、bind mount したファイルの所有者、`CapEff` | 文書のとおり |
-| `make check`、`make e2e` | すべてのテスト | 成功（E2E テストは 336 秒） |
+| `make check`、`make e2e` | すべてのテスト | 成功（E2E テストは 336 秒）。main の取り込みで Go のコードは変わらないので、取り込んだあとは再実行していない |
+| README.md と文書の相対リンク、見出しのアンカー | リンク先があること | すべて存在する |
 | 初期状態の焼き込み | seed の行を読めること、`Config.Cmd` が空であること、`Config.Env` に `-e` の値が残ること、テストコマンドなしの起動で seed を流し直さないこと、`MYSQL_ROOT_PASSWORD` を変えると認証に失敗すること、`OCICOMPOSE_USER` を空にする `--change` | 文書のとおり |
 
 準備完了までの時間は、`examples/mysql-redis` の統合イメージを `docker run -d` で起動してから `/oc wait` が終わるまでを、5 回ずつ測った。
@@ -426,6 +429,6 @@ README.md の変更は、0021 のマージのあとに行う。
 - SELinux が有効なホスト。`label=disable` は 0032 での確認による。
 - macOS（Docker Desktop の `default-stop-timeout` と、bind mount の所有者の変換を含む）と arm64。
 
-### PR
+### PR とマージコミット
 
 - PR: https://github.com/Yasushi/ocicompose/pull/52
