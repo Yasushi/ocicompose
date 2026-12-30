@@ -1,0 +1,10 @@
+# x-ocicompose.privileged を OCICOMPOSE_USER で上書きできないことの確認に使う compose ファイル。
+x-ocicompose:
+  base: docker-daemon:ocicompose-e2e/runner-debian:latest
+  user: "1000:1000"
+  privileged: true
+
+services:
+  box:
+    image: busybox
+    command: ["sleep", "3600"]

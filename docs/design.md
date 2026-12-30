@@ -124,8 +124,8 @@ docker exec <コンテナ> /oc run -- <cmd>
 |---|---|
 | テストコマンドが終了した | テストコマンドの終了コード（シグナルで終了した場合は 128 + シグナル番号） |
 | サービスが起動に失敗した、準備完了前に異常終了した、準備完了を待つ時間を超えた | 1 |
-| compose ファイルや引数の誤り、`OCICOMPOSE_READY_TIMEOUT` か `OCICOMPOSE_STOP_TIMEOUT` の誤り | 2 |
-| `run` と `exec` が権限を落とす処理やコマンドの探索に失敗した、`exec` がサービスの環境変数を決められなかった | 126 |
+| compose ファイルや引数の誤り、`OCICOMPOSE_READY_TIMEOUT`、`OCICOMPOSE_STOP_TIMEOUT`、`OCICOMPOSE_USER` の誤り | 2 |
+| `run` と `exec` が権限を落とす処理やコマンドの探索に失敗した、`run` が `/run/ocicompose/runner.json` を読めなかった、`exec` がサービスの環境変数を決められなかった | 126 |
 | `run` と `exec` に渡したコマンドが見つからない | 127 |
 | テストコマンドを指定し、それが終了する前に SIGTERM か SIGINT で停止した | 128 + 受け取ったシグナルの番号 |
 | テストコマンドを指定せず、SIGTERM か SIGINT で停止した | 0 |
@@ -571,6 +571,13 @@ init の停止の処理を最後まで動かすには、`docker stop -t 10` の�
 試作では、この方法で準備完了までの時間が約 8.2 秒から 1.2〜2.5 秒に縮んだ。
 本番実装では専用のサブコマンドは設けず、`docker commit` を使う手順を文書で案内する。
 
+焼き込むコンテナを `-e OCICOMPOSE_USER=...` を付けて起動した場合は、次のように値を空にする。
+空にしないと、焼き込んだイメージを使う全員のテストコマンドが、焼き込んだ人の uid で動く。
+
+```
+docker commit --change 'ENV OCICOMPOSE_USER=' <コンテナ> <イメージ>
+```
+
 ## runner イメージ
 
 ### 役割
@@ -592,7 +599,7 @@ runner イメージに求める条件は次のとおりである。
 |---|---|---|
 | アーキテクチャが `--platform` と一致する | 一致しないと、テストコマンドが exec format error で失敗する | する（エラー） |
 | `/svc` と `/.ocicompose` を持たない | 統合イメージがこれらのパスにサービスと init を置くため、中身が混ざる | する（エラー） |
-| `x-ocicompose.user` を名前で指定する場合は、`/etc/passwd` にそのユーザーがある | `run` が `/etc/passwd` からユーザーを引くため。数値の uid と gid なら不要 | する（エラー） |
+| `x-ocicompose.user` を名前で指定する場合は、`/etc/passwd` にそのユーザーがある | init が `/etc/passwd` からユーザーを引くため。数値の uid と gid なら不要 | する（エラー） |
 | テストコマンドに必要なコマンドとライブラリが入っている | テストコマンドは runner の rootfs 上だけで動くため | しない |
 | `ENTRYPOINT` と `CMD` に頼らない | 統合イメージでは init に置き換わり、runner イメージの値は使われない | しない（設定されていれば警告） |
 
@@ -619,24 +626,101 @@ docker run --rm --cap-add SYS_ADMIN --security-opt apparmor=unconfined \
 
 テストコマンドのユーザーは、次の順で決まる。
 
-1. `docker run` 時の `OCICOMPOSE_USER`
-2. `x-ocicompose.user`
-3. runner イメージの `USER`
-4. いずれもなければ root（ケーパビリティなし）
+1. `docker run` 時の `OCICOMPOSE_USER`（出所は `OCICOMPOSE_USER`）
+2. `x-ocicompose.user`（出所は `image`）
+3. runner イメージの `USER`（出所は `image`）
+4. いずれもなければ root（ケーパビリティなし。出所は `default`）
 
-`OCICOMPOSE_USER` を読むのは init だけである。
-init は起動時にユーザーを決め、その結果を root 所有のファイル `/run/ocicompose/runner.json`（パーミッション 0644）に書く。
-`run` は環境変数を読まず、このファイルからユーザーを読む。
+2 と 3 は build が 1 つの値にまとめて `services.json` の `runner.user` に書くので、init は区別しない。
+
+`OCICOMPOSE_USER` でユーザーを決めるのは init だけである。
+init は、サービスを起動する前に、runner の rootfs の `/etc/passwd` と `/etc/group` でユーザーを解決する。
+テストコマンドを指定しない起動でも、`docker exec` で `run` を使う場合に備えて解決する。
+解決できなければ、サービスを起動せずに終わる。
+uid と gid の 4294967295 は、カーネルでは -1（変更しない、または無効）を表すので、解決できない値として扱う。
+終了コードは、出所が `OCICOMPOSE_USER` なら 2（`docker run` に渡した値の誤り）、`image` なら 1（統合イメージの設定の誤り）である。
+
+解決したユーザーは、root 所有のファイル `/run/ocicompose/runner.json`（パーミッション 0644）に書く。
+`run` は、環境変数ではなくこのファイルのユーザーに切り替える。
 この方式にした理由は、権限を落とされたテストコマンドが `OCICOMPOSE_USER` を書き換えて `run` を呼び直しても、ユーザーを変えられないようにするためである。
 `run` 自体にもユーザーを切り替える権限はない（ケーパビリティを落としたあとの一般ユーザーは setuid できない）ので、この仕組みは誤った設定を防ぐためのものであり、安全性を保証するものではない（「権限と安全性」の節を参照）。
 
-指定した uid が runner イメージの `/etc/passwd` にない場合、init は次の2つを行う。
+`runner.json` の形式は次のとおりである。
+
+| キー | 内容 |
+|---|---|
+| `source` | 指定の出所。`OCICOMPOSE_USER`、`image`、`default` のどれか |
+| `spec` | 解決に使った指定。出所が `default` なら空文字列 |
+| `uid`、`gid`、`groups` | 解決した uid、gid、補助グループの gid の配列 |
+| `name` | `/etc/passwd` のエントリーの名前。エントリーがなければ省く |
+| `home` | ホームディレクトリ。なければ省く |
+
+指定だけでなく解決した結果を書くのは、`run` が `/etc/passwd` を読み直さないようにするためである。
+uid 0 のテストコマンドは、ケーパビリティがなくても root 所有の `/etc/passwd` を書き換えられるので、読み直すとユーザーを変えられる。
+`runner.json` がなければ、`run` は終了コード 126 で終わる。
+`services.json` の `runner.user` で代用すると、init が `runner.json` を書く前の `run --no-wait` が、`OCICOMPOSE_USER` と違うユーザーでコマンドを実行するためである。
+
+init は、起動の最初に、前回の実行の `runner.json` と準備完了のファイルを消す。
+コンテナを再起動した場合と、`docker commit` で焼き込んだイメージを起動した場合に、`run` が前回のユーザーでコマンドを実行しないようにするためである。
+
+`docker exec` で `run` を呼んだ場合も、`runner.json` のユーザーに切り替える。
+`docker exec -e OCICOMPOSE_USER=...` のように、init がユーザーを決めるのに使わなかった値が環境変数にあれば、`run` はその値を使わないことを標準エラー出力に警告して続ける。
+
+#### uid が `/etc/passwd` にない場合
+
+決まった uid が runner イメージの `/etc/passwd` になく、0 でもない場合、init は次の2つを行う。
+指定の出所にはよらない。
 
 - `/etc/passwd` に、その uid と gid を持つ `ocicompose` という名前のエントリーを追加する。git や ssh など、自分のユーザー名を引けないと失敗するツールがあるためである。
-- そのユーザーが所有するホームディレクトリ `/run/ocicompose/home` を作り、`HOME` に設定する。runner イメージの `HOME`（多くは `/root`）は、一般ユーザーには書き込めないことが多いからである。
+- そのユーザーが所有するホームディレクトリ `/run/ocicompose/home`（パーミッション 0700）を作り、`HOME` に設定する。runner イメージの `HOME`（多くは `/root`）は、一般ユーザーには書き込めないことが多いからである。すでにディレクトリがあれば、中身を残し、所有者を変える。
+
+ホームディレクトリの中身の所有者も、そのユーザーに変える。
+Docker が mount の位置までの途中に root の所有で作るディレクトリと、`docker commit` で焼き込んだイメージに残る前回の uid のファイルに、テストコマンドが書き込めるようにするためである。
+ただし、ホームディレクトリの下に mount したものは、ホストのファイルなので所有者を変えない。
+ホームディレクトリそのものに mount した場合は、そのディレクトリの所有者だけを変え、中身は変えない。
+所有者を変えられない場合（読み込み専用の mount など）は、警告をログに出して続ける。
+
+uid が `/etc/passwd` にある場合は、エントリーのホームディレクトリを `HOME` に設定する。
+uid 0 では、`/etc/passwd` にあるかどうかによらず `HOME` を変えない。
+
+追加するエントリーは次の形である。
+
+```
+ocicompose:x:<uid>:<gid>:ocicompose runtime user:/run/ocicompose/home:/bin/sh
+```
+
+5 番目のフィールド（GECOS）の `ocicompose runtime user` は、init が追加したことを示す目印である。
+init は起動のたびに、目印のある行を除いてからユーザーを解決する。
+初期状態を `docker commit` で焼き込んだイメージには、前回の起動で追加した行が残っているためである。
+
+`docker commit` は、`-e` で渡した `OCICOMPOSE_USER` の値もイメージの `Env` に引き継ぐ（「起動時の環境変数」を参照）。
+そのまま起動すると、`-e` を付けなくても、焼き込んだときのユーザーになる。
+避ける方法は「初期状態の焼き込み」に書く。
+
+`/etc/passwd` は、同じディレクトリの一時ファイルに書いてから `rename` で置き換える。
+`docker run -v` でホストの `/etc/passwd` を bind mount している場合に、ホストのファイルを書き換えないためである。
+次の場合はエントリーを追加せず、警告をログに出して続ける。
+テストコマンドはユーザー名なしで動き、`HOME` は `/run/ocicompose/home` になる。
+
+- `/etc/passwd` を置き換えられない（bind mount、読み込み専用のファイルシステムなど）。
+- `/etc/passwd` がシンボリックリンクである。
+- 目印のない `ocicompose` という名前のユーザーが、runner イメージにいる。
+
+`/etc/group` には何も追加しない。
+上のツールが引くのはユーザー名だけであり、gid は runner イメージの既存のグループと重なることが多いためである。
+
+#### `x-ocicompose.privileged` との組み合わせ
 
 `x-ocicompose.privileged` は、`OCICOMPOSE_USER` で上書きできない。
 ケーパビリティを残すかどうかはビルド時に決める設定であり、実行時の環境変数で緩められるようにすると、ビルド時の設定の意味がなくなるからである。
+
+| `x-ocicompose.privileged` | uid | テストコマンドの状態 |
+|---|---|---|
+| false | すべて | ケーパビリティを持たず、`no_new_privs` が立つ |
+| true | 0 以外 | ケーパビリティを持たない（カーネルが `setuid` のときに消す）。`no_new_privs` は立たない |
+| true | 0 | ケーパビリティを持ち、`no_new_privs` は立たない |
+
+`x-ocicompose.privileged` が true なら、init はそのことをログに出す。
 
 ### サンプル
 
@@ -813,7 +897,7 @@ mknod による代替モードの検証は、`/proc` を使わない小さなイ
 |---|---|---|
 | 単体テスト | compose の解析、`shellSplit`、`env_file` の読み込み、変数展開の有効と無効（無効時の警告を含む）、bind の判定（短い書式と長い書式）、PATH とユーザーの解決、平坦化（whiteout、ハードリンク） | macOS と Linux |
 | 結合テスト | 統合イメージの組み立て結果（レイヤーの中身、設定、ラベル、焼き込みのレイヤーの opaque whiteout と所有者） | macOS と Linux。Docker なしで、`docker-archive:` の入力を使う |
-| E2E テスト | 公式の mysql と redis を使った起動、`--bake-binds` で焼き込んだ初期化スクリプト（`/docker-entrypoint-initdb.d`）の実行、`docker run -e` で渡した `MYSQL_ROOT_PASSWORD` での接続、テストコマンドの終了コード、権限を落とす処理の確認、代替モード、停止処理、`--pull` の値ごとのイメージの取得元、古い API のデーモンからのイメージの取得 | GitHub Actions の Ubuntu ランナー（amd64、arm64）。Docker Engine を使う |
+| E2E テスト | 公式の mysql と redis を使った起動、`--bake-binds` で焼き込んだ初期化スクリプト（`/docker-entrypoint-initdb.d`）の実行、`docker run -e` で渡した `MYSQL_ROOT_PASSWORD` での接続、テストコマンドの終了コード、権限を落とす処理の確認、代替モード、停止処理、`--pull` の値ごとのイメージの取得元、古い API のデーモンからのイメージの取得、`OCICOMPOSE_USER` によるユーザーの上書き | GitHub Actions の Ubuntu ランナー（amd64、arm64）。Docker Engine を使う |
 
 E2E テストでは、試作の `demo-runner/check.sh` と同じ観点（uid、CapEff、CapBnd、NoNewPrivs、mount の可否、ほかのサービスへのシグナルの可否）を確かめる。
 macOS のホストでの E2E テストは CI に含めず、リリース前に手動で確かめる。
