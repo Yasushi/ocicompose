@@ -19,6 +19,7 @@
 
 - `0008`（完了 2026-11-20）: `run` を実装した。0008 の時点では `run` がテストコマンドのユーザーを解決していたが、0019 で init に移った。
 - `0018`（完了 2026-12-29）: `--pull`。`Fetcher.Fetch` の戻り値を `*image.Fetched` に変え、接頭辞なしの参照をローカルの Docker から先に探すようにした。runner イメージも同じ規則で取得する。アーキテクチャの検査は `Fetcher.checkPlatform` のままであり、この issue でも変えない。
+- `0031`（完了 2026-12-30）: API の版が 1.48 より古いデーモンでは、`docker save` に `--platform` を付けずにローカルのイメージを読む。この場合に `checkPlatform` が失敗すると、エラーに API の版の説明が加わる。検査の条件は変わらない。
 - `0019`（完了 2026-12-29）: `OCICOMPOSE_USER` で起動時にテストコマンドのユーザーを上書きする。ユーザーの解決を `run` から init に移した。この issue はビルド時に決まるユーザー（`x-ocicompose.user`、なければ runner イメージの `USER`）だけを検査する。`OCICOMPOSE_USER` の値は、init が起動時に検査する。
 - `0017`（完了 2026-12-29）: `--bake-binds`。シンボリックリンクの解決の規則を `rootfs.ResolveFunc` に切り出した。この issue は、runner イメージの `/etc/passwd` と `/etc/group` のパスの解決に使う。
 - `0022`（open）: 利用者向けの文書。runner イメージの要件と、この issue の検査のエラーと警告を書く。
@@ -308,7 +309,11 @@ runner image "<参照>" sets ENTRYPOINT <値>, which the integrated image does n
 
 - 上記の設計方針のとおりに実装され、`make check` と `make e2e` が通る。
 - docs/design.md の「要件」と「テストと CI」、CODEBASE.md の「コードの配置」が、設計方針のとおりに更新されている。
-- `make check` と `make e2e` を実行した環境（ホストの OS とアーキテクチャ、Docker の種類と版）を `## 解決方法
+- `make check` と `make e2e` を実行した環境（ホストの OS とアーキテクチャ、Docker の種類と版）を `## 解決方法` に書いている。
+- CHANGELOG.md の `## develop` に、次の内容を `ADD` として記載している。
+  - `build` が、サービスのイメージを取得する前に runner イメージを検査するようにした。whiteout を適用したあとのファイルシステムに `/svc`、`/.ocicompose`、`/oc` のどれかが空のディレクトリ以外の形であれば、エラーにする（終了コード 1）。統合イメージは runner イメージに使えない。テストコマンドのユーザー（`x-ocicompose.user`、なければ runner イメージの `USER`）を runner イメージの `/etc/passwd` と `/etc/group` で解決できなければエラーにする（終了コード 2）。runner イメージに `ENTRYPOINT` があれば、統合イメージでは使われないことを警告する。この警告は `--strict` でもエラーにしない。
+
+## 解決方法
 
 設計方針のとおりに実装した。
 
@@ -329,8 +334,8 @@ runner image "<参照>" sets ENTRYPOINT <値>, which the integrated image does n
 
 実行環境は、Ubuntu 24.04.5（linux/amd64）と Docker Engine 29.10.2 である。
 
-- 0017、0018、0019、0029 を含む main に rebase したあとで、`make check` の内容（`go vet ./...`、`golangci-lint run`、`go test -race ./...`）を並列に実行し、すべて通った。
-- `make e2e`：成功した。リポジトリを変更せず、`examples/runner-debian` の runner イメージで実行した。所要時間は 362 秒（CLI のビルドを含む）である。runner イメージの検査による誤検出はなかった。
+- 0027、0028、0031 までを含む main（`e3c1aff`）に rebase したあとで、`make check` の内容（`go vet ./...`、`golangci-lint run`、`go test -race ./...`）を並列に実行し、すべて通った。
+- `make e2e`：0017、0018、0019、0029 を含む main（`f185eb5`）に rebase した時点では成功した。リポジトリを変更せず、`examples/runner-debian` の runner イメージで実行し、runner イメージの検査による誤検出はなかった。`e3c1aff` の取り込み後は未確認である。
 
 ### PR とマージコミット
 
