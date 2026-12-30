@@ -89,10 +89,18 @@ type Fetched struct {
 // noSuchImage は、ローカルの Docker にイメージがないときに、docker image inspect の標準エラー出力に含まれる文言である。
 //
 // docker image inspect は、イメージがない場合もデーモンに接続できない場合も終了コード 1 で終わるので、文言で区別する。
-// 文言はデーモンが返すもので、classic と containerd のどちらの image store でも同じである
+// 文言はデーモンが返す。
+// Docker は、classic と containerd のどちらの image store でも「No such image: <参照>」を返す
 // （moby の daemon/images/image.go の ErrImageDoesNotExist と、daemon/containerd/image.go の resolveImage）。
-// 文言が変わった場合は、E2E テストの TestPull の「ローカルにない参照」が失敗する。
-const noSuchImage = "No such image:"
+// podman は「failed to find image <参照>: <正規化した参照>: No such image」を返す。
+// 両方に一致するように、コロンを含めない。
+// Docker の文言が変わった場合は、E2E テストの TestPull の「ローカルにない参照」が失敗する。
+const noSuchImage = "No such image"
+
+// isNoSuchImage は、失敗した docker image inspect の標準エラー出力 stderr が、イメージがないことを表すかを返す。
+func isNoSuchImage(stderr string) bool {
+	return strings.Contains(stderr, noSuchImage)
+}
 
 // fetchUnprefixed は、接頭辞なしの参照 ref を f.Pull に従って取得する。
 //
@@ -168,7 +176,7 @@ func (f *Fetcher) findLocal(ctx context.Context, ref string) (bool, error) {
 	case ctx.Err() != nil:
 		// 中断で docker CLI が止まった場合に、Docker の起動や接続先の確認を案内しない。
 		return false, fmt.Errorf("look up the image in the local Docker: %w", ctx.Err())
-	case strings.Contains(stderr, noSuchImage):
+	case isNoSuchImage(stderr):
 		return false, nil
 	default:
 		advice := "start Docker or check the docker context"

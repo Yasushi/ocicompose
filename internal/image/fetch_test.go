@@ -222,3 +222,32 @@ func TestFetchInvalidReference(t *testing.T) {
 		})
 	}
 }
+
+// TestAPIVersionBefore は、docker save に --platform を付けるかを決める、Docker API の版の比較を確かめる。
+// 古い API を使うデーモンでの取得は、E2E テストの TestOldDockerAPI で確かめる。
+func TestAPIVersionBefore(t *testing.T) {
+	cases := map[string]bool{
+		// podman の Docker 互換 API の版（5.7 までと 5.8 以降）。
+		"1.41": true,
+		"1.44": true,
+		// 境界の前後。
+		"1.47": true,
+		"1.48": false,
+		"1.57": false,
+		// 文字列として比べると、1.48 より古いと判定してしまう版。
+		"1.100": false,
+		"2.0":   false,
+		"0.99":  true,
+		// 解析できない版は古くないとみなし、--platform を付ける。
+		"":       false,
+		"1":      false,
+		"1.x":    false,
+		"x.1":    false,
+		"1.44.0": false,
+	}
+	for version, want := range cases {
+		if got := apiVersionBefore(version, savePlatformAPIMajor, savePlatformAPIMinor); got != want {
+			t.Errorf("%q の判定が %t、期待値は %t", version, got, want)
+		}
+	}
+}
