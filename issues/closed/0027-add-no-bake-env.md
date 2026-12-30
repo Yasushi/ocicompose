@@ -217,13 +217,18 @@ compose の解析（`internal/compose/`）：
 - `make check`：成功した（golangci-lint は 0 件）。
 - `make e2e`：成功した（356 秒）。
 - 0031（PR 35）がマージされた main（`128aac1`）を取り込み、docs/design.md の衝突を解消したあとに、`make check` と `make e2e`（300 秒）をやり直し、成功した。
-- 未確認：macOS での実行。
+- macOS：ユーザーが `make test` と `make e2e` に当たるテストを実行済みである（PR 38 のコメントでの報告による）。
 
 実行した環境は次のとおりである。
 
 - ホスト：Ubuntu 24.04.5 LTS（クラウドのコンテナ）、x86_64
 - Docker：Docker Engine 29.10.2、containerd image store
 - Go：go1.27.5 linux/amd64
+
+ユーザーが macOS で実行した環境は次のとおりである。
+
+- ホスト：macOS 27.3.1、arm64
+- Docker：Docker Desktop 4.103.0（249122）、Docker Engine 29.10.2、linux/arm64
 
 ### PR とマージコミット
 
