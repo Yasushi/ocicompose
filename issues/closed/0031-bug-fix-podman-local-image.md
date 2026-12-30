@@ -166,6 +166,11 @@ macOS の podman（Docker 互換 API 1.44）で `make e2e` を実行すると、
 - 代替モードのテストで `--cap-add MKNOD` を明示した。podman は `CAP_MKNOD` を既定で付けず、代替モードが `/dev` のデバイスを作れないためである。docs/design.md にも書いた。
 - `TestOldDockerAPI` で、メッセージの API の版の値を確かめないようにした。API が 1.44 より古いデーモンでは、docker CLI がさらに版を下げるためである。
 
+macOS の podman 6.2.0（docker CLI 29.10.2）で、上の修正を入れて `make e2e` を実行すると、runner イメージの取得と統合イメージのビルドは通り、次の 2 つの原因で失敗が残った。
+
+- `/proc` の mount が `permission denied` になり、mysql と redis が終了した。`--security-opt label=disable` を付けると拒否されなくなったので、podman machine の SELinux による拒否と判断した。E2E テストの起動オプションに加え、docs/design.md と `examples/mysql-redis/README.md` に書いた。
+- `docker exec` が `ExecInspectResponse.DetachKeys` のエラーで終了コード 1 になった。`~/.docker/config.json` に `detachKeys` を設定すると、クラウド環境の podman 4.9.3 でも同じエラーを再現できた。podman は受け取った値を文字列のまま返し、docker CLI 29 以降は base64 として読む。ocicompose では直せないので、CODEBASE.md に避け方を書いた。
+
 直したあとに、クラウド環境（Ubuntu 24.04、x86_64）で、E2E テストを分けて実行し、podman 4.9.3 と Docker Engine 29.10.2 の両方ですべて通った。
 podman では、「複数のプラットフォームを持つイメージ」のサブテストだけを、containerd image store ではないので飛ばした。
 この環境の podman 4.9.3 は、新しい runc と組み合わせるとコンテナの中で fork できない。

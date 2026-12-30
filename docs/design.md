@@ -752,6 +752,7 @@ MySQL 8.4 の既定の認証方式（`caching_sha2_password`）で接続でき�
 公式イメージ（mysql、redis など）を動かすには、コンテナに `CAP_SYS_ADMIN` が必要である。
 各サービスの rootfs に `/proc` を mount するためである。
 AppArmor が有効なホスト（Ubuntu など）では、さらに `--security-opt apparmor=unconfined` が必要になる。
+SELinux が有効なホスト（macOS の podman machine など）では、`--security-opt label=disable` が必要になる。
 
 ```sh
 docker run --rm --cap-add SYS_ADMIN --security-opt apparmor=unconfined -v "$PWD":/work <統合イメージ> ./it.sh
@@ -781,7 +782,7 @@ Podman は `CAP_MKNOD` を既定で付けないので、代替モードで `/dev
 | コンテナランタイム | Docker Engine、Docker Desktop、colima | 正式対応。CI では Linux の Docker Engine で検証する |
 | コンテナランタイム | Podman、rootless Docker、OrbStack など | 非保証。`-o` で書き出した tar を読み込めば動く可能性がある |
 | セキュリティモジュール | AppArmor | `--security-opt apparmor=unconfined` で動作することを確かめている |
-| セキュリティモジュール | SELinux | 非保証。mount が拒否される可能性がある |
+| セキュリティモジュール | SELinux | 非保証。mount が拒否される。macOS の podman machine では、`--security-opt label=disable` を付けると拒否されないことを確かめた |
 
 `build` はホストで動き、`init` などはコンテナ内（Linux）でだけ動く。
 macOS のホストでは、Linux コンテナを動かす環境（Docker Desktop か colima）が別に必要である。

@@ -30,7 +30,9 @@ const (
 // 統合イメージを起動する docker run のオプションである。
 var (
 	// privilegedRunArgs は、公式イメージを動かすのに必要なオプションである（docs/design.md の「コンテナに必要な権限」）。
-	privilegedRunArgs = []string{"--cap-add", "SYS_ADMIN", "--security-opt", "apparmor=unconfined"}
+	// label=disable は、SELinux が有効なホスト（macOS の podman machine など）で /proc の mount を拒否されないために付ける。
+	// SELinux を使わないホストでは何も変わらない。
+	privilegedRunArgs = []string{"--cap-add", "SYS_ADMIN", "--security-opt", "apparmor=unconfined", "--security-opt", "label=disable"}
 	// fallbackRunArgs は、代替モードの確認に使うオプションである。--cap-add SYS_ADMIN を付けない。
 	// MKNOD は代替モードが /dev のデバイスを作るのに使う。Docker は既定で付けるが、podman は付けないので明示する。
 	fallbackRunArgs = []string{"--cap-add", "MKNOD"}
