@@ -13,6 +13,7 @@
 
 - UPDATE
   - サービスの `volumes` の警告を、名前付きボリュームなどの bind 以外のもの、`--bake-binds` なしの bind、焼き込みで無視する `:ro` と `read_only` に分けた。これまでは `volumes` を 1 つの未対応のキーとして警告していた
+  - mount を拒否されたとき（EACCES）の init の案内に、SELinux が有効なホスト向けの `--security-opt label=disable` を加えた。これまでは AppArmor 向けの `--security-opt apparmor=unconfined` だけを案内していた
 - ADD
   - 統合イメージの起動設定 `/.ocicompose/services.json` の型と読み書きを `internal/spec` に定義した
   - compose ファイルの解析を `internal/compose` に実装した。試作で対応していた項目（`image`、`entrypoint`、`command`、`environment`、`user`、`working_dir`、`depends_on`、`healthcheck`、`x-ocicompose`）を読み、誤りを位置つきのエラーとして返す

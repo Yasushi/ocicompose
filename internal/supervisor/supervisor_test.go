@@ -705,12 +705,22 @@ func TestApplyRuntimeEnv(t *testing.T) {
 
 // TestMountHint は、mount の失敗の errno から、docker run に付けるオプションの案内を決めることを確かめる。
 func TestMountHint(t *testing.T) {
-	if got := mountHint(syscall.EPERM); !strings.Contains(got, "--cap-add SYS_ADMIN") {
-		t.Errorf("EPERM の案内が %q", got)
+	// EPERM はケーパビリティの不足なので、セキュリティモジュール向けのオプションは案内しない。
+	eperm := mountHint(syscall.EPERM)
+	if !strings.Contains(eperm, "--cap-add SYS_ADMIN") {
+		t.Errorf("EPERM の案内が %q、--cap-add SYS_ADMIN を含むことを期待した", eperm)
 	}
-	if got := mountHint(syscall.EACCES); !strings.Contains(got, "--security-opt apparmor=unconfined") {
-		t.Errorf("EACCES の案内が %q", got)
+	// EACCES は AppArmor と SELinux のどちらの拒否でも返るので、両方のオプションを案内する。
+	eacces := mountHint(syscall.EACCES)
+	for _, opt := range []string{"--security-opt apparmor=unconfined", "--security-opt label=disable"} {
+		if !strings.Contains(eacces, opt) {
+			t.Errorf("EACCES の案内が %q、%s を含むことを期待した", eacces, opt)
+		}
+		if strings.Contains(eperm, opt) {
+			t.Errorf("EPERM の案内が %q、%s を含まないことを期待した", eperm, opt)
+		}
 	}
+	// そのほかの errno には、案内できるオプションがない。
 	if got := mountHint(syscall.ENOENT); got != "" {
 		t.Errorf("ENOENT の案内が %q、空文字列を期待した", got)
 	}
