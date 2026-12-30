@@ -6,6 +6,7 @@
 - Model: Opus 5.5
 - Branch: feature/add-packslip
 - Polished: {YYYY-MM-DD}
+- Refreshed: 2026-12-30
 
 ## 前提となる issue
 
@@ -41,7 +42,7 @@ docs/design.md は packslip に「可能な範囲で対応する」と定めて�
 ## pending にした理由
 
 前提の `0023`（GitHub Releases での配布）を pending にしているためである。
-0023 は、リリースのワークフローが前提とする `0001`（CI）を pending にしているので pending にしている。
+0023 は、リリースのワークフローが前提とする `0001`（CI）を pending にしていたので pending にした。0001 は 2026-12-30 に reopen したが、0023 はまだ pending である。
 
 ## Pending 解除条件
 
