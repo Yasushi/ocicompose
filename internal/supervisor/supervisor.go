@@ -481,12 +481,15 @@ func withHome(env []string, home string) []string {
 
 // mountHint は、mount の失敗 err に対して、利用者に付けるよう案内する docker run のオプションを返す。
 // 案内できるものがなければ空文字列を返す。
+//
+// EACCES は AppArmor と SELinux のどちらによる拒否でも返り、errno からは区別できない。
+// そのため、両方のオプションをそれぞれの対象とともに案内する。
 func mountHint(err error) string {
 	switch {
 	case errors.Is(err, syscall.EPERM):
 		return "add --cap-add SYS_ADMIN to docker run"
 	case errors.Is(err, syscall.EACCES):
-		return "add --security-opt apparmor=unconfined to docker run"
+		return "add --security-opt apparmor=unconfined (AppArmor) or --security-opt label=disable (SELinux) to docker run"
 	default:
 		return ""
 	}

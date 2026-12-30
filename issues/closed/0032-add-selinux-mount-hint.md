@@ -2,7 +2,7 @@
 
 - Priority: Low
 - Created: 2026-12-30
-- Completed: {YYYY-MM-DD}
+- Completed: 2026-12-30
 - Model: Opus 5.6
 - Branch: feature/add-selinux-mount-hint
 - Polished: 2026-12-30
@@ -86,3 +86,26 @@ SELinux が有効なホストと podman は、docs/design.md で非保証とし�
 - 代替モードの mknod が失敗したときに、`--cap-add MKNOD` を案内すること。podman は `CAP_MKNOD` を既定で付けないので起こりうるが、失敗する処理も必要なオプションも異なる。
 
 ## 解決方法
+
+`mountHint`（`internal/supervisor/supervisor.go`）の EACCES の案内を、設計方針の文に変えた。
+コメントに、AppArmor と SELinux のどちらによる拒否かを errno から区別できないので、両方のオプションを案内することを書いた。
+EPERM とそれ以外の errno の案内は変えていない。
+
+`TestMountHint`（`internal/supervisor/supervisor_test.go`）で、EACCES の案内が両方のオプションを含むことと、EPERM の案内がどちらも含まないことを確かめるようにした。
+CHANGELOG.md の `UPDATE` にエントリを加えた。
+
+### 検証結果
+
+main の 0033 までを取り込んだあとに、クラウド環境（Ubuntu 24.04、x86_64、Docker Engine 29.10.2、golangci-lint 2.16.0）で確かめた。
+
+- `make check` と同じ `make vet`、`make lint`、`make test` が通った。
+- `make build` のあとに、`make e2e` のすべてのテストを 4 組に分けて並列に実行し、すべて通った。
+
+main を取り込む前のコミットで、macOS の podman を使って手動で確かめた。
+
+- `--cap-add SYS_ADMIN --security-opt apparmor=unconfined` で起動すると、`/proc` の mount が拒否され、cache と db の両方のログに新しい案内が出た。代替モードでは redis が終了し、起動は失敗した。
+- 案内に従って `--security-opt label=disable` を加えると、両方のサービスが `rootfs prepared with mounts` になり、`it.sh` が `IT OK` を出して終了コード 0 で終わった。
+
+### PR とマージコミット
+
+- PR: https://github.com/Yasushi/ocicompose/pull/46
