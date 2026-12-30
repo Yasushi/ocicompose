@@ -163,22 +163,23 @@ func TestOldDockerAPI(t *testing.T) {
 	}
 
 	// プラットフォームを選べないので、ホストのプラットフォームのイメージが返る。それを使わずにエラーにする。
+	// デーモンの API が 1.44 より古ければ docker CLI がさらに版を下げるので、メッセージの版の値は確かめない。
 	t.Run("ほかのプラットフォーム", func(t *testing.T) {
 		otherPlatform := "linux/arm64"
 		if runtime.GOARCH == "arm64" {
 			otherPlatform = "linux/amd64"
 		}
 		r := failBuild(t, []string{oldDockerAPI}, writeServiceCompose(t, "docker-daemon:busybox"), "--platform", otherPlatform)
-		checkBuildError(t, r, "but the target platform is "+otherPlatform, "the Docker API version is 1.44")
+		checkBuildError(t, r, "but the target platform is "+otherPlatform, "docker save cannot select a platform because the Docker API version is ")
 	})
 }
 
 // buildArchImage は、e2e/testdata/pull/arch から platforms（カンマ区切り）のイメージを作り、そのタグを返す。
-// イメージは、テストの終了時に消す。
+// --load を付ける理由は setup と同じである。イメージは、テストの終了時に消す。
 func buildArchImage(t *testing.T, name, platforms string) string {
 	t.Helper()
 	tag := fmt.Sprintf("ocicompose-e2e/%s:%s", name, nameSuffix)
-	r := command(t, "docker", "build", "--platform", platforms, "-t", tag, filepath.Join(repoRoot, "e2e", "testdata", "pull", "arch"))
+	r := command(t, "docker", "build", "--load", "--platform", platforms, "-t", tag, filepath.Join(repoRoot, "e2e", "testdata", "pull", "arch"))
 	if r.code != 0 {
 		t.Fatalf("%s のイメージ %s を作れなかった\n%s", platforms, tag, r)
 	}

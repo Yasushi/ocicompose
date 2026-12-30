@@ -155,10 +155,21 @@ podman は引き続き非保証とする。正式に対応するランタイム�
 
 PR 32（0019）がマージされた `main`（`cfe7da0`）を取り込んだあとに、`make lint`、`make test`、E2E テスト（4 つに分けて並行に実行）、podman での `docker-daemon:` と `--pull missing` の `--load` のビルドをやり直し、すべて通った。
 
-確かめていないことは次のとおりである。
+### podman での E2E テスト
 
-- podman での統合イメージの起動と、`make e2e` の完走。上の環境の podman では、コンテナの中でプロセスを fork できない。
-- podman 5.8 以降（Docker 互換 API 1.44）での動作。API 1.44 での取得は、Docker Engine に対して `DOCKER_API_VERSION=1.44` を設定して確かめた。
+macOS の podman（Docker 互換 API 1.44）で `make e2e` を実行すると、`docker save --platform` のエラーは出なくなったが、runner イメージが `image not known` になった。
+原因は E2E テストの準備にあった。
+接続先が podman のとき、`docker build`（buildx）は docker-container ドライバーを使い、`--load` がなければ結果をビルドキャッシュにだけ残す。
+次のとおり直した。
+
+- E2E テストの `docker build` と、`examples/` の README の手順に `--load` を付けた。
+- 代替モードのテストで `--cap-add MKNOD` を明示した。podman は `CAP_MKNOD` を既定で付けず、代替モードが `/dev` のデバイスを作れないためである。docs/design.md にも書いた。
+- `TestOldDockerAPI` で、メッセージの API の版の値を確かめないようにした。API が 1.44 より古いデーモンでは、docker CLI がさらに版を下げるためである。
+
+直したあとに、クラウド環境（Ubuntu 24.04、x86_64）で、E2E テストを分けて実行し、podman 4.9.3 と Docker Engine 29.10.2 の両方ですべて通った。
+podman では、「複数のプラットフォームを持つイメージ」のサブテストだけを、containerd image store ではないので飛ばした。
+この環境の podman 4.9.3 は、新しい runc と組み合わせるとコンテナの中で fork できない。
+podman が書く `pids.limit` の 0 を runc が上限 0 と解釈するためと推定し、この値を除くラッパーを runc に挟んで避けた。
 
 ### PR とマージコミット
 

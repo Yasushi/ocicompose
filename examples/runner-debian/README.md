@@ -6,7 +6,7 @@ Debian 13（`debian:13-slim`）に、`examples/mysql-redis` の結合テスト�
 ## イメージのビルドと compose ファイルでの指定
 
 ```sh
-docker build -t ocicompose-e2e/runner-debian:latest examples/runner-debian
+docker build --load -t ocicompose-e2e/runner-debian:latest examples/runner-debian
 ```
 
 compose ファイルの `x-ocicompose.base` には、このタグを書く。

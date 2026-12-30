@@ -32,7 +32,8 @@ var (
 	// privilegedRunArgs は、公式イメージを動かすのに必要なオプションである（docs/design.md の「コンテナに必要な権限」）。
 	privilegedRunArgs = []string{"--cap-add", "SYS_ADMIN", "--security-opt", "apparmor=unconfined"}
 	// fallbackRunArgs は、代替モードの確認に使うオプションである。--cap-add SYS_ADMIN を付けない。
-	fallbackRunArgs = []string{}
+	// MKNOD は代替モードが /dev のデバイスを作るのに使う。Docker は既定で付けるが、podman は付けないので明示する。
+	fallbackRunArgs = []string{"--cap-add", "MKNOD"}
 )
 
 // officialImages は、E2E テストの compose ファイルが接頭辞なしで指す公式のイメージである。
@@ -88,7 +89,9 @@ func setup() error {
 		return fmt.Errorf("docker info が失敗した（Docker が起動していない）: %w\n%s", err, out)
 	}
 	// runner イメージは次の実行で再利用するために、テストの終了時に消さない。
-	cmd := exec.CommandContext(ctx, "docker", "build", "-t", runnerImage, filepath.Join(repoRoot, "examples", "runner-debian")) //nolint:gosec // G204: リポジトリの中の決まったディレクトリをビルドする。
+	// --load は、ビルドの結果をローカルのイメージとして必ず読み込ませるために付ける。
+	// 接続先が podman のときの buildx は docker-container ドライバーを使い、--load がなければ結果をビルドキャッシュにだけ残す。
+	cmd := exec.CommandContext(ctx, "docker", "build", "--load", "-t", runnerImage, filepath.Join(repoRoot, "examples", "runner-debian")) //nolint:gosec // G204: リポジトリの中の決まったディレクトリをビルドする。
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("runner イメージ %s を作れない: %w\n%s", runnerImage, err, out)
 	}

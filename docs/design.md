@@ -758,6 +758,7 @@ docker run --rm --cap-add SYS_ADMIN --security-opt apparmor=unconfined -v "$PWD"
 ```
 
 `/proc` を使わない自作イメージだけで構成する場合は、これらのオプションなしでも動く（mknod による代替モード）。
+Podman は `CAP_MKNOD` を既定で付けないので、代替モードで `/dev` のデバイスを作るには `--cap-add MKNOD` が要る。
 
 ### テストコマンドの権限を落とす機能
 

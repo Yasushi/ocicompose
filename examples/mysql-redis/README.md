@@ -14,7 +14,7 @@
 1. runner イメージを作る。
 
    ```sh
-   docker build -t ocicompose-e2e/runner-debian:latest examples/runner-debian
+   docker build --load -t ocicompose-e2e/runner-debian:latest examples/runner-debian
    ```
 
 2. 統合イメージを作り、手元の Docker に読み込む。
