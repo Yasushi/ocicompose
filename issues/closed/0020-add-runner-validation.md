@@ -335,7 +335,7 @@ runner image "<参照>" sets ENTRYPOINT <値>, which the integrated image does n
 実行環境は、Ubuntu 24.04.5（linux/amd64）と Docker Engine 29.10.2 である。
 
 - 0027、0028、0031 までを含む main（`e3c1aff`）に rebase したあとで、`make check` の内容（`go vet ./...`、`golangci-lint run`、`go test -race ./...`）を並列に実行し、すべて通った。
-- `make e2e`：0017、0018、0019、0029 を含む main（`f185eb5`）に rebase した時点では成功した。リポジトリを変更せず、`examples/runner-debian` の runner イメージで実行し、runner イメージの検査による誤検出はなかった。`e3c1aff` の取り込み後は未確認である。
+- `make e2e`：同じ main に rebase したコミットで成功した。リポジトリを変更せず、`examples/runner-debian` の runner イメージで実行した。所要時間は 380 秒である。runner イメージの検査による誤検出はなかった。
 
 ### PR とマージコミット
 
