@@ -27,11 +27,12 @@ issue で報告された不具合と要望は、保守者が実装する。
 テンプレートの欄を埋める。
 不具合の報告では、次の情報が要る。
 
-- ホストの OS とアーキテクチャ
-- Docker の種類（Docker Engine、Docker Desktop、colima など）と版
+- `ocicompose info` の出力（ocicompose のバージョン、ホストの OS とアーキテクチャ、Docker の種類と版を含む）
+- 実行した `ocicompose build` のコマンド
 - `docker run` の起動オプション（統合イメージの起動で起きた不具合の場合）
 - compose.yml
 
+`ocicompose info` は、ホスト名、ユーザー名、環境変数の値を出力しない。
 compose.yml とログにパスワードなどの値が含まれる場合は、伏せてから貼る。
 
 ## ライセンス

@@ -1,6 +1,11 @@
 # ocicompose
 
 ocicompose は、compose.yml に書いた複数の OCI イメージを 1 つのイメージ（統合イメージ）にまとめ、`docker run` 1 回でミドルウェア群とテストコマンドを起動するツールである。
+
+結合テストには、DB やキャッシュなどのミドルウェアが要る。
+ところが、テストの実行環境が起動できるコンテナは 1 つだけのことがある（IntelliJ の Docker Run Target や、GitHub Actions のジョブコンテナなど）。
+起動オプションを指定できる環境なら、統合イメージを 1 つ起動するだけで、ミドルウェアの準備完了を待ってからテストを実行できる。
+
 用途は、ローカル環境と CI での結合テストに限る。
 本番環境でサービスを動かす用途は想定しない。
 
@@ -18,12 +23,14 @@ CLI のオプションと統合イメージの構造は、リリースまでに�
 | コンテナランタイム | Docker Engine、Docker Desktop、colima | 正式対応 |
 | コンテナランタイム | Podman、rootless Docker、OrbStack など | 非保証。`-o` で書き出した tar を読み込めば動く可能性がある |
 | セキュリティモジュール | AppArmor | `--security-opt apparmor=unconfined` で動作することを確かめている |
-| セキュリティモジュール | SELinux | 非保証。mount が拒否される可能性がある |
+| セキュリティモジュール | SELinux | 非保証。mount が拒否される。macOS の podman machine では、`--security-opt label=disable` を付けると拒否されないことを確かめた |
 
 統合イメージは Linux コンテナとして動く。
 macOS では、Linux コンテナを動かす環境（Docker Desktop か colima）が別に要る。
 
-`ocicompose build` が docker CLI を使うのは、`--load` を付けた場合と、イメージを `docker-daemon:` で参照した場合だけである。
+`ocicompose build` は、手元の Docker にあるイメージを先に探し、なければレジストリから取得する。
+手元の Docker を調べるときと、`--load` で統合イメージを読み込むときに docker CLI を使う。
+docker CLI がない環境でも、イメージをすべてレジストリから取得し、`-o` で tar に書き出すビルドはできる。
 
 正式対応する Docker の版は、リリースのときに記載する。
 
@@ -54,7 +61,7 @@ mise exec -- make build
 1. runner イメージ（テストコマンドを実行する環境になるイメージ）を作る。
 
    ```sh
-   docker build -t ocicompose-e2e/runner-debian:latest examples/runner-debian
+   docker build --load -t ocicompose-e2e/runner-debian:latest examples/runner-debian
    ```
 
 2. 統合イメージを作り、手元の Docker に読み込む。
@@ -82,34 +89,37 @@ mysql と redis の準備が完了すると `it.sh` が動き、`IT OK` を出�
 |---|---|---|
 | `--cap-add SYS_ADMIN` | mysql や redis などの公式イメージを動かす | 各サービスの rootfs に `/proc` を mount する |
 | `--security-opt apparmor=unconfined` | 上に加えて、ホストで AppArmor が有効である（Ubuntu など） | AppArmor が mount を拒否する |
+| `--security-opt label=disable` | 上に加えて、ホストで SELinux が有効である（macOS の podman machine など） | SELinux が mount を拒否する |
 
 付け忘れて mount に失敗すると、統合イメージの PID 1 として動く init が、付けるべきオプションをログで案内する。
-`/proc` を使わないイメージだけで構成する場合は、どちらも付けなくてよい。
+`/proc` を使わないイメージだけで構成する場合は、どれも付けなくてよい。
 この場合、init は `/proc` を mount しない代替モードで動く。
 
 ## 制約と注意
 
 - 全サービスがコンテナのネットワーク名前空間を共有する。同じポートで待ち受けるサービスを 2 つ置くことはできない。サービス名は `127.0.0.1` に解決される。
-- compose の項目のうち、対応するのは一部である。対応しない項目は警告して無視し、`--strict` を付けるとエラーにする。対応範囲は、[docs/design.md](docs/design.md) の「compose の対応範囲」にある。
+- compose の項目のうち、対応するのは一部である。対応しない項目は警告して無視し、`--strict` を付けるとエラーにする。`volumes` は、`--bake-binds` を付けたときに、ホストのファイルやディレクトリの bind だけを扱う。このとき、中身はビルド時に統合イメージへ複製するので、起動後の変更はホストに反映されない。対応範囲は、[docs/design.md](docs/design.md) の「compose の対応範囲」にある。
 - compose の変数展開（`${VAR}` など）は、`build` に `--interpolate` を付けたときだけ行う。付けなければ、書いたとおりの文字列を統合イメージに焼き込み、変数の記法を書いた箇所を警告する。既定で展開しないのは、ビルドしたシェルの環境変数が意図せず統合イメージに残るのを防ぐためである。書き方と変数を探す順序は、[docs/design.md](docs/design.md) の「変数展開」にある。
-- `environment` と `env_file` の値は、`--interpolate` で展開した値を含めて、統合イメージの中に平文で残る。統合イメージをレジストリに push する場合は、パスワードなどが含まれていないか確かめる。焼き込みたくない値は、`environment` に変数名だけを書き（例：`- MYSQL_ROOT_PASSWORD`）、起動時に `docker run -e` で渡す。
+- `environment` と `env_file` の値は、`--interpolate` で展開した値を含めて、統合イメージの中に平文で残る。統合イメージをレジストリに push する場合は、パスワードなどが含まれていないか確かめる。焼き込みたくない値は、`environment` に変数名だけを書き（例：`- MYSQL_ROOT_PASSWORD`）、起動時に `docker run -e` で渡す。`build` に `--no-bake-env` を付けると、compose.yml を変えずに、すべての変数をこの扱いにできる。
+- `--bake-binds` で複製したファイルも、統合イメージの中に残る。`~/.aws` や `~/.ssh` などの認証情報を bind している compose.yml には付けない。複製したファイルとディレクトリは、ビルドのログで確かめられる。
+- Linux のホストで作業ディレクトリを bind mount すると、テストコマンドが作るファイルの所有者が、ホストのユーザーと一致しないことがある。`docker run` に `-e OCICOMPOSE_USER="$(id -u):$(id -g)"` を付けると揃う。詳しくは [examples/runner-debian/README.md](examples/runner-debian/README.md) にある。
 - テストコマンドの権限を落とす機能は、安全性を保証しない。保証しない範囲は [SECURITY.md](SECURITY.md) にある。
 
 ## コンテナの停止
 
 `docker stop` でコンテナを止めるときは、`docker stop -t 10` のように猶予を明示する。
 
-init は、停止の処理に入ると、テストコマンドとサービスに SIGTERM を送り、既定で 8 秒待ってから SIGKILL に切り替える。
-Docker Desktop は、デーモンの `default-stop-timeout` を 3 秒に設定することがある。
-この場合、`-t` を付けない `docker stop` は、init の待ち時間に届く前にコンテナを強制終了する。
-テストコマンドとサービスが SIGTERM で終わらないことがあり、終了コードは 137 になる。
+init は、停止の処理に入ると、先にテストコマンド、次にサービスへ SIGTERM を送り、既定で 8 秒を過ぎても残っているものを SIGKILL で止める。
+Docker Engine の `docker stop` の既定の猶予は 10 秒なので、SIGKILL までの処理が間に合う。
+ところが、Docker Desktop はデーモンの `default-stop-timeout` を 3 秒に設定することがある。
+この場合、`-t` を付けない `docker stop` は、init の処理の途中でコンテナを強制終了することがあり、そのときの終了コードは 137 になる。
 
 init の待ち時間は、環境変数 `OCICOMPOSE_STOP_TIMEOUT`（例：`20s`）で変えられる。
 `-t` で猶予を延ばすときは、`OCICOMPOSE_STOP_TIMEOUT` も `-t` の値より短い範囲で延ばす。
 
 ## 文書
 
-- [docs/design.md](docs/design.md)：設計書。未実装の機能を含むので、実装済みかどうかは CHANGELOG.md で確かめる。
+- [docs/design.md](docs/design.md)：設計書。未実装のもの（GitHub Releases での配布など）を含むので、実装済みかどうかは CHANGELOG.md で確かめる。
 - [examples/mysql-redis/README.md](examples/mysql-redis/README.md)：公式の mysql と redis を使う結合テストの例
 - [examples/runner-debian/README.md](examples/runner-debian/README.md)：runner イメージのサンプルと、Java や Node.js に使う場合の拡張方法
 - [CONTRIBUTING.md](CONTRIBUTING.md)：不具合の報告と機能の要望の出し方

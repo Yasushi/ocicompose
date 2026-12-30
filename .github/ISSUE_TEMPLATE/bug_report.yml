@@ -8,36 +8,12 @@ body:
       value: |
         脆弱性はここに書かず、[SECURITY.md](https://github.com/Yasushi/ocicompose/blob/main/SECURITY.md) の方法で報告してください。
         修正のコードや差分は受け付けていません。再現の手順と、期待する動作と実際の動作を書いてください。
-  - type: input
-    id: version
-    attributes:
-      label: ocicompose のバージョン
-      description: "`ocicompose version` の出力"
-    validations:
-      required: true
-  - type: input
-    id: host
-    attributes:
-      label: ホスト OS とアーキテクチャ
-      placeholder: 例：macOS 15 arm64、Ubuntu 24.04 amd64
-    validations:
-      required: true
-  - type: dropdown
-    id: runtime
-    attributes:
-      label: コンテナランタイム
-      options:
-        - Docker Engine
-        - Docker Desktop
-        - colima
-        - その他
-    validations:
-      required: true
+  # ocicompose info は Markdown を出力するので、render を付けない。
   - type: textarea
-    id: docker-version
+    id: environment
     attributes:
-      label: "`docker version` の出力"
-      render: text
+      label: 環境
+      description: "`ocicompose info` の出力をそのまま貼ってください。実行できない場合は、ocicompose のバージョン、ホスト OS とアーキテクチャ、コンテナランタイム、`docker version` の出力を書いてください。"
     validations:
       required: true
   - type: textarea
