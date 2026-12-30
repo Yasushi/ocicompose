@@ -183,3 +183,4 @@ podman が書く `pids.limit` の 0 を runc が上限 0 と解釈するため�
 ### PR とマージコミット
 
 - PR: https://github.com/Yasushi/ocicompose/pull/35
+- マージコミット: `128aac1` (`0031 podman でローカルのイメージを使うビルドが失敗しないようにする (#35)`)
