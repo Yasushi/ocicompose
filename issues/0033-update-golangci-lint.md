@@ -6,13 +6,13 @@
 - Model: Opus 5.6
 - Branch: feature/update-golangci-lint
 - Polished: 2026-12-30
-- Refreshed: {YYYY-MM-DD}
+- Refreshed: 2026-12-30
 
 ## 関連 issue
 
 - `0001`（pending）: CI の課題。CI で `make lint` を実行するなら、手元と CI で同じ版を使う必要がある。本文に `golangci-lint = "2"` と書いているので、この issue の PR をマージしたあとの課題 PR で直す。
-- `0028`（open、実装は https://github.com/Yasushi/ocicompose/pull/37 ）: この失敗は、PR 37 の検証で見つかった。PR 37 の変更への指摘ではない。
-- `0020`（open、実装は https://github.com/Yasushi/ocicompose/pull/27 ）: PR 27 と PR 37 のブランチでも、2.16.0 の指摘は同じ 1 件だけである（2026-12-30 に `GOOS=linux` と `GOOS=darwin` で確かめた）。この issue の変更を取り込めば、どちらも追加の対応なしで通る。
+- `0028`（完了 2026-12-30、実装は https://github.com/Yasushi/ocicompose/pull/37 ）: この失敗は、PR 37 の検証で見つかった。PR 37 の変更への指摘ではない。
+- `0020`（open、実装は https://github.com/Yasushi/ocicompose/pull/27 ）: PR 27 のブランチと、PR 37 を取り込んだ `main`（`e3c1aff`）でも、2.16.0 の指摘は同じ 1 件だけである（2026-12-30 に `GOOS=linux` と `GOOS=darwin` で確かめた）。PR 27 は、この issue の変更を取り込めば、追加の対応なしで通る。
 
 ## 目的
 
