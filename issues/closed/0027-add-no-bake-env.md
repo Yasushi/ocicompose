@@ -233,3 +233,4 @@ compose の解析（`internal/compose/`）：
 ### PR とマージコミット
 
 - PR: https://github.com/Yasushi/ocicompose/pull/38
+- マージコミット: `49bba1e` (`0027 build に compose の環境変数の値を焼き込まない --no-bake-env を加える (#38)`)
