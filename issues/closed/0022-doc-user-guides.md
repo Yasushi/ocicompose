@@ -432,3 +432,4 @@ README.md の制約と停止の説明は要点だけを残し、詳細の案内�
 ### PR とマージコミット
 
 - PR: https://github.com/Yasushi/ocicompose/pull/52
+- マージコミット: `68cbc27` (`0022 利用者向けの文書を docs に書く (#52)`)
