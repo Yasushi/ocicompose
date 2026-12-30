@@ -114,3 +114,4 @@ macOS で `make lint` を実行しても、この指摘は出ない。
 ### PR とマージコミット
 
 - PR: https://github.com/Yasushi/ocicompose/pull/45
+- マージコミット: `3997f7a` (`0033 golangci-lint の版を固定し、2.16.0 で make lint が通るようにする (#45)`)
