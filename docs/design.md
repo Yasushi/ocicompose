@@ -104,7 +104,7 @@ ocicompose version
 - ocicompose のバージョンと、バイナリの OS とアーキテクチャ
 - ホスト OS の名前と版、カーネルの版。macOS では Rosetta で動いているかどうか、Linux では WSL かどうか
 - コンテナランタイムの種類と、判別に使った値、`docker info` から選んだ値（ストレージドライバー、cgroup、セキュリティオプションなど）
-- `docker version` の標準出力。rootless の Docker Engine が書く `StateDir` のパスだけは `(omitted)` に置き換える
+- `docker version` の標準出力。rootless の Docker Engine が書く `StateDir` と、Podman の crun が書く `rundir` のパスだけは `(omitted)` に置き換える
 
 ホスト名、ユーザー名、環境変数の値、プロキシとレジストリの設定、docker CLI の標準エラー出力は書かない。
 `docker info` からは、書くと決めたフィールドだけを取り出す。
