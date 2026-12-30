@@ -75,7 +75,7 @@ compose ファイルを書き換える必要があることは、流用という
   - `required: false` で、依存先のサービスがファイルにない依存（`(*decoder).resolveDependencies`、`optional dependency on undefined service %q is ignored`）。その依存は `Service.DependsOn` に入れない。全サービスを読んだあとに確かめるので、`Project.Warnings` ではサービスの警告の後ろに並ぶ。
   - 変数の記法と未定義の変数、YAML 1.2 では真偽値でない値（`internal/compose/interpolate.go`。0016）。
   - サービスの `volumes` の要素（`internal/compose/volumes.go` の `classifyVolume`。0017）。bind 以外の要素と `--bake-binds` なしの bind のほか、`--bake-binds` では、無視する `:ro` と `read_only`、未知の指定、init が起動時に隠すか作り直すターゲットを警告する。
-- build は、`--bake-binds` で焼き込めない項目（ソケットなど）の警告を `scanBinds`（`cmd/ocicompose/build.go`）で作り、`Project.Warnings` の後ろに加えて `reportWarnings` に渡す（0017）。
+- build は、`--bake-binds` で焼き込めない項目（ソケットなどと、0030 で加えた、名前が `.wh.` で始まるもの）の警告を `scanBinds`（`cmd/ocicompose/build.go`）で作り、`Project.Warnings` の後ろに加えて `reportWarnings` に渡す（0017）。
 - build は、runner イメージの `ENTRYPOINT` が空でないことの警告を `warnEntrypoint`（`cmd/ocicompose/runner.go`）で書く（0020）。`Project.Warnings` に入れず、`reportWarnings` も通さないので、`--strict` でもエラーにならない。compose ファイルの位置は持たない。
 - 対応するかどうかは、解析の各関数の `switch` が読むキーかどうかで判定する。未対応のキーの一覧は持たない。パッケージのコメントに、その理由を「compose の仕様に項目が増えたときに黙って無視するため」と書いている。
 - `reportWarnings` は、`--strict` なしでは各警告を `build: warning: <警告>` の形で書いてビルドを続ける。`--strict` ありでは、すべての警告を `build: <警告>` の形で書き、`the compose file has N warning(s), which are errors with --strict` を返して終了コード 2 で終わる。
