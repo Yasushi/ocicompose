@@ -16,7 +16,7 @@ const supported = false
 var errUnsupported = errors.New("only supported on linux")
 
 // runCommand は、Linux 以外では常に errUnsupported を返す。
-func runCommand(spec.Runner, []string) error {
+func runCommand(spec.RunnerUser, bool, []string) error {
 	return errUnsupported
 }
 

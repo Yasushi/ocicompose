@@ -1,7 +1,8 @@
 // Package runner は、イメージ内用バイナリの run、wait、exec サブコマンドを実装する。
 //
 // run は、テストコマンドを runner の rootfs（統合イメージの /）で実行する。
-// 実行の前に、ケーパビリティを落とし、no_new_privs を立て、services.json の runner.user に指定したユーザーに切り替える。
+// 実行の前に、ケーパビリティを落とし、no_new_privs を立て、init が起動時に決めて spec.RunnerUserPath に書いたユーザーに切り替える。
+// 環境変数 OCICOMPOSE_USER ではユーザーを変えず、値が使われない場合に警告する。
 // runner.privileged が true なら、ケーパビリティを落とさず no_new_privs も立てない。
 // wait は、init が準備完了のファイルを作るまで待つ。
 // exec は、サービスの rootfs に chroot して、root のままケーパビリティを保ってコマンドを実行する。
@@ -11,7 +12,7 @@
 // 権限を落とす処理は誤った設定を防ぐためのものであり、安全性を保証しない（docs/design.md の「権限と安全性」）。
 // docker exec で起動したプロセスは run を通さず、特権を持ったまま動けるためである。
 //
-// 引数の解析、準備完了を待つ処理、終了コードの決定、環境変数の置き換え、サービスの検索、exec の環境変数の選択は OS に依存しない。
+// 引数の解析、準備完了を待つ処理、終了コードの決定、OCICOMPOSE_USER の警告の判定、環境変数の置き換え、サービスの検索、exec の環境変数の選択は OS に依存しない。
 // これらはビルドタグのないファイルに置き、macOS でもテストできるようにしている。
 // ケーパビリティ、no_new_privs、ユーザーの切り替え、chroot、exec は runner_linux.go に置く。
 // Linux 以外では、run と exec は終了コード 1 で終わる。
@@ -40,7 +41,7 @@ const (
 	ExitFailure = 1
 	// ExitUsage は、引数の誤りと、exec に渡したサービスが存在しないことを示す。
 	ExitUsage = 2
-	// ExitCannotExecute は、コマンドを exec するまでの処理（services.json の読み込み、ユーザーの解決、
+	// ExitCannotExecute は、コマンドを exec するまでの処理（services.json と runner.json の読み込み、
 	// 権限を落とす処理、ユーザーの切り替え、exec の環境変数の選択、コマンドの探索）の失敗と、exec の ENOENT 以外の失敗を示す。
 	ExitCannotExecute = 126
 	// ExitNotFound は、コマンドが見つからないことを示す。
@@ -234,6 +235,31 @@ func replaceHome(env []string, uid uint32, home string) []string {
 	return out
 }
 
+// loadRunnerUser は、init が決めたテストコマンドのユーザーを path から読む。
+//
+// ファイルがなければ、init がまだ書いていない旨のエラーを返す。services.json の runner.user では代用しない。
+// OCICOMPOSE_USER を指定した起動で、init が書く前の run --no-wait が、別のユーザーでコマンドを実行しないようにするためである。
+func loadRunnerUser(path string) (spec.RunnerUser, error) {
+	u, err := spec.LoadRunnerUser(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return spec.RunnerUser{}, fmt.Errorf("test command user is not prepared by init (%s not found)", path)
+	}
+	return u, err
+}
+
+// ignoredUserWarning は、環境変数 OCICOMPOSE_USER の値 env が使われない場合に、その旨の警告を返す。警告が要らなければ空文字列を返す。
+// u は、init が決めたユーザーである。
+//
+// docker exec -e OCICOMPOSE_USER=... でユーザーが変わると誤解した利用者に知らせるための警告である。
+// init がこの環境変数からユーザーを決め、run が同じ値を受け継いだ場合は、値が使われているので警告しない。
+func ignoredUserWarning(env string, u spec.RunnerUser) string {
+	if env == "" || (u.Source == spec.RunnerSourceEnv && u.Spec == env) {
+		return ""
+	}
+	return fmt.Sprintf("%s=%s is ignored: the test command user is decided by init at startup (uid %d, gid %d)",
+		spec.RunnerUserEnv, env, u.UID, u.GID)
+}
+
 // lookupEnv は、env の中で最初に現れる key の値を返す。
 // glibc の getenv と同じく、同じ名前が複数あれば最初のものを使う。
 func lookupEnv(env []string, key string) string {
@@ -321,7 +347,15 @@ func Run(args []string, stderr io.Writer) int {
 			return fail(stderr, "run", ExitFailure, err)
 		}
 	}
-	err = runCommand(s.Runner, opts.cmd)
+	// 準備完了を待ったあとに読む。init は、準備完了のファイルより前にこのファイルを書く。
+	u, err := loadRunnerUser(spec.RunnerUserPath)
+	if err != nil {
+		return fail(stderr, "run", exitCode(err), err)
+	}
+	if msg := ignoredUserWarning(os.Getenv(spec.RunnerUserEnv), u); msg != "" {
+		fmt.Fprintf(stderr, "ocicompose run: %s\n", msg)
+	}
+	err = runCommand(u, s.Runner.Privileged, opts.cmd)
 	return fail(stderr, "run", exitCode(err), err)
 }
 

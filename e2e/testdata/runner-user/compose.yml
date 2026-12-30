@@ -1,0 +1,9 @@
+# テストコマンドのユーザーを OCICOMPOSE_USER で上書きすることの確認に使う compose ファイル。
+# runner イメージ（examples/runner-debian）の USER は runner（uid 1000）で、x-ocicompose.user は書かない。
+x-ocicompose:
+  base: docker-daemon:ocicompose-e2e/runner-debian:latest
+
+services:
+  box:
+    image: busybox
+    command: ["sleep", "3600"]

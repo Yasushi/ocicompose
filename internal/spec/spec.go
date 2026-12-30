@@ -41,7 +41,15 @@ const (
 	// EnvDir は、init が決めたサービスの環境変数のファイルを置くディレクトリである。
 	// ファイルは EnvDir/<サービス名>.json に置く（ServiceEnvPath）。
 	EnvDir = RunDir + "/env"
+	// RunnerUserPath は、init が決めたテストコマンドのユーザーのファイル（RunnerUser）のパスである。
+	RunnerUserPath = RunDir + "/runner.json"
+	// RunnerHomePath は、テストコマンドの uid が /etc/passwd にないときに、init が用意するホームディレクトリのパスである。
+	RunnerHomePath = RunDir + "/home"
 )
+
+// RunnerUserEnv は、テストコマンドのユーザーを起動時に上書きする、コンテナの環境変数の名前である。
+// ユーザーを決めるのは init だけである。run は、値が使われないことを警告するためにだけ読む。
+const RunnerUserEnv = "OCICOMPOSE_USER"
 
 // ServiceRoot は、サービス名 name のサービスの rootfs の位置（SvcDir/<name>）を返す。
 // name の検査はしない。サービス名は compose ファイルの解析で検査するためである。
@@ -71,7 +79,8 @@ type Spec struct {
 
 // Runner はテストコマンドの実行方法である。
 type Runner struct {
-	// User はテストコマンドを動かすユーザーである。空なら root で、ケーパビリティは落とす。
+	// User は、起動時に OCICOMPOSE_USER の指定がない場合に、init がテストコマンドのユーザーとして使う値である。
+	// 空なら root で、ケーパビリティは落とす。run はこの値を使わず、init が書いた RunnerUserPath を読む。
 	User string `json:"user,omitempty"`
 	// Privileged が true なら、テストコマンドのケーパビリティを落とさない（x-ocicompose.privileged）。
 	Privileged bool `json:"privileged,omitzero"`

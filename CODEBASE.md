@@ -133,13 +133,13 @@ docs/design.md の「リポジトリの構成」にあるほかのパッケー�
 | `internal/version/` | バージョン文字列 |
 | `internal/compose/` | compose ファイルと、`env_file` に書いたファイルの解析と、`--interpolate` の変数展開。両者に書かれた値（展開した場合は展開した値）だけを表し、イメージの設定との合成は行わない。`env_file` のファイルと、展開に使う `.env` と `--env-file` のファイルを読むのは `Load` であり、`Parse` は compose ファイルの中身だけを扱う。`--bake-binds` では、`Parse` が `volumes` から焼き込む bind を選び、`Load` がそのソースのホストの絶対パスを解決して存在を確かめる。展開には compose-go の `template` パッケージを使う |
 | `internal/image/` | イメージの取得、サービスのイメージの 1 枚のレイヤーへの平坦化、bind のソースの走査と焼き込みのレイヤーの作成、統合イメージの組み立て。一時ファイルは、呼び出し側が渡す作業ディレクトリの下にだけ作る |
-| `internal/spec/` | 統合イメージの起動設定 `services.json` の型と読み書き、統合イメージの中のパスの定数。ホスト用 CLI とイメージ内用バイナリで共有する |
+| `internal/spec/` | 統合イメージの起動設定 `services.json` と、init が決めたテストコマンドのユーザー `runner.json` の型と読み書き、統合イメージの中のパスの定数。ホスト用 CLI とイメージ内用バイナリで共有する |
 | `internal/rootfs/` | chroot 先の rootfs を起点にした、シンボリックリンクの解決、PATH の探索、ユーザーの解決。chroot する前のプロセスが使う。rootfs の中のファイルだけを読み、Linux 固有の型を使わない。シンボリックリンクの解決の規則は `ResolveFunc` に切り出してあり、build も bind の焼き込みのターゲットをイメージの中で解決するのに使う |
 | `internal/runner/` | イメージ内用バイナリの `run`、`wait`、`exec` サブコマンドの本体。引数の解析、準備完了を待つ処理、終了コードの決定はビルドタグのないファイルに置き、ケーパビリティ、ユーザーの切り替え、chroot、exec は `runner_linux.go` に置く |
-| `internal/supervisor/` | イメージ内用バイナリの `init` サブコマンドの本体。引数と環境変数の解析、依存の検査、起動できるサービスの選択、`/etc/hosts` に書く内容の生成、終了コードの決定、サービスの出力への接頭辞の付与、rootfs の中のディレクトリとファイルの用意はビルドタグのないファイルに置き、プロセスの起動、chroot、mount、mknod、ゾンビプロセスの回収、シグナルの受信は `supervisor_linux.go` に置く |
+| `internal/supervisor/` | イメージ内用バイナリの `init` サブコマンドの本体。引数と環境変数の解析、依存の検査、起動できるサービスの選択、テストコマンドのユーザーの決定、`/etc/passwd` の内容の生成と置き換え、`/etc/hosts` に書く内容の生成、終了コードの決定、サービスの出力への接頭辞の付与、rootfs の中のディレクトリとファイルの用意はビルドタグのないファイルに置き、プロセスの起動、chroot、mount、mknod、ゾンビプロセスの回収、シグナルの受信は `supervisor_linux.go` に置く |
 | `examples/runner-debian/` | runner イメージのサンプルの Dockerfile と README |
 | `examples/mysql-redis/` | 公式の mysql と redis を使う結合テストの例。E2E テストの入力を兼ねる |
-| `e2e/` | E2E テスト。ビルドタグ `e2e` を付けたファイルにだけテストを置く。`e2e/testdata/` に、権限を落とした結果を出力する `check.sh` と、代替モード（`fallback/`）、停止の処理（`stop/`、`stop-kill/`）、unhealthy による終了（`unhealthy/`）、起動時の環境変数（`runtime-env/`）、bind の焼き込み（`bake-binds/`）、`--pull` の値ごとの取得元（`pull/`）の確認に使う compose ファイルと入力を置く |
+| `e2e/` | E2E テスト。ビルドタグ `e2e` を付けたファイルにだけテストを置く。`e2e/testdata/` に、権限を落とした結果を出力する `check.sh` と、代替モード（`fallback/`）、停止の処理（`stop/`、`stop-kill/`）、unhealthy による終了（`unhealthy/`）、起動時の環境変数（`runtime-env/`）、bind の焼き込み（`bake-binds/`）、`--pull` の値ごとの取得元（`pull/`）、`OCICOMPOSE_USER` によるユーザーの上書き（`runner-user/`、`runner-user-privileged/`）の確認に使う compose ファイルと入力を置く |
 | `docs/` | 設計書などの文書 |
 | `issues/` | issue の Markdown ファイル。運用は issues-workflow-pr スキルに従う |
 

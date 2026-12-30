@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -129,13 +130,14 @@ func ParseUser(spec string, passwd, group []byte) (User, error) {
 }
 
 // parseID は、s が 10 進の数字だけからなれば、その値と true を返す。そうでなければ、0 と false を返す。
-// 数字だけからなるが uint32 の範囲を超える場合は、エラーを返す。
+// 数字だけからなるが uint32 の範囲を超える場合と、4294967295 の場合は、エラーを返す。
+// 4294967295 は、カーネルでは「変更しない」か無効な id を表す -1 と同じ値であり、setuid と setgid が失敗するためである。
 func parseID(s string) (uint32, bool, error) {
 	if s == "" || strings.ContainsFunc(s, func(r rune) bool { return r < '0' || r > '9' }) {
 		return 0, false, nil
 	}
 	v, err := strconv.ParseUint(s, 10, 32)
-	if err != nil {
+	if err != nil || v == math.MaxUint32 {
 		return 0, false, fmt.Errorf("id %q out of range", s)
 	}
 	return uint32(v), true, nil
