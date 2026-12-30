@@ -331,6 +331,7 @@ E2E テスト：
 
 - `make check`：成功した（golangci-lint は 0 件）。
 - `make e2e`：成功した（229 秒）。`TestPull` の、複数のプラットフォームを持つイメージのサブテストも実行した。
+- コードレビューの指摘で、`TestPull` の「missing で docker CLI がない」を直した。このサブテストは PATH を空のディレクトリにするので、Docker Desktop のように `~/.docker/config.json` に `credsStore` がある環境では、credential helper が見つからずに失敗する。`DOCKER_CONFIG` も空のディレクトリにして、設定を読ませないようにした。`credsStore` を書いた設定ファイルを使い、修正前の条件で失敗し、修正後の条件で成功することを、クラウドのコンテナで確かめた。修正後は `make check` に当たる検査と `TestPull` を実行し、成功した。ほかの E2E テストは変更の影響を受けないので、再実行していない。
 - 未確認：macOS での実行と、classic の image store での実行。
 - CODEBASE.md の `make e2e` の所要時間は、macOS では測り直せないので、下の環境で測った値に書き換えた。
 

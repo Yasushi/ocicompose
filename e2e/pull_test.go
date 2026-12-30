@@ -65,8 +65,12 @@ func TestPull(t *testing.T) {
 		})
 
 		// ホスト用 CLI は絶対パスで起動するので、PATH を空のディレクトリにしても起動できる。
+		// DOCKER_CONFIG も空のディレクトリにして、credential helper を使わせない。
+		// Docker Desktop は ~/.docker/config.json に credsStore を設定する。PATH が空だと docker-credential-* も見つからず、
+		// 公開のイメージでも認証情報の取得のエラーで失敗するためである。
 		t.Run("missing で docker CLI がない", func(t *testing.T) {
-			r := buildTar(t, []string{"PATH=" + t.TempDir()}, composeFile, "--pull", "missing")
+			empty := t.TempDir()
+			r := buildTar(t, []string{"PATH=" + empty, "DOCKER_CONFIG=" + empty}, composeFile, "--pull", "missing")
 			checkBuildLog(t, r, wantLog)
 			const notice = "docker command not found in PATH; pulling images without a prefix from the registry"
 			if got := strings.Count(r.stderr, notice); got != 1 {
