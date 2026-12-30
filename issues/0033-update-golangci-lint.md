@@ -12,7 +12,7 @@
 
 - `0001`（pending）: CI の課題。CI で `make lint` を実行するなら、手元と CI で同じ版を使う必要がある。本文に `golangci-lint = "2"` と書いているので、この issue の PR をマージしたあとの課題 PR で直す。
 - `0028`（完了 2026-12-30、実装は https://github.com/Yasushi/ocicompose/pull/37 ）: この失敗は、PR 37 の検証で見つかった。PR 37 の変更への指摘ではない。
-- `0020`（open、実装は https://github.com/Yasushi/ocicompose/pull/27 ）: PR 27 のブランチと、PR 37 を取り込んだ `main`（`e3c1aff`）でも、2.16.0 の指摘は同じ 1 件だけである（2026-12-30 に `GOOS=linux` と `GOOS=darwin` で確かめた）。PR 27 は、この issue の変更を取り込めば、追加の対応なしで通る。
+- `0020`（完了 2026-12-30、実装は https://github.com/Yasushi/ocicompose/pull/27 ）: PR 27 のブランチと、PR 37 を取り込んだ `main`（`e3c1aff`）でも、2.16.0 の指摘は同じ 1 件だけである（2026-12-30 に `GOOS=linux` と `GOOS=darwin` で確かめた）。PR 27 は `main` にマージ済みである（`d9c7515`）。
 
 ## 目的
 
