@@ -1,6 +1,9 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -197,5 +200,75 @@ func TestServiceHealthRetries(t *testing.T) {
 				t.Errorf("Retries が %d、期待値は %d", h.Retries, tc.want)
 			}
 		})
+	}
+}
+
+// TestServiceSpecNoBakeEnv は、--no-bake-env のとき、env_file と environment のすべての変数を値なしとして扱うことを確かめる。
+// 変数は compose.Load で実際のファイルから読み、書き方ごとの違い（リスト、マップ、空文字列、値なし、raw）が残った状態で渡す。
+func TestServiceSpecNoBakeEnv(t *testing.T) {
+	dir := t.TempDir()
+	for name, body := range map[string]string{
+		// DUP はファイルの中で重複し、OVR は environment と重複する。
+		"a.env":   "FILE=v\nDUP=one\nFILE_EMPTY=\nDUP=two\nOVR=file\nFILE_NONE\n",
+		"raw.env": "RAW=\"r\"\n",
+		"compose.yml": `services:
+  list:
+    image: x
+    env_file:
+      - a.env
+      - {path: raw.env, format: raw}
+    environment: [NEW=n, OVR=env, EMPTY=, NONE, IMG=compose]
+  map:
+    image: x
+    environment: {VALUE: v, EMPTY: "", NONE: null}
+`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatalf("ファイルを書き出せなかった: %v", err)
+		}
+	}
+	// load は、比べるために 2 回読む。1 つは serviceSpec に渡し、もう 1 つは書き換えられていないことの確認に使う。
+	load := func() *compose.Project {
+		p, err := compose.Load(filepath.Join(dir, "compose.yml"), compose.LoadOptions{DiscardEnvValues: true})
+		if err != nil {
+			t.Fatalf("compose ファイルを読めなかった: %v", err)
+		}
+		return p
+	}
+	p, orig := load(), load()
+	cfg := &v1.Config{Cmd: []string{"/bin/svc"}, Env: []string{"PATH=/bin", "IMG=image"}}
+	// 名前は最初に現れた位置に 1 回だけ並ぶ。イメージの ENV と同じ名前の IMG も含む。
+	want := map[string][]string{
+		"list": {"FILE", "DUP", "FILE_EMPTY", "OVR", "FILE_NONE", "RAW", "NEW", "EMPTY", "NONE", "IMG"},
+		"map":  {"VALUE", "EMPTY", "NONE"},
+	}
+	for i := range p.Services {
+		svc := &p.Services[i]
+		got, err := serviceSpec(svc, cfg, true)
+		if err != nil {
+			t.Fatalf("serviceSpec が失敗した: %v", err)
+		}
+		// Env はイメージの ENV だけであり、IMG にはイメージの値が残る。
+		if !slices.Equal(got.Env, cfg.Env) {
+			t.Errorf("%s の Env が %q、期待値は %q", svc.Name, got.Env, cfg.Env)
+		}
+		if !slices.Equal(got.RuntimeEnv, want[svc.Name]) {
+			t.Errorf("%s の RuntimeEnv が %q、期待値は %q", svc.Name, got.RuntimeEnv, want[svc.Name])
+		}
+	}
+	if !reflect.DeepEqual(p, orig) {
+		t.Error("serviceSpec が compose の値を書き換えた")
+	}
+
+	// --no-bake-env を付けなければ、同じ入力の値を焼き込む。
+	got, err := serviceSpec(&p.Services[1], cfg, false)
+	if err != nil {
+		t.Fatalf("serviceSpec が失敗した: %v", err)
+	}
+	if want := []string{"PATH=/bin", "IMG=image", "VALUE=v", "EMPTY="}; !slices.Equal(got.Env, want) {
+		t.Errorf("--no-bake-env なしの Env が %q、期待値は %q", got.Env, want)
+	}
+	if want := []string{"NONE"}; !slices.Equal(got.RuntimeEnv, want) {
+		t.Errorf("--no-bake-env なしの RuntimeEnv が %q、期待値は %q", got.RuntimeEnv, want)
 	}
 }

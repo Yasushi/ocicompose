@@ -1,0 +1,20 @@
+# --no-bake-env が environment と env_file の値を焼き込まないことの確認に使う compose ファイル。
+# 焼き込まれた値を見分けられるように、値は baked- で始める。
+# 変数展開（--interpolate）と区別するため、値に $ を書かない。
+x-ocicompose:
+  base: docker-daemon:ocicompose-e2e/runner-debian:latest
+
+services:
+  app:
+    image: busybox
+    # サービスのプロセスが受け取った環境変数をファイルに書き、exec で読めるようにする。
+    command: ["sh", "-c", "env > /tmp/service.env && exec sleep 3600"]
+    env_file: app.env
+    environment:
+      E2E_FROM_ENVIRONMENT: baked-environment
+      E2E_OVERRIDE: baked-override
+    # サービスが環境変数を書き終えてから準備完了にする。
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/service.env"]
+      interval: 200ms
+      timeout: 2s

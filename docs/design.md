@@ -76,7 +76,7 @@ ocicompose は、ホストで動く**ホスト用 CLI**（`ocicompose`）と、�
 ### ホスト用 CLI
 
 ```
-ocicompose build [-f compose.yml] -t <tag> (--load | -o <file.tar>) [--platform linux/<arch>] [--pull missing|always|never] [--interpolate] [--env-file <path>]... [--bake-binds] [--strict]
+ocicompose build [-f compose.yml] -t <tag> (--load | -o <file.tar>) [--platform linux/<arch>] [--pull missing|always|never] [--interpolate] [--env-file <path>]... [--bake-binds] [--no-bake-env] [--strict]
 ocicompose version
 ```
 
@@ -91,6 +91,7 @@ ocicompose version
 - `--interpolate`：compose の変数展開を有効にする。既定では無効である。詳細は「変数展開」で述べる。
 - `--env-file`：変数展開に使う変数を読むファイル。複数回指定でき、あとに指定したものが優先する。指定すると、既定の `.env` は読まない。`--interpolate` なしで指定した場合はエラーにする。
 - `--bake-binds`：ホストのファイルやディレクトリを bind する `volumes` を、サービスの rootfs に複製する。既定では複製しない。詳細は「bind の焼き込み」で述べる。
+- `--no-bake-env`：`environment` と `env_file` に書いた変数の値を焼き込まず、すべて起動時のコンテナの環境変数から取る。既定では焼き込む。詳細は「起動時の環境変数」で述べる。
 - `--strict`：未対応の compose 項目をエラーにする。
 
 試作の `-init` オプションは廃止する。
@@ -266,6 +267,18 @@ docker compose はファイル全体を展開するので、`${VAR:?message}` �
 対象は、compose ファイルの値と `env_file` の値の展開に使い、定義されていた変数である。
 未定義だった変数は、警告で別に出るので含めない。
 展開に使った変数がなければ、この行は出さない。
+
+`--no-bake-env`（「起動時の環境変数」を参照）を付けた場合は、`environment` と `env_file` の値を捨てるので、これらの値を展開しない。
+`${VAR:?message}` のエラーも、未定義の変数の警告も、`--interpolate` なしの変数の記法の警告も出さない。
+パスワードを `${PASSWORD:?...}` で必須にした compose.yml を、ビルドする環境にパスワードを置かずにビルドできるようにするためである。
+捨てた値だけに現れた変数は、`interpolated variables:` の行に含めない。
+`image` や `command` など、ほかの項目の展開と警告は変わらない。
+アンカーで共有した値は、`environment` 以外の位置（`x-` で始まるキーの下など）にも現れれば、その位置では展開し、エラーと警告も出す。
+
+リスト形式の `environment` では、docker compose は要素を展開してから名前と値に分ける。
+`- ${PREFIX}_HOST=db` のように名前の部分（最初の `=` より前、`=` がなければ要素の全体）に変数を書いた要素は、展開しないと名前が docker compose と一致しない。
+そのため、`--no-bake-env` と `--interpolate` を同時に付けたときは、名前の部分に `$` を含む要素をエラーにする。
+`--interpolate` なしでは、名前の部分に書いた変数の記法だけを警告する。
 
 ### bind の焼き込み
 
@@ -531,9 +544,20 @@ init がファイルを書く前に `exec` を実行した場合に、値なし�
 `docker commit` が `-e` の値を `Env` に引き継ぐので、`/run/ocicompose/env/` を tmpfs にしても、値はイメージに残る。
 値はイメージの中に平文で残るので、焼き込んだイメージをレジストリに push する場合は注意が要る。
 
-`--interpolate` による変数展開とは、互いに独立している。
+`--no-bake-env` を付けると、`environment` と `env_file` に書いたすべての変数を値なしとして扱い、値を焼き込まない。
+パスワードなどの値を書いた docker compose 向けの compose.yml を、書き換えずに、値をイメージに入れずにビルドするためである。
+ビルドのログの行とラベルには、書いたすべての変数の名前が出るので、起動時に渡すべき変数をこれまでと同じ方法で確かめられる。
+変数の扱いは次のとおりである。
+
+- 空文字列の値（`KEY: ""`、`- KEY=`、`env_file` の `KEY=`）も捨てる。起動時に `-e KEY=` で渡さなければ、サービスに `KEY` は渡らない。
+- サービスのイメージの `ENV` は、compose.yml ではなくイメージの設定であり、`PATH` など起動に要る値を含むので、焼き込む。同じ名前の変数を compose.yml に書いていて、起動時に定義されていなければ、イメージの値が残る。compose.yml に書いた値は使わない。
+- runner イメージの `ENV` にある変数と、`PATH`、`HOSTNAME`、`HOME`（tty を割り当てた場合は `TERM` も）は、`-e` で渡さなくても起動時に定義されている。compose.yml にこれらの変数を書いたサービスには、その値が渡る。値は、runner イメージの `ENV` にあればその値であり、なければ Docker と runc が加える値である。`--no-bake-env` を付けずに値なしで書いた変数も、同じ扱いである。
+- `env_file` のファイルは、変数の名前を得るために読む。ファイルがない場合や中身の誤りの扱いは変わらない。`required: false` で存在しなかったファイルの変数は、名前が分からないので、起動時に渡してもサービスに渡らない。
+
+値なしの変数の扱いは、`--interpolate` による変数展開の有無によらない。
 `MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}` と書いて `--interpolate` を付ければ、ビルド時の値を焼き込む。
 `MYSQL_ROOT_PASSWORD:` と値なしで書けば、起動時の値を使う。
+`--no-bake-env` を付ければ、`${MYSQL_ROOT_PASSWORD}` と書いても値を焼き込まず、起動時の値を使う（「変数展開」を参照）。
 
 公式の mysql イメージは、`MYSQL_ROOT_PASSWORD` などをデータディレクトリの初回の初期化でだけ使う。
 そのため、初期状態を焼き込んだイメージ（「初期状態の焼き込み」を参照）では、起動時に値を変えても効果がない。
@@ -894,7 +918,7 @@ mknod による代替モードの検証は、`/proc` を使わない小さなイ
 |---|---|---|
 | 単体テスト | compose の解析、`shellSplit`、`env_file` の読み込み、変数展開の有効と無効（無効時の警告を含む）、bind の判定（短い書式と長い書式）、PATH とユーザーの解決、平坦化（whiteout、ハードリンク） | macOS と Linux |
 | 結合テスト | 統合イメージの組み立て結果（レイヤーの中身、設定、ラベル、焼き込みのレイヤーの opaque whiteout と所有者） | macOS と Linux。Docker なしで、`docker-archive:` の入力を使う |
-| E2E テスト | 公式の mysql と redis を使った起動、`--bake-binds` で焼き込んだ初期化スクリプト（`/docker-entrypoint-initdb.d`）の実行、`docker run -e` で渡した `MYSQL_ROOT_PASSWORD` での接続、テストコマンドの終了コード、権限を落とす処理の確認、代替モード、停止処理、`--pull` の値ごとのイメージの取得元、`OCICOMPOSE_USER` によるユーザーの上書き | GitHub Actions の Ubuntu ランナー（amd64、arm64）。Docker Engine を使う |
+| E2E テスト | 公式の mysql と redis を使った起動、`--bake-binds` で焼き込んだ初期化スクリプト（`/docker-entrypoint-initdb.d`）の実行、`docker run -e` で渡した `MYSQL_ROOT_PASSWORD` での接続、`--no-bake-env` で焼き込まなかった変数の受け渡し、テストコマンドの終了コード、権限を落とす処理の確認、代替モード、停止処理、`--pull` の値ごとのイメージの取得元、`OCICOMPOSE_USER` によるユーザーの上書き | GitHub Actions の Ubuntu ランナー（amd64、arm64）。Docker Engine を使う |
 
 E2E テストでは、試作の `demo-runner/check.sh` と同じ観点（uid、CapEff、CapBnd、NoNewPrivs、mount の可否、ほかのサービスへのシグナルの可否）を確かめる。
 macOS のホストでの E2E テストは CI に含めず、リリース前に手動で確かめる。
@@ -914,6 +938,7 @@ macOS 上で確かめる対象は `build` の動作（イメージの取得、�
 - compose の変数展開と `.env` に対応し、`--interpolate` と `--env-file` を加える。変数展開は `--interpolate` を付けたときだけ行う。
 - ホストを bind する `volumes` を焼き込む `--bake-binds` を加える。
 - `environment` に値なしで書いた変数を、起動時のコンテナの環境変数からサービスに渡す。試作は値なしの変数を扱っていなかった。
+- `environment` と `env_file` の値を焼き込まない `--no-bake-env` を加える。
 - テストコマンドのユーザーを `OCICOMPOSE_USER` で上書きできるようにし、決まったユーザーを `/run/ocicompose/runner.json` に書く。
 - 接頭辞なしのイメージ参照を、ローカルの Docker から先に探す。
 - runner イメージの要件をビルド時に検査する。
