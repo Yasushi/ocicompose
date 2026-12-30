@@ -1,6 +1,6 @@
 # compose ファイルと ocicompose build
 
-この文書は、`ocicompose build` で統合イメージを作るときのオプション、対応する compose の項目、統合イメージに残る値を記す。
+この文書は `ocicompose build` で統合イメージを作るときのオプション、対応する compose の項目、統合イメージに残る値を記す。
 作った統合イメージの起動の仕方は [run.md](run.md) に、テストコマンドを動かす環境の作り方は [runner.md](runner.md) にある。
 
 ## build の書式とオプション
@@ -11,10 +11,10 @@ ocicompose build [-f compose.yml] -t <tag> (--load | -o <file.tar>) [--platform 
 
 | オプション | 意味 |
 |---|---|
-| `-f <file>` | compose ファイル。既定は `compose.yml`。`env_file` などの相対パスは、このファイルのあるディレクトリを起点にする |
+| `-f <file>` | compose ファイル。既定は `compose.yml`。`env_file` などの相対パスはこのファイルのあるディレクトリを起点にする |
 | `-t <tag>` | 統合イメージのタグ。必須 |
 | `--load` | 統合イメージをローカルの Docker に読み込む |
-| `-o <file.tar>` | `docker load` で読める tar ファイルに書き出す。`--load` と `-o` は、少なくとも一方が必須で、両方を付けてもよい |
+| `-o <file.tar>` | `docker load` で読める tar ファイルに書き出す。`--load` と `-o` は少なくとも一方が必須で、両方を付けてもよい |
 | `--platform linux/<arch>` | 統合イメージのプラットフォーム。`linux/amd64` か `linux/arm64`。既定はホストのアーキテクチャ |
 | `--pull <policy>` | イメージの取得元。既定は `missing`。「[イメージの参照と取得](#イメージの参照と取得)」を参照 |
 | `--interpolate` | `${VAR}` などの変数を展開する。「[変数展開](#変数展開)」を参照 |
@@ -27,7 +27,7 @@ ocicompose build [-f compose.yml] -t <tag> (--load | -o <file.tar>) [--platform 
 runner イメージの検査のエラーは [runner.md の「runner イメージの要件」](runner.md#runner-イメージの要件)にある。
 
 `ocicompose build -h` の `Environment:` の欄に出る `OCICOMPOSE_INIT_BINARY` は、ocicompose の開発者向けの変数であり、設定しなくてよい。
-次のエラーが出た場合は、`make build` でビルドした ocicompose を使う。
+次のエラーが出た場合は `make build` でビルドした ocicompose を使う。
 
 ```text
 build: init binary is not embedded: linux/amd64; build ocicompose with `make build`, or set OCICOMPOSE_INIT_BINARY to an init binary for linux/amd64
@@ -48,10 +48,10 @@ build: init binary is not embedded: linux/amd64; build ocicompose with `make bui
 | `healthcheck` | `test`、`interval`、`timeout`、`start_period`、`retries`、`disable` に対応する。既定値が違う。「[healthcheck の既定値](#healthcheck-の既定値)」を参照 |
 | `volumes` | `--bake-binds` を付けたときに、ホストを bind するものだけを焼き込む。「[bind の焼き込み](#bind-の焼き込み)」を参照 |
 
-トップレベルでは、`services` と `x-ocicompose` を読む。
+トップレベルでは `services` と `x-ocicompose` を読む。
 
 `service_completed_successfully` に対応しないのは、ocicompose がサービスの終了を異常として扱うためである。
-マイグレーションのように 1 回で終わる処理は、サービスにせず、テストコマンドの中で実行する。
+マイグレーションのように 1 回で終わる処理は、サービスにせずテストコマンドの中で実行する。
 
 ### healthcheck の既定値
 
@@ -65,10 +65,10 @@ build: init binary is not embedded: linux/amd64; build ocicompose with `make bui
 | `start_period` | 0 | 0 |
 | `retries` | 上限なし | 3 回 |
 
-間隔が短いのは、準備完了までの時間を縮めるためである。
-`retries` に上限を設けないのは、初期化に時間のかかる DB が、準備できる前に異常と判定されるのを防ぐためである。
-上限がない場合は、準備完了を待つ時間（`OCICOMPOSE_READY_TIMEOUT`、既定 180 秒）まで試し続ける。
-`retries` を書いた場合は、`start_period` を過ぎてからその回数だけ続けて失敗すると、テストコマンドを実行せずに終了コード 1 で終わる。
+間隔が短いのは準備完了までの時間を縮めるためである。
+`retries` に上限を設けないのは、初期化に時間のかかる DB が準備できる前に異常と判定されるのを防ぐためである。
+上限がない場合は準備完了を待つ時間（`OCICOMPOSE_READY_TIMEOUT`、既定 180 秒）まで試し続ける。
+`retries` を書いた場合は、`start_period` を過ぎてからその回数だけ続けて失敗するとテストコマンドを実行せずに終了コード 1 で終わる。
 
 `retries` は整数で書く。
 引用符で囲んだ `"3"` はエラーになる。
@@ -79,14 +79,14 @@ build: compose.yml:7:16: services.a.healthcheck.retries: must be a non-negative 
 
 ## 対応しない項目と代わりの方法
 
-対応しない項目は、警告して無視する。
+対応しない項目は警告して無視する。
 docker compose で使っている compose ファイルを、できるだけ書き換えずに使えるようにするためである。
 
 ```text
 build: warning: compose.yml:4:5: services.cache.ports: "ports" is not supported by ocicompose and is ignored; the integrated image inherits EXPOSE from each image, so publish ports with "docker run -P" or "-p"
 ```
 
-`--strict` を付けると、すべての警告を表示したうえで、イメージを取得する前に終了コード 2 で終わる。
+`--strict` を付けると、すべての警告を表示し、イメージを取得する前に終了コード 2 で終わる。
 CI では `--strict` を付けておくと、設定が効いていないことに気付ける。
 
 ```text
@@ -97,17 +97,17 @@ build: the compose file has 1 warning(s), which are errors with --strict
 |---|---|
 | `ports` | `docker run -p` か `-P` で公開する（[run.md の「サービスへの接続とポート」](run.md#サービスへの接続とポート)） |
 | `networks` | 不要。全サービスが 1 つのネットワーク名前空間を共有し、サービス名で互いに接続できる |
-| `build` | 事前に `docker build` で作り、`image` にそのタグを書く。既定の `--pull missing` は、ローカルの Docker のイメージを使う |
-| `pull_policy` | `ocicompose build --pull` で、すべてのイメージについて指定する |
-| 名前付きボリューム、`tmpfs` | サービスのデータはコンテナの中に置かれ、コンテナを消すとなくなる。初期化済みのデータから始めたい場合は、[run.md の「初期状態の焼き込み」](run.md#初期状態の焼き込み)を使う |
+| `build` | 事前に `docker build` で作り、`image` にそのタグを書く。既定の `--pull missing` はローカルの Docker のイメージを使う |
+| `pull_policy` | `ocicompose build --pull` ですべてのイメージについて指定する |
+| 名前付きボリューム、`tmpfs` | サービスのデータはコンテナの中に置かれ、コンテナを消すとなくなる。初期化済みのデータから始めたい場合は [run.md の「初期状態の焼き込み」](run.md#初期状態の焼き込み)を使う |
 | ホストを bind する `volumes` | `--bake-binds` で焼き込む（「[bind の焼き込み](#bind-の焼き込み)」） |
-| `profiles` | 無視するので、`profiles` を書いたサービスも統合イメージに入る。入れたくないサービスは、compose ファイルから外す |
-| `depends_on` の `condition: service_completed_successfully` | その依存を無視する。終わるのを待ちたい処理は、テストコマンドの中で実行する |
+| `profiles` | 無視するので、`profiles` を書いたサービスも統合イメージに入る。入れたくないサービスは compose ファイルから外す |
+| `depends_on` の `condition: service_completed_successfully` | その依存を無視する。終わるのを待ちたい処理はテストコマンドの中で実行する |
 | トップレベルの `version` | 削除してよい |
 
-表にない項目（`restart` など）も、警告して無視する。
+表にない項目（`restart` など）も警告して無視する。
 `x-` で始まる項目は警告しない。
-ただし、`x-ocicompose` の中の知らないキーは、書き間違いとみなして警告する。
+ただし、`x-ocicompose` の中の知らないキーは書き間違いとみなして警告する。
 
 ## イメージの参照と取得
 
@@ -119,7 +119,7 @@ build: the compose file has 1 warning(s), which are errors with --strict
 | `docker-daemon:<参照>` | ローカルの Docker だけ |
 | `docker-archive:<パス>` | `docker save` で作った tar ファイル |
 
-`--pull` は、接頭辞なしの参照だけに効く。
+`--pull` は接頭辞なしの参照だけに効く。
 
 | `--pull` | 動作 |
 |---|---|
@@ -128,8 +128,8 @@ build: the compose file has 1 warning(s), which are errors with --strict
 | `never` | ローカルの Docker だけを探し、なければエラーにする |
 
 docker compose と同じく、手元でビルドしたイメージをそのまま使える。
-その代わり、`missing` では、ローカルにある古いイメージも使われる。
-どこから取得したかは、ビルドのログで確かめられる。
+その代わり、`missing` ではローカルにある古いイメージも使われる。
+どこから取得したかはビルドのログで確かめられる。
 
 ```text
 fetched image mysql:8.4 for service db from the local Docker
@@ -147,7 +147,7 @@ build: service a: fetch image "busybox": the local Docker has the image for linu
 
 ## x-ocicompose
 
-ocicompose に固有の設定は、トップレベルの `x-ocicompose` に書く。
+ocicompose に固有の設定はトップレベルの `x-ocicompose` に書く。
 docker compose はこの項目を無視するので、同じ compose ファイルを両方で使える。
 
 ```yaml
@@ -165,14 +165,14 @@ x-ocicompose:
 
 ## 環境変数
 
-サービスの環境変数は、次の 3 つを重ねたものになる。
-同じ名前の変数は、あとのものが優先する。
+サービスの環境変数は次の 3 つを重ねたものになる。
+同じ名前の変数はあとのものが優先する。
 
 1. サービスのイメージの `ENV`
 2. `env_file` のファイルの変数。複数のファイルにあれば、あとに書いたファイルの値
 3. `environment` の変数
 
-1 から 3 の値は、ビルド時に統合イメージへ平文で焼き込まれる。
+1 から 3 の値はビルド時に統合イメージへ平文で焼き込まれる。
 
 ### env_file の書式
 
@@ -190,13 +190,13 @@ env_file:
 | キー | 意味 |
 |---|---|
 | `path` | ファイルのパス |
-| `required` | `false` なら、ファイルがなくても続ける。既定は `true` |
+| `required` | `false` ならファイルがなくても続ける。既定は `true` |
 | `format` | 省略すると `.env` の書式（引用符、エスケープ、行末のコメントを解釈する）で読む。`raw` では、`docker run --env-file` と同じく、`=` の後ろを行末までそのまま値にする |
 
 ### 値を起動時に渡す変数
 
-パスワードのように焼き込みたくない値は、名前だけを書いて値を省く。
-その変数の値は、統合イメージを起動するときに `docker run -e` で渡す。
+パスワードのように焼き込みたくない値は名前だけを書いて値を省く。
+その変数の値は統合イメージを起動するときに `docker run -e` で渡す。
 
 ```yaml
 services:
@@ -216,27 +216,27 @@ docker run --rm --cap-add SYS_ADMIN --security-opt apparmor=unconfined \
   -e MYSQL_ROOT_PASSWORD=secret -v "$PWD":/work <統合イメージ> ./it.sh
 ```
 
-docker compose は、値なしの変数の値を、`docker compose` を実行したシェルから取る。
+docker compose は、値なしの変数の値を `docker compose` を実行したシェルから取る。
 ocicompose ではビルドと起動が分かれているので、起動時のコンテナの環境変数から取る。
-ビルドしたシェルに同じ名前の変数があっても、使わない。
+ビルドしたシェルに同じ名前の変数があっても使わない。
 
-値なしになる書き方は、次の 3 つである。
+値なしになる書き方は次の 3 つである。
 
-- リスト形式の `environment` で、`=` のない要素（`- MYSQL_ROOT_PASSWORD`）
-- マップ形式の `environment` で、値のない要素（`MYSQL_ROOT_PASSWORD:`）
-- `env_file` のファイルで、`=` のない行（`MYSQL_ROOT_PASSWORD`）
+- リスト形式の `environment` で `=` のない要素（`- MYSQL_ROOT_PASSWORD`）
+- マップ形式の `environment` で値のない要素（`MYSQL_ROOT_PASSWORD:`）
+- `env_file` のファイルで `=` のない行（`MYSQL_ROOT_PASSWORD`）
 
 `MYSQL_ROOT_PASSWORD: ""` は値なしではなく、空文字列を焼き込む。
-起動時に渡さなかった変数は、サービスに渡らない。
+起動時に渡さなかった変数はサービスに渡らない。
 イメージの `ENV` に同じ名前の変数があれば、その値が残る。
 
-ビルドのログには、起動時に渡す変数の名前が出る。
+ビルドのログには起動時に渡す変数の名前が出る。
 
 ```text
 service db: environment variables taken from the container at startup: MYSQL_ROOT_PASSWORD
 ```
 
-同じ一覧は、統合イメージのラベル `io.ocicompose.runtime-env.<サービス名>` にも入る。
+同じ一覧は統合イメージのラベル `io.ocicompose.runtime-env.<サービス名>` にも入る。
 確かめ方は [run.md の「サービスに渡す値」](run.md#サービスに渡す値)にある。
 
 初期状態を焼き込んだ mysql のイメージでは、起動時に `MYSQL_ROOT_PASSWORD` を変えても効果がない。
@@ -252,7 +252,7 @@ service db: environment variables taken from the container at startup: MYSQL_ROO
 ```
 
 パスワード以外の変数も焼き込まれなくなるので、起動時にはログに出た変数をすべて `-e` で渡す。
-サービスのイメージの `ENV` は、`--no-bake-env` を付けても統合イメージに入る。
+サービスのイメージの `ENV` は `--no-bake-env` を付けても統合イメージに入る。
 
 `PATH`、`HOSTNAME`、`HOME` と、runner イメージの `ENV` にある変数は、`-e` で渡さなくてもコンテナに定義されている。
 compose ファイルにこれらの名前の変数を書いていると、サービスにはコンテナの値が渡る。
@@ -276,50 +276,50 @@ build: warning: compose.yml:7:17: services.a.environment.PASSWORD: contains vari
 | `${VAR:-default}` | 未定義か空なら `default` |
 | `${VAR-default}` | 未定義なら `default` |
 | `${VAR:?message}` | 未定義か空なら、`message` を表示してエラーにする |
-| `${VAR?message}` | 未定義なら、`message` を表示してエラーにする |
+| `${VAR?message}` | 未定義なら `message` を表示してエラーにする |
 | `${VAR:+alt}` | 定義済みで空でなければ `alt`。それ以外は空文字列 |
 | `${VAR+alt}` | 定義済みなら `alt`。それ以外は空文字列 |
 | `$$` | `$` そのもの |
 
 compose ファイルの値と、`env_file` のファイルの値を展開する。
 キーは展開しない。
-`env_file` のファイルでは、一重引用符で囲んだ値と、`format: raw` のファイルの値も展開しない。
+`env_file` のファイルでは、一重引用符で囲んだ値と `format: raw` のファイルの値も展開しない。
 
 ### 変数を探す順序
 
-変数の値は、次の順に探し、最初に見つかったものを使う。
+変数の値は次の順に探し、最初に見つかったものを使う。
 
 1. `ocicompose build` を実行したシェルの環境変数
 2. `--env-file` で指定したファイル。複数あれば、あとに指定したものが優先する。指定がなければ、compose ファイルと同じディレクトリの `.env`
 
 `env_file` のファイルの値を展開するときは、見つからなければ次も探す。
 
-3. 同じサービスの `environment` で、値を書いた変数
-4. 同じサービスの `env_file` で、先に読んだ変数
+3. 同じサービスの `environment` で値を書いた変数
+4. 同じサービスの `env_file` で先に読んだ変数
 
 `--env-file` は `--interpolate` と一緒に指定する。
 指定したファイルがなければエラーになる。
 
 ### 展開した変数の確認
 
-展開に使った変数の名前は、ビルドのログに出る。
+展開に使った変数の名前はビルドのログに出る。
 値は出ない。
 
 ```text
 interpolated variables: HOST, PASSWORD
 ```
 
-展開した値は、統合イメージの中に平文で残る。
+展開した値は統合イメージの中に平文で残る。
 この行にパスワードなどの名前があれば、`${VAR}` ではなく値なしの変数にすることを検討する。
 `${MYSQL_ROOT_PASSWORD}` はビルド時の値を焼き込み、値なしの `MYSQL_ROOT_PASSWORD:` は起動時の値を使う。
-値なしの変数の扱いは、`--interpolate` を付けても変わらない。
+値なしの変数の扱いは `--interpolate` を付けても変わらない。
 
 `--no-bake-env` を同時に付けると、`environment` と `env_file` の値は捨てるので展開しない。
 `${PASSWORD:?...}` と書いた compose ファイルも、`PASSWORD` を定義せずにビルドできる。
 
 ## bind の焼き込み
 
-mysql の初期化スクリプトのように、ホストのファイルを bind する `volumes` は、`--bake-binds` を付けると統合イメージに複製される。
+mysql の初期化スクリプトのようにホストのファイルを bind する `volumes` は、`--bake-binds` を付けると統合イメージに複製される。
 
 ```yaml
 services:
@@ -333,10 +333,10 @@ services:
 
 対象になるのは次の 2 つである。
 
-- 短い書式で、ソースが `.`、`/`、`~` のどれかで始まるもの
-- 長い書式で、`type: bind` のもの
+- 短い書式でソースが `.`、`/`、`~` のどれかで始まるもの
+- 長い書式で `type: bind` のもの
 
-焼き込んだソースとターゲットは、ビルドのログにすべて出る。
+焼き込んだソースとターゲットはビルドのログにすべて出る。
 
 ```text
 service db: baked directory /home/u/app/initdb into /docker-entrypoint-initdb.d (1 entry, 75 bytes)
@@ -344,12 +344,12 @@ service db: baked directory /home/u/app/initdb into /docker-entrypoint-initdb.d 
 
 ### 焼き込みの規則
 
-- ソースがなければエラーになる。docker compose のように、空のディレクトリを作ることはない。
+- ソースがなければエラーになる。docker compose のように空のディレクトリを作ることはない。
 - ディレクトリを焼き込むと、イメージのその場所にもとからあったファイルは見えなくなる。bind mount と同じである。
 - 所有者は root になる。パーミッションはホストのものを引き継ぐ。
 - `:ro` は警告して無視する。コンテナの中で書き込めるが、変更はホストに反映されない。
-- ソケット、名前付きパイプ、デバイスファイルは、警告して焼き込まない。`/var/run/docker.sock` がこれに当たる。
-- ソースのディレクトリの中にある、名前が `.wh.` で始まるファイルやディレクトリは、警告して焼き込まない。この名前は、イメージのレイヤーではファイルを消す印として扱われるためである。ターゲットのパスに `.wh.` で始まる名前があれば、エラーになる。
+- ソケット、名前付きパイプ、デバイスファイルは警告して焼き込まない。`/var/run/docker.sock` がこれに当たる。
+- ソースのディレクトリの中のファイルやディレクトリのうち、名前が `.wh.` で始まるものは警告して焼き込まない。この名前は、イメージのレイヤーではファイルを消す印として扱われるためである。ターゲットのパスに `.wh.` で始まる名前があれば、エラーになる。
 - ターゲットが `/proc`、`/dev`、`/sys` の下、`/etc/hosts`、`/etc/resolv.conf` なら、警告して無視する。init が起動時に用意し直す場所だからである。
 
 ### 認証情報の焼き込み
@@ -365,11 +365,11 @@ service db: baked directory /home/u/app/initdb into /docker-entrypoint-initdb.d 
 | 残る値 | 残る場所 | 確かめ方 | 残さない方法 |
 |---|---|---|---|
 | `environment` と `env_file` に書いた値 | `/.ocicompose/services.json` | 下のコマンドで表示する | 値なしの変数にするか、`--no-bake-env` を付ける |
-| `--interpolate` で展開した値 | `environment`、`env_file`、`command` などに書いたものは `/.ocicompose/services.json` | ビルドのログの `interpolated variables:` の行と、下のコマンド | 値なしの変数にするか、`--no-bake-env` を付ける。`command` などに書いた変数には、どちらも効かない |
+| `--interpolate` で展開した値 | `environment`、`env_file`、`command` などに書いたものは `/.ocicompose/services.json` | ビルドのログの `interpolated variables:` の行と、下のコマンド | 値なしの変数にするか、`--no-bake-env` を付ける。`command` などに書いた変数にはどちらも効かない |
 | `--bake-binds` で焼き込んだファイル | `/svc/<サービス名>/` の下 | ビルドのログの `baked` の行 | 該当する `volumes` を外すか、`--bake-binds` を付けない |
 | 初期状態の焼き込みで `docker run -e` に渡した値 | イメージの環境変数と `/run/ocicompose/env/` | `docker image inspect -f '{{json .Config.Env}}' <イメージ>` | [run.md の「焼き込まれるものと、焼き込まれないもの」](run.md#焼き込まれるものと焼き込まれないもの)を参照 |
 
-`services.json` は、サービスを起動せずに取り出せる。
+`services.json` はサービスを起動せずに取り出せる。
 
 ```sh
 id=$(docker create <統合イメージ>)

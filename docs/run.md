@@ -11,7 +11,7 @@ docker run --rm --cap-add SYS_ADMIN --security-opt apparmor=unconfined \
 ```
 
 `<統合イメージ>` の後ろがテストコマンドである。
-`-v` で渡すディレクトリは、runner イメージの作業ディレクトリ（サンプルでは `/work`）に合わせる。
+`-v` で渡すディレクトリは runner イメージの作業ディレクトリ（サンプルでは `/work`）に合わせる。
 
 ## 起動のオプション
 
@@ -27,15 +27,15 @@ SELinux が有効なホストと Podman は、正式な対応の対象ではな�
 ### mount できない場合の代替モード
 
 mount できないと、init は `/proc` と `/sys` を用意せずに、`/dev` の基本的なデバイスだけを作って起動を続ける。
-付けるべきオプションは、init のログに出る。
+付けるべきオプションは init のログに出る。
 
 ```text
 [ocicompose] db: mount proc on /svc/db/proc: operation not permitted; falling back to device nodes without /proc and /sys (add --cap-add SYS_ADMIN to docker run)
 [ocicompose] db: rootfs prepared in fallback mode
 ```
 
-代替モードで動くのは、`/proc` を使わないイメージだけである。
-公式の mysql は、次のように起動の途中で終わる。
+代替モードで動くのは `/proc` を使わないイメージだけである。
+公式の mysql は次のように起動の途中で終わる。
 
 ```text
 db      | error: stat /proc/self/exe: no such file or directory
@@ -46,26 +46,26 @@ db      | error: stat /proc/self/exe: no such file or directory
 
 ## サービスへの接続とポート
 
-全サービスとテストコマンドは、コンテナのネットワーク名前空間を共有する。
-サービス名は `127.0.0.1` に解決されるので、テストコマンドからも、サービスどうしでも、`db:3306` のようにサービス名とコンテナ側のポートで接続する。
+全サービスとテストコマンドはコンテナのネットワーク名前空間を共有する。
+サービス名は `127.0.0.1` に解決されるので、テストコマンドからもサービスどうしでも、`db:3306` のようにサービス名とコンテナ側のポートで接続する。
 
 共有しているので、同じポートで待ち受けるサービスを 2 つ置くことはできない。
 たとえば `redis:7` のサービスを 2 つ書くと、片方が待ち受けに失敗し、`docker run` は終了コード 1 で終わる。
 片方の `command` を `redis-server --port 6380` にするなどして、待ち受けるポートを分ける。
 
-ホストから接続する場合は、`docker run` でポートを公開する。
+ホストから接続する場合は `docker run` でポートを公開する。
 
 - `-p 13306:3306`：ホストのポートを決めて公開する。
-- `-P`：各イメージの `EXPOSE` にあるポートを、すべてホストの空きポートに割り当てる。割り当ては `docker port <コンテナ>` で確かめる。
+- `-P`：各イメージの `EXPOSE` にあるポートをすべてホストの空きポートに割り当てる。割り当ては `docker port <コンテナ>` で確かめる。
 
 compose ファイルの `ports` は使わない。
 
 ## テストコマンドの実行と終了コード
 
-init は、すべてのサービスを起動し、ヘルスチェックを持つサービスがすべて healthy になった時点を**準備完了**とする。
-テストコマンドは、準備完了のあとに実行される。
-ヘルスチェックのないサービスは、起動しただけで準備ができたとみなされる。
-接続を受け付けるまでに時間のかかるサービスには、compose ファイルで `healthcheck` を書く。
+init はすべてのサービスを起動し、ヘルスチェックを持つサービスがすべて healthy になった時点を**準備完了**とする。
+テストコマンドは準備完了のあとに実行される。
+ヘルスチェックのないサービスは起動しただけで準備ができたとみなされる。
+接続を受け付けるまでに時間のかかるサービスには compose ファイルで `healthcheck` を書く。
 
 テストコマンドが終わると、init はサービスを止め、テストコマンドの終了コードで終わる。
 
@@ -84,12 +84,12 @@ init のログは `[ocicompose]` で、サービスの出力は `db      |` の�
 
 ## 起動時の環境変数
 
-init の動作は、`docker run -e` で渡す次の環境変数で変えられる。
+init の動作は `docker run -e` で渡す次の環境変数で変えられる。
 
 | 環境変数 | 書式 | 既定値 | 意味 |
 |---|---|---|---|
 | `OCICOMPOSE_READY_TIMEOUT` | `90s`、`5m` のような、単位を付けた正の時間 | `180s` | 準備完了を待つ時間 |
-| `OCICOMPOSE_STOP_TIMEOUT` | 同上 | `8s` | 停止の処理で、SIGKILL に切り替えるまでの時間。「[停止](#停止)」を参照 |
+| `OCICOMPOSE_STOP_TIMEOUT` | 同上 | `8s` | 停止の処理で SIGKILL に切り替えるまでの時間。「[停止](#停止)」を参照 |
 | `OCICOMPOSE_USER` | 名前、uid、`uid:gid` のどれか | なし | テストコマンドのユーザー。[runner.md の「テストコマンドのユーザー」](runner.md#テストコマンドのユーザー)を参照 |
 
 値が誤っていれば、サービスを起動せずに終了コード 2 で終わる。
@@ -108,7 +108,7 @@ docker run --rm --cap-add SYS_ADMIN --security-opt apparmor=unconfined \
   -e MYSQL_ROOT_PASSWORD=secret -v "$PWD":/work <統合イメージ> ./it.sh
 ```
 
-どの変数を渡せばよいかは、起動しなくてもラベルから分かる。
+どの変数を渡せばよいかは起動しなくてもラベルから分かる。
 ラベルの名前は `io.ocicompose.runtime-env.<サービス名>` である。
 
 ```console
@@ -116,7 +116,7 @@ $ docker image inspect -f '{{index .Config.Labels "io.ocicompose.runtime-env.db"
 MYSQL_ROOT_PASSWORD
 ```
 
-起動時には、値を受け取った変数と、渡されなかった変数の名前がログに出る。
+起動時には、値を受け取った変数と渡されなかった変数の名前がログに出る。
 値は出ない。
 
 ```text
@@ -124,8 +124,8 @@ MYSQL_ROOT_PASSWORD
 [ocicompose] db: MYSQL_PASSWORD is not set in the container environment
 ```
 
-サービスに渡るのは、compose ファイルに値なしで書いた変数だけである。
-それ以外の変数を `-e` で渡しても、サービスには届かない。
+サービスに渡るのは compose ファイルに値なしで書いた変数だけである。
+それ以外の変数を `-e` で渡してもサービスには届かない。
 
 ## 常駐させて使う方法
 
@@ -138,25 +138,25 @@ docker run -d --name it --cap-add SYS_ADMIN --security-opt apparmor=unconfined \
 docker exec it /oc wait
 ```
 
-`/oc wait` は、準備完了まで待ち、終了コード 0 で終わる。
+`/oc wait` は準備完了まで待ち、終了コード 0 で終わる。
 既定では 3 分待っても準備が完了しなければ、終了コード 1 で終わる。
 待つ時間は `/oc wait --timeout 5m` のように変えられる。
-`/oc` は、統合イメージに入っているイメージ内用バイナリ `/.ocicompose/ocicompose` へのシンボリックリンクである。
+`/oc` は統合イメージに入っているイメージ内用バイナリ `/.ocicompose/ocicompose` へのシンボリックリンクである。
 
-動いているコンテナの中でコマンドを実行する方法は、2 つある。
+動いているコンテナの中でコマンドを実行する方法は 2 つある。
 
 | コマンド | 実行する場所 | 権限 | 用途 |
 |---|---|---|---|
 | `docker exec it /oc run -- <コマンド>` | runner イメージの rootfs | `docker run` で渡すテストコマンドと同じく、権限を落とす | テストの実行 |
 | `docker exec it /oc exec <サービス名> <コマンド>` | サービスの rootfs | root のまま、コンテナのケーパビリティを保つ | デバッグ |
 
-`run` は、準備完了を待ってからコマンドを実行する。
-`exec` では、`docker exec it /oc exec cache redis-cli ping` のように、サービスのイメージに入っているコマンドを使える。
+`run` は準備完了を待ってからコマンドを実行する。
+`exec` では `docker exec it /oc exec cache redis-cli ping` のように、サービスのイメージに入っているコマンドを使える。
 `exec` は権限を落とさないので、テストコマンドの実行には使わない。
 
 ## 停止
 
-コンテナを止めるときは、`docker stop -t 10` のように猶予を明示する。
+コンテナを止めるときは `docker stop -t 10` のように猶予を明示する。
 
 init は、SIGTERM か SIGINT を受け取ったとき、テストコマンドが終わったとき、サービスが異常終了したときに、次の順で停止の処理を行う。
 
@@ -164,9 +164,9 @@ init は、SIGTERM か SIGINT を受け取ったとき、テストコマンド�
 2. サービスに SIGTERM を送る。`depends_on` で依存する側から順に止める。
 3. 停止の処理に入ってから `OCICOMPOSE_STOP_TIMEOUT`（既定 8 秒）を過ぎても残っているものに、SIGKILL を送る。
 
-待ち時間は、手順全体で 1 つである。
+待ち時間は手順全体で 1 つである。
 テストコマンドが SIGTERM を無視すると、1 で待ち時間を使い切り、サービスは SIGTERM を受け取らずに SIGKILL で止まる。
-待ち時間を過ぎたことは、ログに出る。
+待ち時間を過ぎたことはログに出る。
 
 ```text
 [ocicompose] stop timeout 8s exceeded
@@ -175,16 +175,16 @@ init は、SIGTERM か SIGINT を受け取ったとき、テストコマンド�
 
 ### `docker stop` の猶予との関係
 
-`docker stop` は、猶予を過ぎるとコンテナごと強制終了する。
+`docker stop` は猶予を過ぎるとコンテナごと強制終了する。
 init の待ち時間がこの猶予より長いと、init が処理を終える前にコンテナが消え、終了コードは 137 になる。
 したがって、`OCICOMPOSE_STOP_TIMEOUT` は `docker stop` の猶予より短くする。
 
 Docker Engine の既定の猶予は 10 秒なので、init の既定の 8 秒は収まる。
 Docker Desktop では収まらないことがある。
 デーモンの `default-stop-timeout` を 3 秒に設定することがあり、`-t` を付けない `docker stop` は 3 秒で打ち切られるためである。
-`-t` で猶予を明示すれば、この設定に左右されない。
+`-t` で猶予を明示すればこの設定に左右されない。
 
-停止に時間のかかるサービスがあれば、両方を延ばす。
+停止に時間のかかるサービスがあれば両方を延ばす。
 
 ```sh
 docker run -d --name it -e OCICOMPOSE_STOP_TIMEOUT=25s --cap-add SYS_ADMIN --security-opt apparmor=unconfined <統合イメージ>
@@ -194,11 +194,11 @@ docker stop -t 30 it
 ## テストコマンドの権限
 
 コンテナには `CAP_SYS_ADMIN` を付けるが、テストコマンドはこの権限を持たない。
-init は、テストコマンドを実行する前に、ケーパビリティをすべて落とし、`no_new_privs` を立て、指定のユーザーに切り替える。
+init は、テストコマンドを実行する前にケーパビリティをすべて落とし、`no_new_privs` を立て、指定のユーザーに切り替える。
 `docker exec` で `/oc run` を使った場合も同じである。
 ユーザーの決まり方は [runner.md の「テストコマンドのユーザー」](runner.md#テストコマンドのユーザー)にある。
 
-テストコマンドにケーパビリティが要る場合は、compose ファイルに `x-ocicompose.privileged: true` を書く。
+テストコマンドにケーパビリティが要る場合は compose ファイルに `x-ocicompose.privileged: true` を書く。
 この設定はビルド時に決まり、起動時には変えられない。
 
 | `x-ocicompose.privileged` | テストコマンドの uid | テストコマンドの状態 |
@@ -209,14 +209,14 @@ init は、テストコマンドを実行する前に、ケーパビリティを
 
 権限を落とす機能は、テストコマンドがサービスに意図せず干渉するのを防ぐための補助機能である。
 悪意のあるコードを閉じ込める用途には使えない。
-`docker exec` を使える人は、`/oc run` を通さずに、コンテナの特権のままコマンドを実行できるためである。
+`docker exec` を使える人は、`/oc run` を通さずにコンテナの特権のままコマンドを実行できるためである。
 
 ## 初期状態の焼き込み
 
-DB の初期化、マイグレーション、seed の投入は、起動のたびに繰り返される。
+DB の初期化、マイグレーション、seed の投入は起動のたびに繰り返される。
 これらを済ませたコンテナを `docker commit` でイメージにすると、次からは初期化済みの状態で起動できる。
 
-[examples/mysql-redis](../examples/mysql-redis/README.md) の統合イメージで、起動から準備完了までの時間を 5 回ずつ測った結果は次のとおりである。
+[examples/mysql-redis](../examples/mysql-redis/README.md) の統合イメージで起動から準備完了までの時間を 5 回ずつ測った結果は次のとおりである。
 環境は、Ubuntu 24.04（x86_64、4 コア）のクラウドのコンテナと Docker Engine 29.10.2 である。
 
 | イメージ | 準備完了までの時間 |
@@ -254,11 +254,11 @@ docker run --rm --cap-add SYS_ADMIN --security-opt apparmor=unconfined \
 
 `docker run -e` で渡した値も焼き込まれる。
 値なしの変数の値と `OCICOMPOSE_*` は、イメージの環境変数と、`/run/ocicompose/env/` のファイルに平文で残る。
-焼き込んだイメージを起動すると、`-e` を付けなくても、これらの変数は焼き込んだときの値になる。
+焼き込んだイメージを起動すると、`-e` を付けなくてもこれらの変数は焼き込んだときの値になる。
 レジストリに push する前に、`docker image inspect -f '{{json .Config.Env}}' <焼き込んだイメージ>` で確かめる。
 
 ### mysql のパスワードと初期化スクリプト
 
 焼き込んだあとで `MYSQL_ROOT_PASSWORD` を変えても、root のパスワードは変わらない。
-公式の mysql は、`MYSQL_ROOT_PASSWORD` などの環境変数と `/docker-entrypoint-initdb.d` の初期化スクリプトを、データディレクトリを最初に作るときにだけ使うためである。
-変える場合は、元の統合イメージから焼き込み直す。
+公式の mysql は、`MYSQL_ROOT_PASSWORD` などの環境変数と `/docker-entrypoint-initdb.d` の初期化スクリプトをデータディレクトリを最初に作るときにだけ使うためである。
+変える場合は元の統合イメージから焼き込み直す。
