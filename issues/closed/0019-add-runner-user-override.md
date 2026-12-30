@@ -352,3 +352,4 @@ macOS では実行していない。
 ### PR とマージコミット
 
 - PR: https://github.com/Yasushi/ocicompose/pull/32
+- マージコミット: `cfe7da0` (`0019 テストコマンドのユーザーを OCICOMPOSE_USER で上書きできるようにする (#32)`)
