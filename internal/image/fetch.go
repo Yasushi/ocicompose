@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/google/go-containerregistry/pkg/authn"
@@ -118,12 +119,17 @@ func (f *Fetcher) dockerSave(ctx context.Context, ref string) (v1.Image, error) 
 	}
 
 	// docker の接続先（DOCKER_HOST と docker context）の解決は docker CLI に任せる。
-	// --platform で対象のプラットフォームのイメージだけを書き出させる。
-	// containerd image store では、1 つの参照の下に複数のプラットフォームのイメージを持てるためである。
+	args := []string{"save"}
+	apiVersion, tooOld := dockerAPITooOldForSavePlatform(ctx)
+	if !tooOld {
+		// --platform で対象のプラットフォームのイメージだけを書き出させる。
+		// containerd image store では、1 つの参照の下に複数のプラットフォームのイメージを持てるためである。
+		args = append(args, "--platform", f.Platform.OS+"/"+f.Platform.Architecture)
+	}
 	// "--" を置き、"-" で始まる参照をオプションとして解釈させない。
-	platform := f.Platform.OS + "/" + f.Platform.Architecture
+	args = append(args, "-o", tmpPath, "--", ref)
 	var stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, "docker", "save", "--platform", platform, "-o", tmpPath, "--", ref) //nolint:gosec // G204: 引数は exec に配列で渡し、シェルを経由しない。ref は "--" の後に置く。
+	cmd := exec.CommandContext(ctx, "docker", args...)
 	cmd.Stderr = &stderr
 	if err = cmd.Run(); err != nil {
 		// 作りかけの tar を消す。削除の失敗は返さない。呼び出し側が知るべきなのは、docker save が失敗した理由のほうだからである。
@@ -143,7 +149,58 @@ func (f *Fetcher) dockerSave(ctx context.Context, ref string) (v1.Image, error) 
 		_ = os.Remove(tmpPath)
 		return nil, fmt.Errorf("read output of docker save: %w", err)
 	}
+	if tooOld {
+		// 対象のプラットフォームのイメージがローカルにあっても、古い API では選べない。
+		// docker pull で取り直しても解決しない場合があるので、API の版が原因でありうることをエラーに加える。
+		if err = f.checkPlatform(img); err != nil {
+			_ = os.Remove(tmpPath)
+			return nil, fmt.Errorf("%w (docker save cannot select a platform because the Docker API version is %s; "+
+				"--platform needs %d.%d or later)", err, apiVersion, savePlatformAPIMajor, savePlatformAPIMinor)
+		}
+	}
 	return img, nil
+}
+
+// docker save --platform に要る Docker API の版（Docker Engine 28.0）である。
+// docker CLI は、デーモンの API の版がこれより古いと、デーモンに要求を送らずにエラーにする。
+const (
+	savePlatformAPIMajor = 1
+	savePlatformAPIMinor = 48
+)
+
+// dockerAPITooOldForSavePlatform は、Docker API の版が docker save --platform に要る版より古いかを調べ、調べた版とともに返す。
+// podman の Docker 互換 API と、Docker Engine 27 以前がこれにあたる。
+//
+// 版には、docker CLI がデーモンに合わせて下げたあとの値を使う。
+// docker CLI が --platform を拒むかどうかを決める値と同じであり、環境変数 DOCKER_API_VERSION も反映するためである。
+//
+// 版を調べられない場合は、古くないとみなす。
+// docker CLI がない場合もデーモンに接続できない場合も、続く docker save が同じ理由で失敗し、利用者にはその理由が伝わる。
+func dockerAPITooOldForSavePlatform(ctx context.Context) (version string, tooOld bool) {
+	out, err := exec.CommandContext(ctx, "docker", "version", "--format", "{{.Client.APIVersion}}").Output()
+	if err != nil {
+		return "", false
+	}
+	version = strings.TrimSpace(string(out))
+	return version, apiVersionBefore(version, savePlatformAPIMajor, savePlatformAPIMinor)
+}
+
+// apiVersionBefore は、<major>.<minor> の形の Docker API の版 version が major.minor より古いかを返す。
+// 1.100 を 1.48 より古いと判定しないように、数値として比べる。解析できない版は、古くないとみなす。
+func apiVersionBefore(version string, major, minor int) bool {
+	majorText, minorText, ok := strings.Cut(version, ".")
+	if !ok {
+		return false
+	}
+	gotMajor, err := strconv.Atoi(majorText)
+	if err != nil {
+		return false
+	}
+	gotMinor, err := strconv.Atoi(minorText)
+	if err != nil {
+		return false
+	}
+	return gotMajor < major || (gotMajor == major && gotMinor < minor)
 }
 
 // createTemp は WorkDir の下に空の一時ファイルを作り、そのパスを返す。
