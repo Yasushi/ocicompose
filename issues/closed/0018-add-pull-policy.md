@@ -344,3 +344,4 @@ E2E テスト：
 ### PR とマージコミット
 
 - PR: https://github.com/Yasushi/ocicompose/pull/31
+- マージコミット: `5c9732e` (`0018 接頭辞なしのイメージ参照をローカルの Docker から先に探す --pull を加える (#31)`)
