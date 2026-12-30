@@ -300,7 +300,7 @@ docker CLI を呼ぶ部分は、0018 と同じく、単体テストでは docker
 - Docker：Docker Engine 29.10.2（linux/amd64）
 - Go：go1.27.5 linux/amd64
 
-macOS では、ユーザーが `ocicompose info`（`cc57aa2` のビルド）を実行して確かめた（2026-12-30、PR 37 のコメント）。
+macOS では、ユーザーが `ocicompose info`（PR 37 のマージ直前の `e4a9a6a` のビルド）を実行して確かめた（2026-12-30、PR 37 のコメント）。
 
 - ホスト：macOS 27.3.1、arm64。`os`、`kernel`、`rosetta: no` が正しく出た。
 - ランタイム：Podman 6.2.1（docker context は `podman`、docker CLI は 29.10.2）。`detected` は `Podman` になった。
