@@ -80,8 +80,8 @@ mise exec -- make build
 mysql と redis の準備が完了すると `it.sh` が動き、`IT OK` を出して終了コード 0 で終わる。
 `docker run` の終了コードはテストコマンドの終了コードになる。
 
-例の詳しい説明は [examples/mysql-redis/README.md](examples/mysql-redis/README.md) に、自分の runner イメージの作り方は [examples/runner-debian/README.md](examples/runner-debian/README.md) にある。
-`build` のオプションは `ocicompose build -h` で表示する。
+例の詳しい説明は [examples/mysql-redis/README.md](examples/mysql-redis/README.md) に、自分の runner イメージの作り方は [docs/runner.md](docs/runner.md) にある。
+`build` のオプションは [docs/compose.md](docs/compose.md) にある。
 
 ## 必要な起動オプション
 
@@ -93,40 +93,41 @@ mysql と redis の準備が完了すると `it.sh` が動き、`IT OK` を出�
 
 付け忘れて mount に失敗すると、統合イメージの PID 1 として動く init が必要なオプションをログで案内する。
 `/proc` を使わないイメージだけで構成する場合はどれも付けなくてよい。
-この場合の init は `/proc` を mount しない代替モードで動く。
+付けなかった場合の動作と、終了コードや環境変数の一覧は [docs/run.md](docs/run.md) にある。
 
 ## 制約と注意
 
-- 全サービスがコンテナのネットワーク名前空間を共有する。同じポートで待ち受けるサービスを 2 つ置くことはできない。サービス名は `127.0.0.1` に解決される。
-- 対応する compose の項目は一部である。対応しない項目は警告して無視し、`--strict` を付けるとエラーにする。`volumes` は `--bake-binds` を付けたときにホストのファイルやディレクトリの bind だけを扱う。中身はビルド時に統合イメージへ複製するので、起動後の変更はホストに反映されない。対応範囲は [docs/design.md](docs/design.md) の「compose の対応範囲」にある。
-- compose の変数展開（`${VAR}` など）は `build` に `--interpolate` を付けたときだけ行う。付けなければ書いたとおりの文字列を統合イメージに焼き込み、変数の記法を書いた箇所を警告する。既定で展開しないのは、ビルドしたシェルの環境変数が意図せず統合イメージに残るのを防ぐためである。書き方と変数を探す順序は [docs/design.md](docs/design.md) の「変数展開」にある。
-- `environment` と `env_file` の値は統合イメージの中に平文で残る。`--interpolate` で展開した値も同じである。統合イメージをレジストリに push する場合はパスワードなどが含まれていないか確かめる。焼き込みたくない値は `environment` に変数名だけを書き（例：`- MYSQL_ROOT_PASSWORD`）、起動時に `docker run -e` で渡す。`build` に `--no-bake-env` を付けると、compose.yml を変えずにすべての変数をこの扱いにできる。
-- `--bake-binds` で複製したファイルも統合イメージの中に残る。`~/.aws` や `~/.ssh` などの認証情報を bind している compose.yml には付けない。複製したファイルとディレクトリはビルドのログで確かめられる。
-- Linux のホストで作業ディレクトリを bind mount すると、テストコマンドが作るファイルの所有者がホストのユーザーと一致しないことがある。`docker run` に `-e OCICOMPOSE_USER="$(id -u):$(id -g)"` を付けると揃う。詳しくは [examples/runner-debian/README.md](examples/runner-debian/README.md) にある。
+- 全サービスがコンテナのネットワーク名前空間を共有する。同じポートで待ち受けるサービスを 2 つ置くことはできない（[docs/run.md](docs/run.md#サービスへの接続とポート)）。
+- 対応する compose の項目は一部である。対応しない項目は警告して無視し、`--strict` を付けるとエラーにする（[docs/compose.md](docs/compose.md#対応する項目)）。
+- ホストのファイルを bind する `volumes` は、`build` に `--bake-binds` を付けたときだけ統合イメージに複製する。起動後の変更はホストに反映されない（[docs/compose.md](docs/compose.md#bind-の焼き込み)）。
+- compose の変数展開（`${VAR}` など）は `build` に `--interpolate` を付けたときだけ行う（[docs/compose.md](docs/compose.md#変数展開)）。
+- `environment` と `env_file` の値や `--bake-binds` で複製したファイルは、統合イメージの中に平文で残る。統合イメージをレジストリに push する前に、パスワードや認証情報が含まれていないか確かめる。確かめ方と残さない方法は [docs/compose.md](docs/compose.md#統合イメージに残る値) にある。
+- Linux のホストで作業ディレクトリを bind mount すると、テストコマンドが作るファイルの所有者がホストのユーザーと一致しないことがある。`docker run` に `-e OCICOMPOSE_USER="$(id -u):$(id -g)"` を付けると揃う（[docs/runner.md](docs/runner.md#bind-mount-したファイルの所有者と-uid)）。
 - テストコマンドの権限を落とす機能は安全性を保証しない。保証しない範囲は [SECURITY.md](SECURITY.md) にある。
 
 ## コンテナの停止
 
 コンテナを止めるときは `docker stop -t 10` のように猶予を明示する。
-
-init は停止の処理に入ると、テストコマンド、サービスの順に SIGTERM を送る。
-既定で 8 秒を過ぎても残っているものは SIGKILL で止める。
-Docker Engine の `docker stop` の既定の猶予は 10 秒なので、SIGKILL までの処理が間に合う。
-ところが、Docker Desktop はデーモンの `default-stop-timeout` を 3 秒に設定することがある。
-この場合、`-t` を付けない `docker stop` は init の処理の途中でコンテナを強制終了することがある。
-そのときの終了コードは 137 になる。
-
-init の待ち時間は環境変数 `OCICOMPOSE_STOP_TIMEOUT`（例：`20s`）で変えられる。
-`-t` で猶予を延ばすときは `OCICOMPOSE_STOP_TIMEOUT` も `-t` の値より短い範囲で延ばす。
+Docker Desktop では既定の猶予が 3 秒のことがあり、サービスが終わる前にコンテナが強制終了されるためである。
+停止の順序と待ち時間の変え方は [docs/run.md](docs/run.md#停止) にある。
 
 ## 文書
 
-- [docs/design.md](docs/design.md)：設計書。未実装のもの（GitHub Releases での配布など）を含むので、実装済みかどうかは CHANGELOG.md で確かめる。
+使い方の文書は次の 4 つである。
+
+- [docs/background.md](docs/background.md)：ocicompose を使うかを決める。解く問題とほかの方式との比較、制約
+- [docs/compose.md](docs/compose.md)：統合イメージを作る。`build` のオプションと compose の対応範囲
+- [docs/runner.md](docs/runner.md)：runner イメージを作る。要件とテストコマンドのユーザー
+- [docs/run.md](docs/run.md)：統合イメージを起動する。起動のオプション、終了コード、停止、初期状態の焼き込み
+
+そのほかの文書は次のとおりである。
+
 - [examples/mysql-redis/README.md](examples/mysql-redis/README.md)：公式の mysql と redis を使う結合テストの例
 - [examples/runner-debian/README.md](examples/runner-debian/README.md)：runner イメージのサンプル。Java や Node.js に使う場合の拡張方法も書いている。
 - [CONTRIBUTING.md](CONTRIBUTING.md)：不具合の報告と機能の要望の出し方
 - [SECURITY.md](SECURITY.md)：安全性を保証しない範囲と脆弱性の報告方法
 - [CHANGELOG.md](CHANGELOG.md)：変更履歴
+- [docs/design.md](docs/design.md)：設計書。未実装のもの（GitHub Releases での配布など）を含むので、実装済みかどうかは CHANGELOG.md で確かめる。
 
 ## ライセンス
 
