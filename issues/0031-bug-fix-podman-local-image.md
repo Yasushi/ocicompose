@@ -5,13 +5,13 @@
 - Completed: {YYYY-MM-DD}
 - Model: Opus 5.6
 - Branch: feature/fix-podman-local-image
-- Polished: {YYYY-MM-DD}
+- Polished: 2026-12-30
 - Refreshed: {YYYY-MM-DD}
 - Reporter: @Yasushi
 
 ## 前提となる issue
 
-- `0018`（open、実装は https://github.com/Yasushi/ocicompose/pull/31 ）: 接頭辞なしの参照をローカルの Docker から先に探す `--pull` を加える。この issue が直す 2 つの箇所のうち 1 つは、0018 で加わるコードにある。もう 1 つの `docker save` の呼び出しも、0018 で `fetchDaemon` から `dockerSave` に移る。
+- `0018`（完了 2026-12-30）: 接頭辞なしの参照をローカルの Docker から先に探す `--pull` を加えた（https://github.com/Yasushi/ocicompose/pull/31 ）。この issue が直す `dockerSave` と `findLocal` は、0018 で加わった。
 
 ## 関連 issue
 
@@ -21,12 +21,12 @@
 
 docker CLI の接続先が podman のときも、ローカルのイメージを使って統合イメージをビルドできるようにする。
 今は、`docker-daemon:` の参照を必ず読めない。
-0018 の実装が入ると、ローカルにない接頭辞なしの参照も、既定の `--pull missing` で失敗するようになる。
+ローカルにない接頭辞なしの参照も、既定の `--pull missing` で失敗する。
 
 ## 優先度根拠
 
 podman では、runner イメージに `docker-daemon:` を使う `examples/mysql-redis` と `make e2e` が動かない。
-0018 が入ると、今は podman でもビルドできる、レジストリのイメージだけを使う compose ファイルまで、既定の設定では失敗する。
+0018 が入ってからは、レジストリのイメージだけを使う compose ファイルも、既定の設定では失敗する。
 一方で、podman は docs/design.md で非保証としており、「回避策」もある。
 そのため Medium とする。
 
@@ -47,9 +47,9 @@ build: fetch image "docker-daemon:ocicompose-e2e/runner-debian:latest": docker s
 
 | 操作 | 結果 |
 |---|---|
-| `main`（`58d5543`）で、サービスの `image` を `docker-daemon:busybox:latest` にして `build` | 終了コード 1。上と同じエラー（API の版は 1.41） |
+| 0018 が入る前の `main`（`58d5543`）で、サービスの `image` を `docker-daemon:busybox:latest` にして `build` | 終了コード 1。上と同じエラー（API の版は 1.41） |
 | `docker save` から `--platform` を除いて同じ `build` を実行 | 終了コード 0。`-o` と `--load` がどちらも成功する |
-| 0018 の PR 31 のブランチ（`f09dd62`）で、ローカルにない `busybox:1.36` を `--pull missing` で `build` | 終了コード 1。`look up the image in the local Docker: docker image inspect failed: ...: No such image; start Docker or check the docker context, ...` |
+| 0018 の実装（PR 31 のブランチの `f09dd62`）で、ローカルにない `busybox:1.36` を `--pull missing` で `build` | 終了コード 1。`look up the image in the local Docker: docker image inspect failed: ...: No such image; start Docker or check the docker context, ...` |
 | 同じ compose ファイルを `--pull always` で `build` | 終了コード 0 |
 
 podman がなくても、1 行目の失敗は Docker Engine に対して `DOCKER_API_VERSION=1.44` を設定すれば再現できる。
@@ -60,21 +60,21 @@ podman で統合イメージを起動できるかは確かめていない。
 ### 回避策
 
 - `docker save -o runner.tar <ref>` で書き出し、`docker-archive:runner.tar` と書く。podman から書き出した tar でビルドできることを確かめた。
-- 0018 が入ったあとの接頭辞なしの参照には、`--pull always` を付ける。
+- 接頭辞なしの参照には、`--pull always` を付ける。
 
 ## 現状
 
 ### `docker save --platform`
 
-- `fetchDaemon`（`internal/image/fetch.go`）は、常に `docker save --platform <os>/<arch> -o <tar> -- <ref>` を実行する。PR 31 では `dockerSave` が同じコマンドを実行する。
+- `dockerSave`（`internal/image/fetch.go`）は、常に `docker save --platform <os>/<arch> -o <tar> -- <ref>` を実行する。`docker-daemon:` の参照と、ローカルの Docker にある接頭辞なしの参照の両方が使う。
 - `docker save --platform` は API 1.48（Docker Engine 28.0）以降を要する。docker CLI は、デーモンとの間で決めた API の版がそれより古ければ、デーモンに要求を送らずにエラーにする。
 - podman の Docker 互換 API の版は、podman 5.7.0 までは 1.41、5.8.0 から 6.0.0 までと、2026-12-30 時点の `main` では 1.44 である（containers/podman の `version/version.go`）。podman を更新しても解決しない。
 - Docker Engine 27 以前でも、同じ理由で失敗する。
 - 取得したイメージの `os` と `architecture` は、`Fetch` が `checkPlatform` で確かめる。`--platform` を付けずに読んでも、対象と異なるプラットフォームのイメージを使うことはない。
 
-### ローカルにイメージがないことの判定（0018）
+### ローカルにイメージがないことの判定
 
-- PR 31 の `findLocal`（`internal/image/pull.go`）は、`docker image inspect` の標準エラー出力が `No such image:` を含めば「ローカルにない」と判定する（定数 `noSuchImage`）。
+- `findLocal`（`internal/image/pull.go`）は、`docker image inspect` の標準エラー出力が `No such image:` を含めば「ローカルにない」と判定する（定数 `noSuchImage`）。
 - podman の文言は `failed to find image <ref>: docker.io/<ref>: No such image` で、末尾にコロンがない。そのため「ローカルの Docker を調べられない」と判定し、レジストリに切り替えずにエラーにする。
 
 ### `--platform` を付けない `docker save` の動作
@@ -86,23 +86,35 @@ Docker Engine 29.10.2 の containerd image store で、`DOCKER_API_VERSION=1.44`
 
 ## 設計方針
 
-次の方針を案とする。polish で確定する。
+### `docker save` に `--platform` を付けるかの判定
 
-- デーモンとの間で決まった API の版が 1.48 以上なら、これまでどおり `--platform` を付ける。1.48 より古ければ付けない。
+- `dockerSave` は、`docker save` の前に `docker version --format '{{.Client.APIVersion}}'` を実行し、API の版が 1.48 以上なら `--platform` を付け、1.48 より古ければ付けない。
+  - この値は、docker CLI がデーモンに合わせて下げたあとの版で、`DOCKER_API_VERSION` も反映する。podman で `1.41`、`DOCKER_API_VERSION=1.44` で `1.44` になることを確かめた。`docker save --platform` を拒むかどうかを docker CLI が決めるときの版と同じである。
   - 新しい Docker で `--platform` を残すのは、1 つの参照に複数のプラットフォームのイメージがあるときに、ホストと異なるプラットフォームのイメージを読むためである。
-  - 版は `docker version --format '{{.Client.APIVersion}}'` で調べる。この値はデーモンに合わせて下げたあとの版で、`DOCKER_API_VERSION` も反映する（podman で `1.41`、`DOCKER_API_VERSION=1.44` で `1.44` になることを確かめた）。
-  - 版は数値として比べる。文字列として比べると、`1.100` を `1.48` より古いと判定するためである。
-  - 別の案は、`--platform` 付きで失敗し、標準エラー出力が `requires API version` を含むときに付けずにやり直すことである。docker の起動は減るが、CLI の文言に依存する。
-- `--platform` を付けずに読んだイメージのプラットフォームが対象と異なる場合は、エラーにする。古い API ではホストと異なるプラットフォームのイメージを選べないことが、メッセージから分かるようにする。
-- 「ローカルにない」の判定に使う文言を、末尾のコロンを除いた `No such image` にする。Docker と podman の両方の文言に一致する。
-- podman は引き続き非保証とする。正式に対応するランタイムは変えない。
+  - 版は、メジャーとマイナーを数値として比べる。文字列として比べると、`1.100` を `1.48` より古いと判定するためである。
+- 版を調べられない場合（docker CLI がない、デーモンに接続できない、版を解析できない）は、`--platform` を付けて `docker save` を実行する。続く `docker save` が同じ理由で失敗し、エラーメッセージは今と変わらない。
+- 採らない案：`--platform` 付きで失敗し、標準エラー出力が `requires API version` を含むときに、付けずにやり直す。docker の起動は減るが、CLI の文言が変わると動かなくなる。
+
+### 古い API でプラットフォームが一致しない場合
+
+- `--platform` を付けずに読んだイメージのプラットフォームが対象と異なる場合は、`checkPlatform` のエラーに、デーモンの API の版が古いためにプラットフォームを選べなかったことを加える。`docker pull --platform` で取り直しても、複数のプラットフォームのイメージを持てる image store では解決しないためである。
+- ホストと異なるプラットフォームのイメージを読めない場合があることは、古い API の制約として残す。
+
+### 「ローカルにない」の判定
+
+- 判定に使う文言を、末尾のコロンを除いた `No such image` にする。Docker と podman の両方の文言に一致する。デーモンに接続できないときの文言には含まれない。
+
+podman は引き続き非保証とする。正式に対応するランタイムは変えない。
 
 ## テスト方針
 
-- 単体テスト（`internal/image`）：API の版の比較を、`1.41`、`1.44`、`1.47`、`1.48`、`1.57`、`1.100`、解析できない文字列で確かめる。
-- 単体テスト（`internal/image`）：「ローカルにない」の判定を、「再現手順」で得た podman の文言、Docker の文言、デーモンに接続できないときの文言で確かめる。判定を、文字列を受け取る関数に切り出して行う。
-- E2E テスト（`make e2e`）：`DOCKER_API_VERSION=1.44` を設定した `build` で、`docker-daemon:` のイメージを読めることを確かめる。モックを使わず、手元の Docker だけで古い API の経路を通せる。
-- 手動の確認：podman に接続して `make e2e` を実行する。統合イメージの起動など、ビルドより後で失敗したものは、結果を `## 解決方法` に書き、この issue では直さずに別の issue にする。
+- 単体テスト（`internal/image`）：
+  - API の版の判定を、`1.41`、`1.44`、`1.47`、`1.48`、`1.57`、`1.100`、`2.0`、解析できない文字列で確かめる。
+  - 「ローカルにない」の判定を、「再現手順」で得た podman の文言、Docker の文言、デーモンに接続できないときの文言で確かめる。判定を、文字列を受け取る関数に切り出して行う。
+- E2E テスト（`make e2e`）：`DOCKER_API_VERSION=1.44` を設定した `build` で、次を確かめる。モックを使わず、手元の Docker だけで古い API の経路を通せる。
+  - `docker-daemon:` の参照と、ローカルにある接頭辞なしの参照を読める。
+  - `--platform` でホストと異なるプラットフォームを対象にすると、API の版が古いことを含むエラーになる。
+- 手動の確認：podman に接続して、「完了条件」の 2 つのビルドを確かめる。統合イメージの起動など、ビルドより後で失敗したものは、この issue では直さずに別の issue にする。
 
 ## 完了条件
 
@@ -110,7 +122,7 @@ Docker Engine 29.10.2 の containerd image store で、`DOCKER_API_VERSION=1.44`
 - podman に接続した環境で、ローカルにない接頭辞なしの参照を、既定の `--pull missing` でレジストリから取得できる。
 - API 1.48 以降の Docker では、`docker save` に `--platform` を付けることが変わっていない。
 - 上記のテストが `make check` と `make e2e` で通る。
-- podman で `make e2e` を実行した結果と、podman の版を `## 解決方法` に書いている。
+- podman で確かめた内容と podman の版、確かめていない内容を `## 解決方法` に書いている。
 - docs/design.md の「動作環境」に、API 1.48 より古いデーモンでの `docker save` の扱いと、ホストと異なるプラットフォームのイメージを読めない制約を書いている。
 - CHANGELOG.md の `## develop` の `FIX` に、次の趣旨のエントリがある：API 1.48 より古いデーモン（podman と Docker Engine 27 以前）で、ローカルのイメージを使うビルドが失敗しないようにした。
 
