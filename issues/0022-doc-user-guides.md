@@ -6,7 +6,7 @@
 - Model: Opus 5.5
 - Branch: feature/doc-user-guides
 - Polished: 2026-12-27
-- Refreshed: 2026-12-29
+- Refreshed: 2026-12-30
 
 ## 前提となる issue
 
@@ -19,7 +19,7 @@
 - `0015`（完了 2026-12-04）: docs/compose.md と docs/run.md に書く値なしの `environment` の扱いを確定させるため。
 - `0016`（完了 2026-12-28）: docs/compose.md に書く `--interpolate` と `--env-file` を確定させるため。
 - `0017`（完了 2026-12-29）: docs/compose.md に書く `--bake-binds` を確定させるため。
-- `0018`（open）: docs/compose.md に書く `--pull` と、ローカルの Docker から先に探す動作を確定させるため。
+- `0018`（完了 2026-12-29）: docs/compose.md に書く `--pull` と、ローカルの Docker から先に探す動作を確定させるため。
 - `0019`（open）: docs/runner.md に書く `OCICOMPOSE_USER` を確定させるため。
 - `0020`（open）: docs/runner.md に書く runner イメージの検査のエラーと警告を確定させるため。
 - `0021`（open）: README.md を作るため。この issue は、README.md の文書を案内する節に利用者向けの文書を加え、docs/design.md への案内を利用者向けの文書への案内に変える。
@@ -73,8 +73,8 @@ examples：
 
 実装（2026-12-20 時点）：
 
-- `cmd/ocicompose/build.go` の `buildUsage` が示す `build` のオプションは、`-f`、`-t`、`--load`、`-o`、`--platform`、`--interpolate`、`--env-file`、`--bake-binds`、`--strict` である（`--interpolate` と `--env-file` は 0016 で、`--bake-binds` は 0017 で加えた）。`--pull`（0018）、`--no-bake-env`（0027）は未実装である。`buildUsage` は、オプションとは別の `Environment:` の欄に、環境変数 `OCICOMPOSE_INIT_BINARY`（埋め込んだイメージ内用バイナリの代わりに使うファイル）を表示する。イメージ内用バイナリを埋め込まずにビルドした ocicompose で `build` を実行すると、`loadInitBinary` のエラーも、`make build` でビルドするか `OCICOMPOSE_INIT_BINARY` を設定するよう案内する。docs/design.md の「ホスト用 CLI」と `envInitBinary` のコメントは、この変数を開発者向けの「隠しオプション」と呼んでいるが、使い方の表示から隠れてはいない。
-- `internal/compose/compose.go` は、未対応のキーを警告して無視し、`version`、`ports`、`networks`、`build` の警告には代わりの方法か削除してよいことを添える。たとえば `ports` には `the integrated image inherits EXPOSE from each image, so publish ports with "docker run -P" or "-p"` を添える。`volumes` は要素ごとに警告し、`--bake-binds` なしの bind には `--bake-binds` を案内する（`internal/compose/volumes.go`）。`profiles` も警告して無視するので、`profiles` を書いたサービスも統合イメージに入る。
+- `cmd/ocicompose/build.go` の `buildUsage` が示す `build` のオプションは、`-f`、`-t`、`--load`、`-o`、`--platform`、`--pull`、`--interpolate`、`--env-file`、`--bake-binds`、`--strict` である（`--interpolate` と `--env-file` は 0016 で、`--bake-binds` は 0017 で、`--pull` は 0018 で加えた）。`--no-bake-env`（0027）は未実装である。`buildUsage` は、オプションとは別の `Environment:` の欄に、環境変数 `OCICOMPOSE_INIT_BINARY`（埋め込んだイメージ内用バイナリの代わりに使うファイル）を表示する。イメージ内用バイナリを埋め込まずにビルドした ocicompose で `build` を実行すると、`loadInitBinary` のエラーも、`make build` でビルドするか `OCICOMPOSE_INIT_BINARY` を設定するよう案内する。docs/design.md の「ホスト用 CLI」と `envInitBinary` のコメントは、この変数を開発者向けの「隠しオプション」と呼んでいるが、使い方の表示から隠れてはいない。
+- `internal/compose/compose.go` は、未対応のキーを警告して無視し、`version`、`ports`、`networks`、`build`、`pull_policy` の警告には代わりの方法か削除してよいことを添える。たとえば `ports` には `the integrated image inherits EXPOSE from each image, so publish ports with "docker run -P" or "-p"` を添える。`volumes` は要素ごとに警告し、`--bake-binds` なしの bind には `--bake-binds` を案内する（`internal/compose/volumes.go`）。`profiles` も警告して無視するので、`profiles` を書いたサービスも統合イメージに入る。
 - イメージ内用バイナリは、統合イメージの `/.ocicompose/ocicompose` に置かれ、`/oc` のシンボリックリンクからも呼べる（0029）。
 - `cmd/ocicompose-init/main.go` の `usage` は、`init`、`wait`、`run`、`exec`、`version` を示し、`exec` に `debug only; do not use for test commands` と添えている。
 - `OCICOMPOSE_USER`（0019）と runner イメージの検査（0020）は未実装である。
@@ -357,7 +357,7 @@ docker run --rm --cap-add SYS_ADMIN --security-opt apparmor=unconfined \
 文書の issue なので、Go のテストは加えない。
 文書に載せたコマンドと出力は、すべて実際に実行して確かめる。
 
-- 実行の環境：Docker が動く環境（Docker Desktop か colima の macOS、または Docker Engine の Linux）で実行する。`ocicompose build -o` はレジストリから取得するイメージだけなら Docker のデーモンなしでも動くので、ビルドだけで確かめられる例（警告、エラー、ビルドのログ）はデーモンのない環境で確かめてもよい。
+- 実行の環境：Docker が動く環境（Docker Desktop か colima の macOS、または Docker Engine の Linux）で実行する。`ocicompose build -o` は、`docker-daemon:` の参照を含まず、`--pull always` を付ければ（docker CLI が PATH にない環境では、既定の `--pull missing` でも）、Docker のデーモンなしでも動くので、ビルドだけで確かめられる例（警告、エラー、ビルドのログ）はデーモンのない環境で確かめてもよい。
 - compose ファイルの例：文書の YAML をファイルに保存し、`ocicompose build` でビルドして、文書に書いた警告、エラー、ビルドのログ、終了コードになることを確かめる。docker compose から流用する前提の例は、`docker compose -f <ファイル> config` でも有効な compose ファイルであることを確かめる。
 - 出力：文書に載せる警告、エラー、ログの行は、実際の出力から写す。値や時間など実行ごとに変わる部分だけを書き換える。
 - `examples/mysql-redis` の手順：`make e2e` の `TestMySQLRedis` と同じ経路なので、`make e2e` が通ることも確かめる。
