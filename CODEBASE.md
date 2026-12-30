@@ -163,7 +163,7 @@ docs/design.md の「リポジトリの構成」にあるほかのパッケー�
 | `examples/runner-debian/` | runner イメージのサンプルの Dockerfile と README |
 | `examples/mysql-redis/` | 公式の mysql と redis を使う結合テストの例。E2E テストの入力を兼ねる |
 | `e2e/` | E2E テスト。ビルドタグ `e2e` を付けたファイルにだけテストを置く。`e2e/testdata/` に、権限を落とした結果を出力する `check.sh` と、代替モード（`fallback/`）、停止の処理（`stop/`、`stop-kill/`）、unhealthy による終了（`unhealthy/`）、起動時の環境変数（`runtime-env/`）、`--no-bake-env`（`no-bake-env/`）、bind の焼き込み（`bake-binds/`）、`--pull` の値ごとの取得元（`pull/`）、`OCICOMPOSE_USER` によるユーザーの上書き（`runner-user/`、`runner-user-privileged/`）の確認に使う compose ファイルと入力を置く |
-| `docs/` | 設計書などの文書 |
+| `docs/` | 設計書（`design.md`）と利用者向けの文書（`background.md`、`compose.md`、`runner.md`、`run.md`） |
 | `.github/ISSUE_TEMPLATE/` | GitHub の issue forms。不具合の報告と機能の要望のフォーム |
 | `issues/` | issue の Markdown ファイル。運用は issues-workflow-pr スキルに従う |
 
@@ -176,6 +176,26 @@ docs/design.md の「リポジトリの構成」にあるほかのパッケー�
 
 試作（`poc/`）はリポジトリに含めていない。
 手元に置く場合も、Makefile は `./poc/` 以下を再ビルドの判定の対象から外している。
+
+## 利用者向けの文書
+
+`docs/` には、設計書のほかに利用者向けの文書を置く。
+
+| 文書 | 対象の場面 |
+|---|---|
+| [docs/background.md](docs/background.md) | ocicompose を使うかを決める |
+| [docs/compose.md](docs/compose.md) | 統合イメージを作る（`ocicompose build`） |
+| [docs/runner.md](docs/runner.md) | runner イメージを作る |
+| [docs/run.md](docs/run.md) | 統合イメージを起動する（`docker run`） |
+
+docs/design.md は、実装者に向けて、挙動とその理由と内部の構造を定める。
+利用者向けの文書は、使うのに要る挙動、手順、制約だけを書き、docs/design.md を読まなくても分かるようにする。
+同じ挙動を両方に書くが、内部の構造や試作との違いは利用者向けの文書に書かない。
+
+利用者から見える挙動（オプション、警告とエラーのメッセージ、ログの行、終了コード、環境変数、ラベル）を変えるときは、次のとおりにする。
+
+- docs/design.md と、該当する利用者向けの文書と README.md を、同じ PR で更新する。issue の完了条件にも、文書の更新を含める。
+- 文書に載せる警告、エラー、ログの行は、手で書かずに実際の出力から写す。イメージの名前やパスなど、環境によって変わる部分だけを書き換えてよい。
 
 ## 変更履歴
 

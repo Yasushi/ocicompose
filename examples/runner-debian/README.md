@@ -51,7 +51,7 @@ mysql --skip-ssl-verify-server-cert -h db -u app -papp app
 
 このイメージは、`examples/mysql-redis` を動かすための最小の構成である。
 自分のテストに使う場合は、これをもとに Dockerfile を書く。
-runner イメージに求める要件は、docs/design.md の「runner イメージ」の節にある。
+runner イメージに求める要件は、[docs/runner.md](../../docs/runner.md#runner-イメージの要件) にある。
 
 ### Java のテストに使う場合
 
@@ -89,11 +89,4 @@ npm のキャッシュは `/home/runner/.npm` にできる。
 
 ### bind mount したファイルの所有者と uid
 
-Linux のホストで作業ディレクトリを bind mount すると、テストコマンドが作るファイルの所有者は、テストコマンドの uid になる。
-この uid がホストのユーザーの uid と一致しないと、生成物の所有者がホストのユーザーにならない。
-macOS の Docker Desktop と colima では、ファイル共有の仕組みが所有者を変換するので、この問題は起きにくい。
-
-uid を揃える方法は 2 つある。
-
-- 起動時に揃える：`docker run` に `-e OCICOMPOSE_USER="$(id -u):$(id -g)"` を付ける。イメージを作り直さずに済む。uid が runner イメージの `/etc/passwd` になければ、`ocicompose` という名前のユーザーになり、`HOME` は `/run/ocicompose/home` になる。この場合、ホストのキャッシュは `/home/runner` ではなく `/run/ocicompose/home` の下に bind mount する。init は mount したディレクトリの所有者を変えないので、`OCICOMPOSE_USER` のユーザーが書き込めるものを使う。空の名前付きボリュームは root の所有で作られるので、書き込めない。
-- ビルド時に揃える：`useradd` の `--uid` をホストのユーザーの uid にして runner イメージを作る。
+Linux のホストで、テストコマンドが作るファイルの所有者をホストのユーザーに揃える方法は、[docs/runner.md](../../docs/runner.md#bind-mount-したファイルの所有者と-uid) にある。

@@ -2,7 +2,7 @@
 
 - Priority: Medium
 - Created: 2026-11-16
-- Completed: {YYYY-MM-DD}
+- Completed: 2026-12-30
 - Model: Opus 5.5
 - Branch: feature/doc-user-guides
 - Polished: 2026-12-27
@@ -22,7 +22,7 @@
 - `0018`（完了 2026-12-29）: docs/compose.md に書く `--pull` と、ローカルの Docker から先に探す動作を確定させるため。
 - `0019`（完了 2026-12-29）: docs/runner.md に書く `OCICOMPOSE_USER` を確定させるため。
 - `0020`（完了 2026-12-30）: docs/runner.md に書く runner イメージの検査のエラーと警告を確定させるため。
-- `0021`（open）: README.md を作るため。この issue は、README.md の文書を案内する節に利用者向けの文書を加え、docs/design.md への案内を利用者向けの文書への案内に変える。
+- `0021`（完了 2026-12-30）: README.md を作るため。この issue は、README.md の文書を案内する節に利用者向けの文書を加え、docs/design.md への案内を利用者向けの文書への案内に変える。
 
 ## 関連 issue
 
@@ -52,7 +52,7 @@ docs/design.md が「文書に明記する」「文書で案内する」とし�
 文書：
 
 - docs/ には design.md だけがある。
-- README.md、LICENSE、CONTRIBUTING.md、SECURITY.md はない（0021 で作る）。
+- README.md、LICENSE、CONTRIBUTING.md、SECURITY.md は 0021 で作った。
 - docs/design.md の「リポジトリの構成」は、docs/ に `background.md`（起動方式の比較）、`runner.md`（runner イメージの作り方）、`compose.md`（compose の対応範囲）を置くとしている。この 3 つに、統合イメージの起動の仕方を書く文書はない。
 - docs/design.md の「目的と位置づけ」は、ほかの方式（Docker-in-Docker、Pod 型、proot など）との比較が試作に付属する方式比較表にあるとし、その比較を docs/background.md として文書化するとしている。比較表（`poc/静的composeの起動方式比較 - 起動方式の比較.csv`）はリポジトリに含めていない。CODEBASE.md も「試作（`poc/`）はリポジトリに含めていない」としている。比較表の中身は、2026-12-27 にユーザーの回答を受けて、この issue の「起動方式の比較表の写し」に転記した。
 - docs/design.md が利用者向けの文書に書くとした事項は次のとおりである（節の名前で示す）。
@@ -384,3 +384,51 @@ docker run --rm --cap-add SYS_ADMIN --security-opt apparmor=unconfined \
 
 ## 解決方法
 
+利用者向けの文書を 4 つ加え、docs/design.md、CODEBASE.md、`examples/runner-debian/README.md`、CHANGELOG.md、`cmd/ocicompose/build.go` のコメントを設計方針のとおりに変えた。
+0021 のマージのあとに main を取り込み、README.md の文書の節に 4 つの文書へのリンクを加えた。
+README.md の制約と停止の説明は要点だけを残し、詳細の案内先を docs/design.md から該当する文書の節に変えた。
+起動オプションの表は、最初の起動に要るので README.md にも残した。
+
+設計方針から変えた点は次のとおりである。
+
+- 0032 で加えた SELinux 向けの `--security-opt label=disable` を、docs/run.md の「起動のオプション」の表に加えた。
+- docs/run.md の接続とポートの説明を、「サービスへの接続とポート」の節に分けた。
+- docs/background.md の起動方式の比較で、代替モードの「このモードでは未確認」を消した。代替モードで起動したテストコマンドの `CapEff` が 0、`NoNewPrivs` が 1 であることを確かめたためである。
+- `docker commit --change 'CMD []'` は設計方針の書き方のままで `CMD` が空（`null`）になった。
+
+文書は、ユーザーの依頼により cognitive-rhythm-writing と team-doc-writing のスキルの規範で推敲した。
+
+### 確かめたコマンドと結果
+
+環境は、Ubuntu 24.04.5（x86_64、4 コア）のクラウドのコンテナ、Docker Engine 29.10.2、Docker Compose v5.8.1 である。
+
+| 対象 | 確かめたこと | 結果 |
+|---|---|---|
+| 未対応の項目を書いた compose ファイルの `build` と `--strict` | 警告の文言、終了コード 0 と 2 | 文書のとおり |
+| `retries: "3"`、変数の記法、`--interpolate`、`--env-file`、`--no-bake-env` | 警告、エラー、`interpolated variables:` と起動時の変数の行 | 文書のとおり |
+| `--bake-binds`（初期化スクリプト、設定ファイル、名前付きボリューム、ソケット、`.wh.` で始まる名前、存在しないソース） | ログ、警告、エラー。焼き込んだスクリプトと設定を mysql が使うこと | 文書のとおり |
+| `--pull` の 3 つの値、アーキテクチャの不一致、docker コマンドがない場合、デーモンに接続できない場合 | 取得元のログとエラー | 文書のとおり |
+| イメージ内用バイナリを埋め込んでいない ocicompose の `build` | エラーの文言 | 文書のとおり |
+| runner イメージの検査（`/svc`、統合イメージ、`USER`、`x-ocicompose.user`、`ENTRYPOINT`） | エラーと警告の文言、終了コード 1 と 2 | 文書のとおり |
+| テストコマンドの終了、シグナル、見つからないコマンド、環境変数の誤り | 終了コード 7、137、127、2 | 文書のとおり |
+| オプションなしの起動 | 代替モードのログ。公式の mysql が失敗すること | 文書のとおり |
+| 同じポートの `redis:7` を 2 つ。片方を `--port 6380` にした場合 | 片方の待ち受けの失敗と終了。変えた場合は両方が動くこと | 文書のとおり |
+| 常駐、`-p`、`-P`、`/oc wait`、`/oc run`、`/oc exec` | 接続、終了コード、ユーザーとケーパビリティ | 文書のとおり |
+| SIGTERM を無視するサービスの `docker stop -t 3` と `-t 10` | 終了コード 137 と 0、SIGKILL のログ | 文書のとおり |
+| `OCICOMPOSE_USER`（`/etc/passwd` にない uid）、`x-ocicompose.privileged` | ユーザー名、`HOME`、bind mount したファイルの所有者、`CapEff` | 文書のとおり |
+| `make check`、`make e2e` | すべてのテスト | 成功（E2E テストは 336 秒）。main の取り込みで Go のコードは変わらないので、取り込んだあとは再実行していない |
+| README.md と文書の相対リンク、見出しのアンカー | リンク先があること | すべて存在する |
+| 初期状態の焼き込み | seed の行を読めること、`Config.Cmd` が空であること、`Config.Env` に `-e` の値が残ること、テストコマンドなしの起動で seed を流し直さないこと、`MYSQL_ROOT_PASSWORD` を変えると認証に失敗すること、`OCICOMPOSE_USER` を空にする `--change` | 文書のとおり |
+
+準備完了までの時間は、`examples/mysql-redis` の統合イメージを `docker run -d` で起動してから `/oc wait` が終わるまでを、5 回ずつ測った。
+焼き込む前は 8.3〜10.4 秒、焼き込んだあとは 2.3 秒だった。
+
+次の環境では確かめていない。
+
+- AppArmor が有効なホスト。確かめた環境には AppArmor がないので、`--security-opt apparmor=unconfined` を付けても動くことだけを確かめた。
+- SELinux が有効なホスト。`label=disable` は 0032 での確認による。
+- macOS（Docker Desktop の `default-stop-timeout` と、bind mount の所有者の変換を含む）と arm64。
+
+### PR とマージコミット
+
+- PR: https://github.com/Yasushi/ocicompose/pull/52
