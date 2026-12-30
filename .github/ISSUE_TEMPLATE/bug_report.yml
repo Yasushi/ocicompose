@@ -1,0 +1,63 @@
+# 不具合の報告のフォーム。
+name: 不具合の報告
+description: ocicompose が期待どおりに動かないときに使う
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        脆弱性はここに書かず、[SECURITY.md](https://github.com/Yasushi/ocicompose/blob/main/SECURITY.md) の方法で報告してください。
+        修正のコードや差分は受け付けていません。再現の手順と、期待する動作と実際の動作を書いてください。
+  # ocicompose info は Markdown を出力するので、render を付けない。
+  - type: textarea
+    id: environment
+    attributes:
+      label: 環境
+      description: "`ocicompose info` の出力をそのまま貼ってください。実行できない場合は、ocicompose のバージョン、ホスト OS とアーキテクチャ、コンテナランタイム、`docker version` の出力を書いてください。"
+    validations:
+      required: true
+  - type: textarea
+    id: build-command
+    attributes:
+      label: 実行した `ocicompose build` のコマンド
+      render: sh
+    validations:
+      required: true
+  # ビルドで起きた不具合では起動しないので、任意にする。
+  - type: textarea
+    id: run-command
+    attributes:
+      label: 統合イメージの起動のコマンド
+      description: "`docker run` の起動オプションを含めてください。ビルドで起きた不具合では不要です。"
+      render: sh
+    validations:
+      required: false
+  - type: textarea
+    id: compose
+    attributes:
+      label: compose.yml
+      description: パスワードなどの値は伏せてください。
+      render: yaml
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: 起きたこと
+      description: 再現の手順と終了コードを含めてください。
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期待した動作
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: ログ
+      description: "`ocicompose build` と、統合イメージの init の出力。パスワードなどの値は伏せてください。"
+      render: text
+    validations:
+      required: false

@@ -1,0 +1,36 @@
+# 機能の要望のフォーム。
+name: 機能の要望
+description: 新しい機能や、動作の変更を提案するときに使う
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        脆弱性はここに書かず、[SECURITY.md](https://github.com/Yasushi/ocicompose/blob/main/SECURITY.md) の方法で報告してください。
+        実装のコードや差分は受け付けていません。
+  - type: textarea
+    id: problem
+    attributes:
+      label: 解決したい課題
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 提案
+    validations:
+      required: true
+  # docker compose との互換を判断する材料にする。
+  - type: textarea
+    id: compose
+    attributes:
+      label: docker compose での書き方と挙動
+      description: compose の項目に関わる要望のときに書いてください。
+    validations:
+      required: false
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 検討した代わりの方法
+    validations:
+      required: false
