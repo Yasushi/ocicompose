@@ -6,6 +6,7 @@
 - Model: Opus 5.5
 - Branch: feature/add-ci
 - Polished: {YYYY-MM-DD}
+- Refreshed: 2026-12-30
 
 ## 目的
 
@@ -23,7 +24,7 @@ CI がないと、macOS でしか確かめていない変更が Linux で壊れ�
 
 - `.github/` ディレクトリは存在しない。
 - 検証は手元の `make check`（`go vet`、`golangci-lint run`、`go test -race ./...`）だけで行っている。
-- ツールの版は `mise.toml`（`go = "1.27"`、`golangci-lint = "2"`）で固定している。
+- ツールの版は `mise.toml`（`go = "1.27"`、`golangci-lint = "2.16.0"`）で固定している。
 
 ## 設計方針
 
