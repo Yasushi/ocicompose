@@ -109,3 +109,4 @@ main を取り込む前のコミットで、macOS の podman を使って手動�
 ### PR とマージコミット
 
 - PR: https://github.com/Yasushi/ocicompose/pull/46
+- マージコミット: `902a909` (`0032 mount を拒否されたときの init の案内に SELinux 向けのオプションを加える (#46)`)
