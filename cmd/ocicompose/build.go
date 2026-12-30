@@ -37,9 +37,13 @@ import (
 // 開発者が手元でビルドしたイメージ内用バイナリを試すための隠しオプションである（docs/design.md の「ホスト用 CLI」）。
 const envInitBinary = "OCICOMPOSE_INIT_BINARY"
 
+// buildSynopsis は build サブコマンドの書式の行である。
+// 引数なしの実行で表示する usage と、build の使い方の buildUsage の食い違いを防ぐため、両方がこの定数を使う。
+const buildSynopsis = `ocicompose build [-f compose.yml] -t <tag> (--load | -o <file.tar>) [--platform linux/<arch>] [--pull missing|always|never] [--interpolate] [--env-file <path>]... [--bake-binds] [--no-bake-env] [--strict]`
+
 // buildUsage は build サブコマンドの使い方である。
 const buildUsage = `Usage:
-  ocicompose build [-f compose.yml] -t <tag> (--load | -o <file.tar>) [--platform linux/<arch>] [--pull missing|always|never] [--interpolate] [--env-file <path>]... [--bake-binds] [--no-bake-env] [--strict]
+  ` + buildSynopsis + `
 
 Options:
   -f <file>             compose file (default "compose.yml")
