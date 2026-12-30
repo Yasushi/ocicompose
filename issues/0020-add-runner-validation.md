@@ -2,7 +2,7 @@
 
 - Priority: Medium
 - Created: 2026-11-16
-- Completed: {YYYY-MM-DD}
+- Completed: 2026-12-30
 - Model: Opus 5.5
 - Branch: feature/add-runner-validation
 - Polished: 2026-12-28
@@ -330,7 +330,7 @@ runner image "<参照>" sets ENTRYPOINT <値>, which the integrated image does n
 実行環境は、Ubuntu 24.04.5（linux/amd64）と Docker Engine 29.10.2 である。
 
 - 0017、0018、0019、0029 を含む main に rebase したあとで、`make check` の内容（`go vet ./...`、`golangci-lint run`、`go test -race ./...`）を並列に実行し、すべて通った。
-- 未確認：rebase 後の `make e2e`。作業環境から `deb.debian.org` に接続できず、`examples/runner-debian` の runner イメージを作れない。確かめてから、この issue を close する。
+- `make e2e`：成功した。リポジトリを変更せず、`examples/runner-debian` の runner イメージで実行した。所要時間は 362 秒（CLI のビルドを含む）である。runner イメージの検査による誤検出はなかった。
 
 ### PR とマージコミット
 
