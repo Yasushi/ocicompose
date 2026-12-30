@@ -2,7 +2,7 @@
 
 - Priority: Low
 - Created: 2026-12-29
-- Completed: {YYYY-MM-DD}
+- Completed: 2026-12-30
 - Model: Opus 5.6
 - Branch: feature/fix-bake-wh-names
 - Polished: 2026-12-30
@@ -125,3 +125,27 @@ OCI image-spec では表せない名前なので、この結果には頼れな�
 - CHANGELOG.md の `## develop` の `FIX` に、次の趣旨のエントリがある：`build` が、`--bake-binds` で `.wh.` から始まる名前の項目を焼き込み、ファイルが欠けるか起動できない統合イメージを作らないようにした。ソースの中の項目は警告して焼き込まず、ターゲットに含まれる場合はエラーにする。
 
 ## 解決方法
+
+`.wh.` で始まる名前の項目を、焼き込みのレイヤーに書かないようにした。
+設計方針から変えた点はない。
+
+- ソースの中の項目：`internal/image/bake.go` の `BindEntryKind` に `BindWhiteout` を加え、`ScanBindSource` が、名前が `.wh.` で始まる通常のファイル、ディレクトリ、シンボリックリンクを `Skipped` に入れるようにした。ディレクトリはその下をたどらない。ソケットなどの種類の判定を、名前の判定より先に行う。
+- 警告：`cmd/ocicompose/build.go` の `scanBinds` が、`BindWhiteout` の項目に、名前を変えるよう案内する警告を出す。
+- 書いたターゲット：`internal/compose/volumes.go` の `classifyVolume` が、警告して無視するターゲットの判定のあとで、`.wh.` で始まる要素をエラーにする。
+- 解決したターゲット：`internal/image/bake.go` の `(*bakeFS).place` が、祖先のディレクトリを調べる前に、`.wh.` で始まる要素をエラーにする。
+- テスト：`TestScanBindSourceWhiteoutNames` を加え、`TestBakeLayerConflicts`、`TestParseVolumeErrors`、`TestParseVolumesWithoutBake`、`TestParseBinds`、`TestBuildBakeBinds`、`TestBuildBakeBindsErrors` に、テスト方針の場合を加えた。
+- docs/design.md の「bind の焼き込み」と CHANGELOG.md に書いた。
+
+### 検証結果
+
+2026-12-30 に、Ubuntu 24.04（x86_64）、Docker Engine 29.10.2 で確かめた。
+
+- 「再現手順」の 6 つの場合を、containerd と classic（`overlay2`）のイメージストアで実行し、結果はどちらも同じだった。
+  - 1、2、3、5 行目は、警告して `.wh.` で始まる名前の項目を焼き込まなかった。統合イメージを起動でき、ほかの項目が残っていた。`--strict` では、イメージを取得する前に終了コード 2 になった。5 行目は、残る項目を確かめるため、ソースに通常のファイルを 1 つ加えて実行した。
+  - 4 行目は終了コード 2、6 行目は終了コード 1 のエラーになった。
+- 0033 をマージした `main`（`3997f7a`）を取り込んだあとに、`make vet`、`make lint`（golangci-lint 2.16.0）、`make test` を実行し、すべて通った。
+- 同じく取り込んだあとに、`make build` で作ったバイナリで、`make e2e` と同じ E2E テストを 4 つに分けて並行に実行し、すべて通った。「再現手順」は取り込む前に確かめた。
+
+### PR とマージコミット
+
+- PR: https://github.com/Yasushi/ocicompose/pull/48
