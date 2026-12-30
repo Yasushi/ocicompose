@@ -312,3 +312,4 @@ Rosetta で動かした場合（`rosetta: yes`）、Intel の Mac、WSL は確�
 
 - PR: https://github.com/Yasushi/ocicompose/pull/37
 - マージコミット: `e3c1aff` (`0028 不具合の報告に要る情報を集めて表示するサブコマンドを加える (#37)`)
+- PR（マージ後の `rundir` の修正）: https://github.com/Yasushi/ocicompose/pull/42
