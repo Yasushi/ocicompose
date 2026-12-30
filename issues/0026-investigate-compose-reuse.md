@@ -13,7 +13,7 @@
 - `0011`（完了 2026-11-22）: 未対応の compose 項目を警告し、`--strict` でエラーにする。検討対象 A（警告を出さない動作）は、0011 の警告と `--strict` の上に加える仕組みになる。
 - `0016`（完了 2026-12-28）: 変数展開。`x-ocicompose` の値も展開の対象にしている。スコープ外に「`x-ocicompose` を compose ファイルの外から渡す場合の展開。0026 で検討する」とある。変数の記法と未定義の変数の警告を加えるので、検討対象 A の対象になる警告が増える。
 - `0017`（完了 2026-12-29）: `--bake-binds`。`volumes` の警告を要素ごとに分け、bind 以外の `volumes`、`--bake-binds` なしの bind、焼き込みで無視する指定の警告を加えた。検討対象 A の対象になる警告の形が変わった。
-- `0019`（open）: テストコマンドのユーザーを `docker run` 時の `OCICOMPOSE_USER` で上書きする。検討対象 B で `x-ocicompose.user` を外から渡せるようにする場合、ユーザーを決める順序に段が増える。
+- `0019`（完了 2026-12-29）: テストコマンドのユーザーを `docker run` 時の `OCICOMPOSE_USER` で上書きする。検討対象 B で `x-ocicompose.user` を外から渡せるようにする場合、ユーザーを決める順序に段が増える。
 - `0020`（open）: runner イメージの要件をビルド時に検査する。`x-ocicompose.user` を名前で指定した場合の検査を含む。検討対象 B で外から渡した値も、同じ検査の対象になる。0020 の警告を `--strict` でエラーにするかは 0020 で決めるので、検討対象 A の対象に入るかもそこに依存する。
 - `0022`（open）: 利用者向けの文書。採る方式に応じて、流用の手順を書くことになる。
 - `0027`（open）: `--no-bake-env`。compose ファイルを書き換えずに、`environment` と `env_file` の値を焼き込まないようにする build のオプションである。「書き換えずに流用する」ための手段を build のオプションと `x-ocicompose` のどちらに置くかについて、検討対象 B と同じ問いを含む。
@@ -85,7 +85,7 @@ compose ファイルを書き換える必要があることは、流用という
 
 - docs/design.md の「bind の焼き込み」は、`--bake-binds` を `x-ocicompose` の設定にせずコマンドラインのオプションにした理由を、「`--interpolate` と同じく、ホストのものをイメージに取り込むかどうかをビルドのたびに明示させるため」としている。
 - 0027 の `--no-bake-env` も build のオプションであり、名前を `--bake-binds` と対にしている。
-- docs/design.md の「実行時にユーザーを変える」は、ユーザーを `OCICOMPOSE_USER`、`x-ocicompose.user`、runner イメージの `USER`、root の順で決める（0019）。
+- docs/design.md の「実行時にユーザーを変える」は、ユーザーを `OCICOMPOSE_USER`、`x-ocicompose.user`、runner イメージの `USER`、root の順で決める（0019 で実装した）。`x-ocicompose.user` と runner イメージの `USER` は、build が `services.json` の `runner.user` の 1 つの値にまとめる。
   同じ節で、`x-ocicompose.privileged` は `OCICOMPOSE_USER` で上書きできないとしている。理由は「ケーパビリティを残すかどうかはビルド時に決める設定であり、実行時の環境変数で緩められるようにすると、ビルド時の設定の意味がなくなるから」である。この理由が対象にしているのは `docker run` 時の上書きであり、ビルド時に compose ファイル以外から渡すことには触れていない。
 - `privileged` の値は `services.json` の `runner.privileged` にだけ残る。統合イメージのラベル（`io.ocicompose.services`、`io.ocicompose.version`、`io.ocicompose.runtime-env.<サービス名>`）には含まれない。
 - docs/design.md の「変数展開」と 0016 は、`x-ocicompose` の値も展開の対象にする。0016 は `x-ocicompose.privileged` を展開後に真偽値へ変換しない。
