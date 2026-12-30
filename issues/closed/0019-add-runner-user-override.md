@@ -335,6 +335,7 @@ PR のコードレビューで見つかった次の 5 点を直し、「設計�
 
 - `make check` にあたる `go vet ./...`、`golangci-lint run`、`go test -race ./...`：成功した。
 - E2E テスト：`make build` のあと、`make e2e` と同じビルドタグとホスト用 CLI で、テストを 3 つのグループに分けて同時に実行し、10 個すべてが成功した。時間を縮めるために分けたので、`make e2e` のコマンドそのものは実行していない。
+- `main`（0018 の完了後、`8a671f7`）の上に rebase したあと：上の 2 つをやり直し、`TestPull` を加えた E2E テスト 11 個を含めてすべて成功した。衝突したのは CHANGELOG.md、CODEBASE.md、docs/design.md の、両方が書き足した箇所だけである。次の手動の確認はやり直していない。
 - 手動で次のことを確かめた。
   - コンテナを `docker restart` しても、`ocicompose` のエントリーは 1 行のままである。
   - uid 4242 で起動したコンテナを `docker commit` し、uid 5000 で起動すると、エントリーが uid 5000 の 1 行に置き換わり、ホームディレクトリの所有者も変わる。`OCICOMPOSE_USER` を空にして起動すると、エントリーが消え、`runner` で動く。`-e` も `--change` も付けずに commit と起動をすると、commit 前の uid 4242 で動く。
