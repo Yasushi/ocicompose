@@ -40,10 +40,10 @@ build: init binary is not embedded: linux/amd64; build ocicompose with `make bui
 | 項目 | docker compose と違う点と注意 |
 |---|---|
 | `image` | 必須。「[イメージの参照と取得](#イメージの参照と取得)」を参照 |
-| `entrypoint`、`command` | 同じ。`entrypoint` を書くと、イメージの `CMD` は使わない |
+| `entrypoint`、`command` | 違いはない。`entrypoint` を書くと、イメージの `CMD` は使わない |
 | `environment` | 値を書いた変数はビルド時に焼き込み、値なしの変数は起動時に値を受け取る。「[環境変数](#環境変数)」を参照 |
 | `env_file` | ビルド時に読んで焼き込む。「[環境変数](#環境変数)」を参照 |
-| `user`、`working_dir` | 同じ。`working_dir` は絶対パスで書く |
+| `user`、`working_dir` | 違いはない。`working_dir` は絶対パスで書く |
 | `depends_on` | `condition` は `service_started` と `service_healthy` だけに対応する。`service_completed_successfully` には対応しない |
 | `healthcheck` | `test`、`interval`、`timeout`、`start_period`、`retries`、`disable` に対応する。既定値が違う。「[healthcheck の既定値](#healthcheck-の既定値)」を参照 |
 | `volumes` | `--bake-binds` を付けたときに、ホストを bind するものだけを焼き込む。「[bind の焼き込み](#bind-の焼き込み)」を参照 |
