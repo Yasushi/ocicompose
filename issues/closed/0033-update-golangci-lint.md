@@ -2,7 +2,7 @@
 
 - Priority: Medium
 - Created: 2026-12-30
-- Completed: {YYYY-MM-DD}
+- Completed: 2026-12-30
 - Model: Opus 5.6
 - Branch: feature/update-golangci-lint
 - Polished: 2026-12-30
@@ -96,3 +96,21 @@ macOS で `make lint` を実行しても、この指摘は出ない。
 - `make lint` で、手元の OS と異なる `GOOS` も解析すること。macOS では `*_linux.go` への指摘に気付けないが、CI で Linux を解析すれば検出できる。扱いは `0001` で決める。
 
 ## 解決方法
+
+- `mise.toml` の golangci-lint を `2` から `2.16.0` に変えた。
+- `prepareRootfs`（`internal/supervisor/supervisor_linux.go`）の、`/tmp` の権限を設定する `os.Chmod` に、G302 を抑える `nolint` ディレクティブを理由とともに加えた。権限は変えていない。
+- CODEBASE.md の「開発ツールの導入」で、表の版を `2.16.0` に変え、パッチまで固定する理由、版を上げる手順、mise を通して実行することを書いた。
+- CHANGELOG.md には書いていない。利用者に影響しないためである。
+
+### 検証結果
+
+2026-12-30 に、Linux（x86_64）、Go 1.27.5 で確かめた。
+
+- `mise install` のあと、`mise exec -- golangci-lint version` は 2.16.0 を示した。
+- `mise exec` を通した `golangci-lint run` は、`GOOS=linux` と `GOOS=darwin` のどちらでも指摘なしで通った。
+- `mise exec -- make check` が通った。
+- macOS の実機では実行していない。
+
+### PR とマージコミット
+
+- PR: https://github.com/Yasushi/ocicompose/pull/45
