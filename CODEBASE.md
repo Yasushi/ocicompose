@@ -164,6 +164,7 @@ docs/design.md の「リポジトリの構成」にあるほかのパッケー�
 | `examples/mysql-redis/` | 公式の mysql と redis を使う結合テストの例。E2E テストの入力を兼ねる |
 | `e2e/` | E2E テスト。ビルドタグ `e2e` を付けたファイルにだけテストを置く。`e2e/testdata/` に、権限を落とした結果を出力する `check.sh` と、代替モード（`fallback/`）、停止の処理（`stop/`、`stop-kill/`）、unhealthy による終了（`unhealthy/`）、起動時の環境変数（`runtime-env/`）、`--no-bake-env`（`no-bake-env/`）、bind の焼き込み（`bake-binds/`）、`--pull` の値ごとの取得元（`pull/`）、`OCICOMPOSE_USER` によるユーザーの上書き（`runner-user/`、`runner-user-privileged/`）の確認に使う compose ファイルと入力を置く |
 | `docs/` | 設計書などの文書 |
+| `.github/ISSUE_TEMPLATE/` | GitHub の issue forms。不具合の報告と機能の要望のフォーム |
 | `issues/` | issue の Markdown ファイル。運用は issues-workflow-pr スキルに従う |
 
 `internal/version` は docs/design.md の構成にないパッケージである。

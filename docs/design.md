@@ -946,7 +946,7 @@ mknod による代替モードの検証は、`/proc` を使わない小さなイ
 |---|---|
 | LICENSE | Apache License 2.0 の全文 |
 | README.md | 概要、インストール、最初の例、必要な起動オプション、制約、文書への案内 |
-| CONTRIBUTING.md | 開発環境の用意、ビルド、テストの実行方法、コミットとプルリクエストの方針 |
+| CONTRIBUTING.md | 受け付けるもの（issue）と受け付けないもの（コードの提供、外部からのプルリクエスト）、issue の書き方 |
 | SECURITY.md | 安全性を保証しない範囲（「権限と安全性」の節の内容）と、不具合の報告先 |
 | CHANGELOG.md | リリースごとの変更点。各変更を UPDATE（後方互換がある変更）、ADD（後方互換がある追加）、CHANGE（後方互換のない変更）、FIX（バグ修正）のどれかに分類し、リリース前の変更は `## develop` の見出しの下に書く |
 | .github/ISSUE_TEMPLATE | 不具合報告（ホスト OS、Docker のバージョン、起動オプション、compose.yml を書く欄）と機能要望 |
