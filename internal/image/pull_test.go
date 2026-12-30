@@ -163,3 +163,40 @@ func TestFetchPullIndependent(t *testing.T) {
 		})
 	}
 }
+
+// TestIsNoSuchImage は、docker image inspect の失敗のうち、イメージがないことを表すものだけを見分けることを確かめる。
+// イメージがない場合だけ、--pull missing はレジストリに切り替える。
+// 文言は、docker CLI 29.10.2 を各接続先に向けて実行したときの標準エラー出力である。
+func TestIsNoSuchImage(t *testing.T) {
+	cases := []struct {
+		name   string
+		stderr string
+		want   bool
+	}{
+		{
+			name:   "Docker にイメージがない",
+			stderr: "Error response from daemon: No such image: busybox:1.36",
+			want:   true,
+		},
+		{
+			// podman の文言は、参照が前にあり、末尾にコロンがない。
+			name:   "podman にイメージがない",
+			stderr: "Error response from daemon: failed to find image busybox:1.36: docker.io/library/busybox:1.36: No such image",
+			want:   true,
+		},
+		{
+			// レジストリに切り替えてはならない失敗である。
+			name:   "デーモンに接続できない",
+			stderr: "failed to connect to the docker API at unix:///var/run/docker.sock; check if the path is correct and if the daemon is running: dial unix /var/run/docker.sock: connect: no such file or directory",
+			want:   false,
+		},
+		{name: "標準エラー出力が空", stderr: "", want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isNoSuchImage(tc.stderr); got != tc.want {
+				t.Errorf("判定が %t、期待値は %t: %q", got, tc.want, tc.stderr)
+			}
+		})
+	}
+}

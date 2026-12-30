@@ -79,7 +79,7 @@ func TestPull(t *testing.T) {
 		})
 	})
 
-	// docker image inspect の文言（No such image:）で、イメージがないことを判定できることを確かめる。
+	// docker image inspect の文言（No such image）で、イメージがないことを判定できることを確かめる。
 	// Docker Hub にもこのリポジトリはないので、missing のレジストリからの取得も失敗する。
 	t.Run("ローカルにない参照", func(t *testing.T) {
 		composeFile := writeServiceCompose(t, "ocicompose-e2e/absent:"+nameSuffix)
@@ -138,6 +138,38 @@ func TestPull(t *testing.T) {
 		tag := buildArchImage(t, "pull-multi", "linux/amd64,linux/arm64")
 		r := buildTar(t, nil, writeServiceCompose(t, tag), "--platform", otherPlatform)
 		checkBuildLog(t, r, "fetched image "+tag+" for service app from the local Docker")
+	})
+}
+
+// oldDockerAPI は、docker CLI に、docker save --platform を使えない古い API でデーモンと通信させる環境変数である。
+// 1.44 は、podman 5.8 以降の Docker 互換 API の版であり、Docker Engine 29 が受け付ける最も古い版でもある。
+const oldDockerAPI = "DOCKER_API_VERSION=1.44"
+
+// TestOldDockerAPI は、API の版が古いデーモン（podman と Docker Engine 27 以前）でも、ローカルのイメージを読めることを確かめる。
+// busybox は、テストの準備でホストのプラットフォームのものを取得してある。
+func TestOldDockerAPI(t *testing.T) {
+	// 前提の確認である。docker CLI が 1.44 で --platform を拒まなくなると、以下のテストは古い API の経路を確かめない。
+	r := commandEnv(t, []string{oldDockerAPI}, "docker", "save", "--platform", "linux/"+runtime.GOARCH, "-o", filepath.Join(t.TempDir(), "image.tar"), "busybox")
+	if r.code == 0 || !strings.Contains(r.stderr, "requires API version") {
+		t.Fatalf("古い API で docker save --platform が拒まれない\n%s", r)
+	}
+
+	// どちらの参照も docker save で読む。
+	for _, ref := range []string{"docker-daemon:busybox", "busybox"} {
+		t.Run(ref, func(t *testing.T) {
+			r := buildTar(t, []string{oldDockerAPI}, writeServiceCompose(t, ref))
+			checkBuildLog(t, r, "fetched image "+ref+" for service app from the local Docker")
+		})
+	}
+
+	// プラットフォームを選べないので、ホストのプラットフォームのイメージが返る。それを使わずにエラーにする。
+	t.Run("ほかのプラットフォーム", func(t *testing.T) {
+		otherPlatform := "linux/arm64"
+		if runtime.GOARCH == "arm64" {
+			otherPlatform = "linux/amd64"
+		}
+		r := failBuild(t, []string{oldDockerAPI}, writeServiceCompose(t, "docker-daemon:busybox"), "--platform", otherPlatform)
+		checkBuildError(t, r, "but the target platform is "+otherPlatform, "the Docker API version is 1.44")
 	})
 }
 
