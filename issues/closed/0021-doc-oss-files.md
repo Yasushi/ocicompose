@@ -227,7 +227,39 @@ docs/design.md で決めたのはリポジトリの文書の言語であり、�
 - CODE_OF_CONDUCT.md と、プルリクエストのテンプレート。docs/design.md の「OSS としての付帯ファイル」の表にないためである。外部からのプルリクエストを受け付けないので、プルリクエストのテンプレートは作らない。
 - 外部からのプルリクエストを GitHub の設定で制限する作業。リポジトリの設定であり、ファイルの変更ではないためである。GitHub で制限できるかは確かめていない。
 - Dependabot の設定（`.github/dependabot.yml`）。CI と同じく 0001 で扱う。
-- 非公開の脆弱性報告を GitHub の設定で有効にする作業。リポジトリの設定であり、ファイルの変更ではないためである。公開時に要る作業として `## 解決方法
+- 非公開の脆弱性報告を GitHub の設定で有効にする作業。リポジトリの設定であり、ファイルの変更ではないためである。公開時に要る作業として `## 解決方法` に書き残す。
+- docs/background.md、docs/compose.md、docs/runner.md、docs/run.md。0022 で扱う。
+
+## テスト方針
+
+文書の issue なので、Go のテストは加えない。
+次の確認を手で行い、結果を `## 解決方法` に書く。
+
+- LICENSE：`sha256sum LICENSE` が「現状」の値と一致する。
+- README.md のインストールの手順：書いたとおりのコマンドを、リポジトリを新しく clone したディレクトリで実行し、`bin/ocicompose version` がバージョン文字列を表示することを確かめる。Docker は要らない。
+- README.md の「使い方」の 3 つのコマンド：`ocicompose` を PATH に置いた状態で、書いたとおりのコマンドをリポジトリのルートで実行し、`IT OK` が出て `docker run` が終了コード 0 で終わることを確かめる。
+  - Docker デーモンが動いている環境が要る。この issue を実装する環境で Docker デーモンが動かない場合は、ユーザーの手元（Docker Desktop か colima）で実行してもらい、その結果を書く。確かめていないまま close しない。
+  - 実行した環境として、ホストの OS とアーキテクチャ、コンテナランタイムの種類、`docker version` の Server の版を書く。
+- 文書の中の相対リンク：README.md、CONTRIBUTING.md、SECURITY.md の相対リンクの先が、リポジトリの中にあることを確かめる。手段は問わない（例：リンクを grep で抜き出して `test -e` で調べる）。
+- `.github/ISSUE_TEMPLATE` の 3 つのファイル：YAML として読めることを確かめる。手段は問わない。マージ後に、GitHub の新しい issue の画面で 2 つのテンプレートが表示され、エラーが出ないことを確かめる。issue forms は既定のブランチに置いたものだけが使われるので、マージ前には確かめられないためである。
+
+## 完了条件
+
+- LICENSE、README.md、CONTRIBUTING.md、SECURITY.md、`.github/ISSUE_TEMPLATE/` の 3 つのファイルが、設計方針のとおりにある。
+- LICENSE の SHA-256 が `cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30` である。
+- README.md に、未実装の機能（mise の github バックエンドでのインストールなど）が書かれていない。
+- README.md の「必要な起動オプション」に、SELinux が有効なホスト向けの `--security-opt label=disable` がある。
+- `bug_report.yml` に、`ocicompose info` の出力を貼る `environment` の欄がある。
+- README.md の「制約と注意」が、変数展開を `--interpolate` を付けたときだけ行うことと、展開した値も統合イメージに平文で残ることを書いている。
+- README.md の「使い方」のコマンドが、`examples/mysql-redis/README.md` のコマンドと一字一句同じである。
+- README.md に、Docker Desktop の `default-stop-timeout` が 3 秒の場合の `docker stop` の挙動と、`docker stop -t 10` で猶予を明示する方法を書いている。
+- SECURITY.md の報告の方法と `config.yml` の `contact_links` が、GitHub の非公開の脆弱性報告を案内している。
+- CONTRIBUTING.md に、コードの提供を受け付けないことと、外部からのプルリクエストを受け付けずマージせずに閉じることが書かれている。
+- テスト方針の確認の結果（README.md のコマンドを実行した環境を含む）を `## 解決方法` に書いている。issue forms の表示の確認は、マージ後に追記する。
+- CODEBASE.md の「コードの配置」に `.github/ISSUE_TEMPLATE/` の行がある。
+- CHANGELOG.md の `## develop` に、`ADD` として「Apache License 2.0 の LICENSE と、README.md、CONTRIBUTING.md、SECURITY.md、issue のテンプレート（不具合の報告と機能の要望）を追加した」を記載している。
+
+## 解決方法
 
 設計方針のとおりに、`LICENSE`、`README.md`、`CONTRIBUTING.md`、`SECURITY.md`、`.github/ISSUE_TEMPLATE/` の 3 つのファイルを加え、`CHANGELOG.md`、`CODEBASE.md`、`docs/design.md` を変えた。
 
