@@ -2,7 +2,7 @@
 
 - Priority: Medium
 - Created: 2026-12-30
-- Completed: {YYYY-MM-DD}
+- Completed: 2026-12-30
 - Model: Opus 5.6
 - Branch: feature/fix-podman-local-image
 - Polished: 2026-12-30
@@ -132,3 +132,32 @@ podman は引き続き非保証とする。正式に対応するランタイム�
 - docker CLI を使わずに `podman` コマンドを直接呼ぶこと。
 
 ## 解決方法
+
+`docker save` に `--platform` を付けるかをデーモンの API の版で決め、「ローカルにない」の判定を podman の文言にも一致させた。
+
+### 変更した箇所
+
+- `internal/image/fetch.go`：`dockerSave` が、`dockerAPITooOldForSavePlatform` で API の版を調べ、1.48 より古ければ `--platform` を付けずに `docker save` を実行する。読んだイメージのプラットフォームが対象と異なれば、API の版が古いことをエラーに加える。版の比較は `apiVersionBefore` に切り出した。
+- `internal/image/pull.go`：`noSuchImage` からコロンを除き、判定を `isNoSuchImage` に切り出した。
+- 単体テストに `TestAPIVersionBefore` と `TestIsNoSuchImage` を、E2E テストに `TestOldDockerAPI` を加えた。
+- docs/design.md の「イメージの取得」と「動作環境」、CODEBASE.md の「E2E テストの実行」、CHANGELOG.md を合わせて直した。
+
+### 検証結果
+
+2026-12-30 に、Ubuntu 24.04（x86_64）、docker CLI 29.10.2 で確かめた。
+
+- `make lint` と `make test` が通った。
+- Docker Engine 29.10.2 で、`make e2e` と同じ E2E テストを 3 つに分けて並行に実行し、すべて通った。API 1.48 以降で `--platform` を付けることは、`TestPull` の「複数のプラットフォームを持つイメージ」で、ホストと異なるプラットフォームのイメージを読めることから確かめた。
+- podman 4.9.3（Docker 互換 API 1.41）で、次を確かめた。
+  - `docker-daemon:busybox:latest` を使う `build` が、`-o` と `--load` の両方で成功する。
+  - ローカルにない `busybox:1.36` を、既定の `--pull missing` でレジストリから取得できる。`--pull never` では、ローカルにないことのエラーになる。
+  - `--platform linux/arm64` では、API の版が古いことを含むエラーになる。
+
+確かめていないことは次のとおりである。
+
+- podman での統合イメージの起動と、`make e2e` の完走。上の環境の podman では、コンテナの中でプロセスを fork できない。
+- podman 5.8 以降（Docker 互換 API 1.44）での動作。API 1.44 での取得は、Docker Engine に対して `DOCKER_API_VERSION=1.44` を設定して確かめた。
+
+### PR とマージコミット
+
+- PR: https://github.com/Yasushi/ocicompose/pull/35
