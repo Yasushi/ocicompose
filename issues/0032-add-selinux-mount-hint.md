@@ -86,3 +86,22 @@ SELinux が有効なホストと podman は、docs/design.md で非保証とし�
 - 代替モードの mknod が失敗したときに、`--cap-add MKNOD` を案内すること。podman は `CAP_MKNOD` を既定で付けないので起こりうるが、失敗する処理も必要なオプションも異なる。
 
 ## 解決方法
+
+`mountHint`（`internal/supervisor/supervisor.go`）の EACCES の案内を、設計方針の文に変えた。
+コメントに、AppArmor と SELinux のどちらによる拒否かを errno から区別できないので、両方のオプションを案内することを書いた。
+EPERM とそれ以外の errno の案内は変えていない。
+
+`TestMountHint`（`internal/supervisor/supervisor_test.go`）で、EACCES の案内が両方のオプションを含むことと、EPERM の案内がどちらも含まないことを確かめるようにした。
+CHANGELOG.md の `UPDATE` にエントリを加えた。
+
+### 検証結果
+
+クラウド環境（Ubuntu 24.04、x86_64、Docker Engine 29.10.2、golangci-lint 2.14.0）で確かめた。
+
+- `make check` が通った。
+- `make e2e` の 14 個のテストを、`make build` のあとに 4 組に分けて並列に実行し、すべて通った。
+- macOS の podman での手動の確認は、まだ行っていない（未確認）。
+
+### PR とマージコミット
+
+- PR: https://github.com/Yasushi/ocicompose/pull/46
