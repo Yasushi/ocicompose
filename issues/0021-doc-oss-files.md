@@ -2,7 +2,7 @@
 
 - Priority: Medium
 - Created: 2026-11-16
-- Completed: {YYYY-MM-DD}
+- Completed: 2026-12-30
 - Model: Opus 5.5
 - Branch: feature/doc-oss-files
 - Polished: 2026-12-30
@@ -244,20 +244,17 @@ docs/design.md で決めたのはリポジトリの文書の言語であり、�
 - 相対リンク：README.md、CONTRIBUTING.md、SECURITY.md のリンク先がすべてリポジトリの中にある。
 - issue のテンプレート：3 つのファイルを YAML として読めた。`bug` と `enhancement` のラベルはリポジトリにある。
 - README.md の「使い方」の 3 つのコマンドは、`examples/mysql-redis/README.md` のコマンドと一致した。
-- 「使い方」の手順 2 と 3：書いたとおりのコマンドで `IT OK` が出て、`docker run` は終了コード 0 で終わった。runner イメージには、手順 1 のものではなく、公式の `mariadb:11.8` に `redis:7` の `redis-cli` を加えた代替のイメージを使った。
+- インストールの手順：新しく clone したディレクトリで、`mise trust`、`mise install`、`mise exec -- make build` が終了コード 0 で終わり、`bin/ocicompose version` がコミットの短縮ハッシュを表示した。go 1.27.5 と golangci-lint 2.16.0 は、この実行で mise が取得した。mise は npm の `@jdxcode/mise` で導入した。
+- 「使い方」の 3 つのコマンド：同じ clone で書いたとおりに実行し、`IT OK` が出て、`docker run` は終了コード 0 で終わった。runner イメージは `examples/runner-debian` の Dockerfile を変えずに作った。
 - `--cap-add SYS_ADMIN` を付けずに起動すると、init が `add --cap-add SYS_ADMIN to docker run` を案内した。
 - `docker exec` から `/oc exec cache id` を実行し、root で動くことを確かめた。
 
 実行した環境は次のとおりである。
 
-- ホスト：Ubuntu 24.04.5（クラウドの VM）、amd64。AppArmor は無効である。
+- ホスト：Ubuntu 24.04.5（クラウドのコンテナ）、amd64
 - コンテナランタイム：Docker Engine。`docker version` の Server の版は 29.10.2 である。
 
-次の 2 つは、この環境のネットワーク制限で実行できず、未確認である。
-確かめるまで、この issue を close しない。
-
-- 「インストール」の `mise install` と `mise exec -- make build`
-- 「使い方」の手順 1（`examples/runner-debian` の `docker build`）と、そのイメージを使った手順 2 と 3
+macOS と arm64 のホストでは、この手順を確かめていない。
 
 ### マージ後と公開時の作業
 
