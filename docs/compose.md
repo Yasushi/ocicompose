@@ -35,7 +35,11 @@ build: init binary is not embedded: linux/amd64; build ocicompose with `make bui
 
 ## 対応する項目
 
-サービスの項目のうち、次のものに対応する。
+compose ファイルのトップレベル要素のうち、`services` と `x-ocicompose` に対応する。
+`x-ocicompose` は ocicompose に固有の設定であり、「[x-ocicompose](#x-ocicompose)」で説明する。
+`networks` や `volumes` などほかのトップレベル要素の扱いは「[対応しない項目と代わりの方法](#対応しない項目と代わりの方法)」にある。
+
+`services` に書く各サービスでは、次の項目に対応する。
 
 | 項目 | docker compose と違う点と注意 |
 |---|---|
@@ -47,8 +51,6 @@ build: init binary is not embedded: linux/amd64; build ocicompose with `make bui
 | `depends_on` | `condition` は `service_started` と `service_healthy` だけに対応する。`service_completed_successfully` には対応しない |
 | `healthcheck` | `test`、`interval`、`timeout`、`start_period`、`retries`、`disable` に対応する。既定値が違う。「[healthcheck の既定値](#healthcheck-の既定値)」を参照 |
 | `volumes` | `--bake-binds` を付けたときに、ホストを bind するものだけを焼き込む。「[bind の焼き込み](#bind-の焼き込み)」を参照 |
-
-トップレベルでは `services` と `x-ocicompose` を読む。
 
 `service_completed_successfully` に対応しないのは、ocicompose がサービスの終了を異常として扱うためである。
 マイグレーションのように 1 回で終わる処理は、サービスにせずテストコマンドの中で実行する。
@@ -103,7 +105,7 @@ build: the compose file has 1 warning(s), which are errors with --strict
 | ホストを bind する `volumes` | `--bake-binds` で焼き込む（「[bind の焼き込み](#bind-の焼き込み)」） |
 | `profiles` | 無視するので、`profiles` を書いたサービスも統合イメージに入る。入れたくないサービスは compose ファイルから外す |
 | `depends_on` の `condition: service_completed_successfully` | その依存を無視する。終わるのを待ちたい処理はテストコマンドの中で実行する |
-| トップレベルの `version` | 削除してよい |
+| トップレベル要素の `version` | 削除してよい |
 
 表にない項目（`restart` など）も警告して無視する。
 `x-` で始まる項目は警告しない。
@@ -147,8 +149,8 @@ build: service a: fetch image "busybox": the local Docker has the image for linu
 
 ## x-ocicompose
 
-ocicompose に固有の設定はトップレベルの `x-ocicompose` に書く。
-docker compose はこの項目を無視するので、同じ compose ファイルを両方で使える。
+ocicompose に固有の設定はトップレベル要素の `x-ocicompose` に書く。
+docker compose はこの要素を無視するので、同じ compose ファイルを両方で使える。
 
 ```yaml
 x-ocicompose:
