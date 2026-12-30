@@ -12,7 +12,7 @@
 | ツール | 版の指定 | 用途 |
 |---|---|---|
 | `go` | `1.27`（1.27 系の最新） | ビルドとテスト |
-| `golangci-lint` | `2`（v2 系の最新） | 静的解析と整形 |
+| `golangci-lint` | `2.16.0` | 静的解析と整形 |
 
 初回は次のコマンドで導入する。
 
@@ -23,6 +23,18 @@ mise install
 
 `go.mod` の `go` ディレクティブは `1.27.0` である。
 mise.toml の Go の系列を上げるときは、`go.mod` の `go` ディレクティブも同じ系列に揃える。
+
+golangci-lint は、パッチまで版を固定する。
+版によって指摘が変わり、`nolintlint` が使われていない `nolint` ディレクティブも指摘するので、版が違うと同じコードでも `make lint` の結果が変わるためである。
+版を上げるときは、次の手順を 1 つの変更で行う。
+
+1. `mise.toml` と上の表の版を変え、`mise install` を実行する。
+2. `GOOS=linux mise exec -- golangci-lint run` と `GOOS=darwin mise exec -- golangci-lint run` の両方を実行する。片方だけでは、もう片方の OS だけでビルドするファイルを解析しないためである。
+3. 新しい指摘と、使われなくなった `nolint` ディレクティブに対応する。
+
+mise を有効にしていないシェルで `make lint` を実行すると、PATH にある別の版の golangci-lint が使われ、失敗することがある。
+その場合は `mise exec -- make check` のように、mise を通して実行する。
+クラウドのセッションのコンテナには別の版の golangci-lint が入っているので、必ず mise を通す。
 
 ## ビルドとテストのタスク
 

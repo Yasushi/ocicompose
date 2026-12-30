@@ -2,4 +2,5 @@
 # `mise install` で、ここに書いたツールを導入する。
 [tools]
 go = "1.27"
-golangci-lint = "2"
+# 版によって指摘が変わるので、golangci-lint はパッチまで固定する。版を上げる手順は CODEBASE.md に書いている。
+golangci-lint = "2.16.0"

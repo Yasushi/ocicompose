@@ -430,7 +430,7 @@ func prepareRootfs(svc *spec.Service, hosts, resolv []byte, resolvOK bool, log *
 		}
 		dirs[d] = host
 	}
-	if err := os.Chmod(dirs["tmp"], fs.ModeSticky|0o777); err != nil {
+	if err := os.Chmod(dirs["tmp"], fs.ModeSticky|0o777); err != nil { //nolint:gosec // G302: /tmp はすべてのユーザーが書けなければならない
 		return err
 	}
 	if err := replaceFile(root, "/etc/hosts", hosts, 0o644); err != nil {
