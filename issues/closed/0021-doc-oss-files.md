@@ -296,3 +296,4 @@ macOS と arm64 のホストでは、この手順を確かめていない。
 ### PR とマージコミット
 
 - PR: https://github.com/Yasushi/ocicompose/pull/25
+- マージコミット: `03fae1d` (`0021 OSS として公開するための付帯ファイルを用意する (#25)`)
