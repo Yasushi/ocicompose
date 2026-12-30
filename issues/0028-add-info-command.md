@@ -6,12 +6,12 @@
 - Model: Claude
 - Branch: feature/add-info-command
 - Polished: 2026-12-28
-- Refreshed: 2026-12-29
+- Refreshed: 2026-12-30
 
 ## 関連 issue
 
 - `0021`（open）: OSS の付帯ファイル。この issue は 0021 の派生である。0021 が作る不具合報告のテンプレート（`.github/ISSUE_TEMPLATE/bug_report.yml`）で必須にする欄のうち、ocicompose が機械的に集められるものを、このサブコマンドで集める。テンプレートの 4 つの欄（`version`、`host`、`runtime`、`docker-version`）を、このサブコマンドの出力を貼る 1 つの欄にまとめる（2026-12-28 のユーザーの判断）。0021 とこの issue のうち後に実装するほうが、テンプレートに反映する（「不具合報告のテンプレート」）。
-- `0018`（open）: `--pull`。docker CLI が見つからない場合とデーモンに接続できない場合の扱いと、そのときの docker CLI の出力を調べている。このサブコマンドも docker CLI を呼ぶので、docker CLI が見つからない場合の文言（`docker command not found in PATH`）を 0018 にそろえる。
+- `0018`（完了 2026-12-29）: `--pull`。docker CLI が見つからない場合とデーモンに接続できない場合の扱いと、そのときの docker CLI の出力を調べた。このサブコマンドも docker CLI を呼ぶので、docker CLI が見つからない場合の文言（`docker command not found in PATH`）を 0018 にそろえる。
 - `0022`（open）: 利用者向けの文書。不具合を報告するときの手順として、このサブコマンドの使い方を書く対象になる。
 
 ## 目的
@@ -45,7 +45,7 @@
 - サブコマンドは `build` と `version` である。`version` は、`internal/version` の `version.String()` を 1 行で標準出力に書き、引数があれば終了コード 2 で終わる（`main.go` の `run`）。
 - `main.go` の `usage` は、`ocicompose build ...` と `ocicompose version` の 2 行である。
 - `build` の `--platform` の既定値は `"linux/" + runtime.GOARCH` である（`build.go`）。ホスト用 CLI のバイナリのアーキテクチャが、統合イメージの既定のアーキテクチャになる。
-- docker CLI は、`internal/image/fetch.go` の `docker save` と、`cmd/ocicompose/build.go` の `docker load` で、`exec.CommandContext(ctx, "docker", ...)` として呼んでいる。
+- docker CLI は、`internal/image/fetch.go` の `docker save`、`internal/image/pull.go` の `docker image inspect`、`cmd/ocicompose/build.go` の `docker load` で、`exec.CommandContext(ctx, "docker", ...)` として呼んでいる。
 - CLI の出力（使い方、ログ、エラー）は英語である（AGENTS.md の「ログメッセージは全て英語にすること」）。
 - `golang.org/x/sys` はすでに依存にある（`go.mod`）。
 - ホスト用 CLI の配布対象は darwin と linux の amd64、arm64 である（docs/design.md の「配布」）。
