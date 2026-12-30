@@ -34,7 +34,7 @@ import (
 )
 
 // envInitBinary は、埋め込んだイメージ内用バイナリの代わりに使うファイルを指定する環境変数である。
-// 開発者が手元でビルドしたイメージ内用バイナリを試すための隠しオプションである（docs/design.md の「ホスト用 CLI」）。
+// 開発者が手元でビルドしたイメージ内用バイナリを試すための、開発者向けの環境変数である（docs/design.md の「ホスト用 CLI」）。
 const envInitBinary = "OCICOMPOSE_INIT_BINARY"
 
 // buildSynopsis は build サブコマンドの書式の行である。
