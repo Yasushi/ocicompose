@@ -16,7 +16,7 @@
 - `0019`（完了 2026-12-29）: テストコマンドのユーザーを `docker run` 時の `OCICOMPOSE_USER` で上書きする。検討対象 B で `x-ocicompose.user` を外から渡せるようにする場合、ユーザーを決める順序に段が増える。
 - `0020`（open）: runner イメージの要件をビルド時に検査する。`x-ocicompose.user` を名前で指定した場合の検査を含む。検討対象 B で外から渡した値も、同じ検査の対象になる。0020 の警告を `--strict` でエラーにするかは 0020 で決めるので、検討対象 A の対象に入るかもそこに依存する。
 - `0022`（open）: 利用者向けの文書。採る方式に応じて、流用の手順を書くことになる。
-- `0027`（open）: `--no-bake-env`。compose ファイルを書き換えずに、`environment` と `env_file` の値を焼き込まないようにする build のオプションである。「書き換えずに流用する」ための手段を build のオプションと `x-ocicompose` のどちらに置くかについて、検討対象 B と同じ問いを含む。
+- `0027`（完了 2026-12-30）: `--no-bake-env`。compose ファイルを書き換えずに、`environment` と `env_file` の値を焼き込まないようにする build のオプションである。「書き換えずに流用する」ための手段を build のオプションと `x-ocicompose` のどちらに置くかについて、検討対象 B と同じ問いを含む。
 
 ## 目的
 
@@ -47,7 +47,7 @@ compose ファイルを書き換える必要があることは、流用という
 - `base` と `user` は `(*decoder).optionalString` で読む。null は空文字列になる。`optionalString` は書いたかどうかを `ok` で返すが、`xOcicompose` はその `ok` を捨てる。そのため、`base` を書かない場合、`base: null` と書いた場合、`base: ""` と書いた場合を区別しない。
 - `privileged` は `(*decoder).optionalBool` で読む。引用符なしの `true` と `false`（大文字と小文字の変化を含む）だけを受け付け、null は false になる。
 - `x-ocicompose` の中の未知のキーは、`x-` で始まるものも含めて、`unknown key %q in x-ocicompose is ignored` で警告する。
-- `compose.Load(path string, opts LoadOptions)` と `compose.Parse(data []byte, filename string, opts ParseOptions)` は、1 つの compose ファイルだけを扱う。オプションは変数展開（0016）と bind の焼き込み（0017）の指定であり、ほかのファイルから `x-ocicompose` の値を受け取る口はない。環境変数の値は、compose ファイルに変数を書いて `--interpolate` を付けた場合にだけ入る。
+- `compose.Load(path string, opts LoadOptions)` と `compose.Parse(data []byte, filename string, opts ParseOptions)` は、1 つの compose ファイルだけを扱う。オプションは変数展開（0016）、bind の焼き込み（0017）、環境変数の値を捨てること（0027）の指定であり、ほかのファイルから `x-ocicompose` の値を受け取る口はない。環境変数の値は、compose ファイルに変数を書いて `--interpolate` を付けた場合にだけ入る。
 
 ### build での使い方（`cmd/ocicompose/build.go`）
 
@@ -58,7 +58,7 @@ compose ファイルを書き換える必要があることは、流用という
 
 ### build のオプションと compose ファイルの指定
 
-- `parseBuildArgs` は `-f`、`-t`、`--load`、`-o`、`--platform`、`--pull`、`--interpolate`、`--env-file`、`--bake-binds`、`--strict` を受け付ける（`--interpolate` と `--env-file` は 0016 で、`--bake-binds` は 0017 で、`--pull` は 0018 で加えた）。
+- `parseBuildArgs` は `-f`、`-t`、`--load`、`-o`、`--platform`、`--pull`、`--interpolate`、`--env-file`、`--bake-binds`、`--no-bake-env`、`--strict` を受け付ける（`--interpolate` と `--env-file` は 0016 で、`--bake-binds` は 0017 で、`--pull` は 0018 で、`--no-bake-env` は 0027 で加えた）。
 - `-f` は `flag.String` であり、既定は `compose.yml` である。`-f` を 2 回指定すると、エラーにならずに後の値だけを使う（確かめた）。
 - `-f -` は標準入力として扱わない。`build: -: cannot read file: open: no such file or directory` で終了コード 2 になる（確かめた）。
 - `compose.yaml`、`docker-compose.yml` などの既定の名前の探索、`compose.override.yml` の自動読み込み、環境変数 `COMPOSE_FILE` は、どれも実装していない。
@@ -180,7 +180,7 @@ compose ファイルを書き換える必要があることは、流用という
 - 分類 2 の警告を抑止した場合に、docker compose との動作の差に利用者が気付けるか。
 - compose の仕様に項目が増えたときの動作。0011 が未対応のキーの一覧を持たない理由と矛盾しないか（特に A4）。
 - 対象にする警告の範囲。未対応のキーの警告だけか、`internal/compose` のほかの警告（`x-ocicompose` の中の未知のキー、未対応の `condition`、依存先がない `required: false` の依存）、0016 の変数の記法と未定義の変数の警告、0017 の `volumes` の警告、0020 の runner イメージの検査の警告を含むか。
-- 0027 との整合。0027 は、`--no-bake-env` を付けたときに `environment` と `env_file` の値の変数の記法を警告しない方針である。値を捨てるので記法が結果に影響しないためである。結果に影響しない警告を出さないという考え方を、検討対象 A でも使うか。
+- 0027 との整合。0027 では、`--no-bake-env` を付けたときに `environment` と `env_file` の値の変数の記法を警告しない（リスト形式の `environment` の名前の部分に書いた記法は警告する）。値を捨てるので記法が結果に影響しないためである。結果に影響しない警告を出さないという考え方を、検討対象 A でも使うか。
 - 実装の大きさ。`Warning` に分類を持たせる必要があるか、`reportWarnings` の変更だけで済むか。
 
 ### 検討対象 B：`x-ocicompose` を compose ファイルの外から渡す仕組み
