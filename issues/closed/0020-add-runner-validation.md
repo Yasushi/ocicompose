@@ -336,7 +336,9 @@ runner image "<参照>" sets ENTRYPOINT <値>, which the integrated image does n
 
 - 0027、0028、0031 までを含む main（`e3c1aff`）に rebase したあとで、`make check` の内容（`go vet ./...`、`golangci-lint run`、`go test -race ./...`）を並列に実行し、すべて通った。
 - `make e2e`：同じ main に rebase したコミットで成功した。リポジトリを変更せず、`examples/runner-debian` の runner イメージで実行した。所要時間は 380 秒である。runner イメージの検査による誤検出はなかった。
+- macOS：ユーザーが E2E テストを実行済みである（PR 27 のコメントでの報告による）。報告された環境は、macOS 27.3.1（arm64）、docker は `29.10.2 / linux/arm64/fedora-45 6.2.1 linux/arm64` である。
 
 ### PR とマージコミット
 
 - PR: https://github.com/Yasushi/ocicompose/pull/27
+- マージコミット: `d9c7515` (`0020 runner イメージの要件をビルド時に検査する (#27)`)
