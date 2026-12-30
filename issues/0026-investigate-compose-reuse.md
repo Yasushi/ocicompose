@@ -14,7 +14,7 @@
 - `0016`（完了 2026-12-28）: 変数展開。`x-ocicompose` の値も展開の対象にしている。スコープ外に「`x-ocicompose` を compose ファイルの外から渡す場合の展開。0026 で検討する」とある。変数の記法と未定義の変数の警告を加えるので、検討対象 A の対象になる警告が増える。
 - `0017`（完了 2026-12-29）: `--bake-binds`。`volumes` の警告を要素ごとに分け、bind 以外の `volumes`、`--bake-binds` なしの bind、焼き込みで無視する指定の警告を加えた。検討対象 A の対象になる警告の形が変わった。
 - `0019`（完了 2026-12-29）: テストコマンドのユーザーを `docker run` 時の `OCICOMPOSE_USER` で上書きする。検討対象 B で `x-ocicompose.user` を外から渡せるようにする場合、ユーザーを決める順序に段が増える。
-- `0020`（open）: runner イメージの要件をビルド時に検査する。`x-ocicompose.user` を名前で指定した場合の検査を含む。検討対象 B で外から渡した値も、同じ検査の対象になる。0020 の警告を `--strict` でエラーにするかは 0020 で決めるので、検討対象 A の対象に入るかもそこに依存する。
+- `0020`（完了 2026-12-30）: runner イメージの要件をビルド時に検査する。`x-ocicompose.user` を名前で指定した場合の検査を含む。検討対象 B で外から渡した値も、同じ検査の対象になる。0020 の警告（runner イメージの `ENTRYPOINT`）は `--strict` でもエラーにしない。検討対象 A の対象に含めるかは、観点の「対象にする警告の範囲」で決める。
 - `0022`（open）: 利用者向けの文書。採る方式に応じて、流用の手順を書くことになる。
 - `0027`（完了 2026-12-30）: `--no-bake-env`。compose ファイルを書き換えずに、`environment` と `env_file` の値を焼き込まないようにする build のオプションである。「書き換えずに流用する」ための手段を build のオプションと `x-ocicompose` のどちらに置くかについて、検討対象 B と同じ問いを含む。
 
@@ -52,7 +52,7 @@ compose ファイルを書き換える必要があることは、流用という
 ### build での使い方（`cmd/ocicompose/build.go`）
 
 - `build` は `project.X.Base` が空でなければ runner イメージを取得し、空なら `empty.Image` を使う。docs/design.md の「役割」のとおり、`base` を省略すると runner の `/` が空になり、テストコマンドを実行できない。テストコマンドを実行する用途では、`base` の指定が事実上必須である。
-- `spec.Runner` の `User` は `cmp.Or(project.X.User, runnerCfg.Config.User)`、`Privileged` は `project.X.Privileged` である。
+- `spec.Runner` の `User` は `cmp.Or(project.X.User, runnerCfg.Config.User)`、`Privileged` は `project.X.Privileged` である。`User` の値は、サービスのイメージを取得する前に `checkRunner`（`cmd/ocicompose/runner.go`）が runner イメージの `/etc/passwd` と `/etc/group` で解決できるかを検査し、解決できなければ終了コード 2 で終わる（0020）。`base` を省略した場合は、名前のユーザーはエラーになり、数値のユーザーは通る。
 - `image.Fetcher` の `BaseDir` は `filepath.Dir(opts.file)` である。`base` に書いた `docker-archive:` の相対パスは、compose ファイルのあるディレクトリを起点に解決する。
 - `examples/mysql-redis/compose.yml` と、`e2e/testdata/` の 6 つの compose ファイル（`bake-binds`、`fallback`、`runtime-env`、`stop`、`stop-kill`、`unhealthy`）は、どれも `x-ocicompose.base` を書いている。
 
@@ -76,6 +76,7 @@ compose ファイルを書き換える必要があることは、流用という
   - 変数の記法と未定義の変数、YAML 1.2 では真偽値でない値（`internal/compose/interpolate.go`。0016）。
   - サービスの `volumes` の要素（`internal/compose/volumes.go` の `classifyVolume`。0017）。bind 以外の要素と `--bake-binds` なしの bind のほか、`--bake-binds` では、無視する `:ro` と `read_only`、未知の指定、init が起動時に隠すか作り直すターゲットを警告する。
 - build は、`--bake-binds` で焼き込めない項目（ソケットなど）の警告を `scanBinds`（`cmd/ocicompose/build.go`）で作り、`Project.Warnings` の後ろに加えて `reportWarnings` に渡す（0017）。
+- build は、runner イメージの `ENTRYPOINT` が空でないことの警告を `warnEntrypoint`（`cmd/ocicompose/runner.go`）で書く（0020）。`Project.Warnings` に入れず、`reportWarnings` も通さないので、`--strict` でもエラーにならない。compose ファイルの位置は持たない。
 - 対応するかどうかは、解析の各関数の `switch` が読むキーかどうかで判定する。未対応のキーの一覧は持たない。パッケージのコメントに、その理由を「compose の仕様に項目が増えたときに黙って無視するため」と書いている。
 - `reportWarnings` は、`--strict` なしでは各警告を `build: warning: <警告>` の形で書いてビルドを続ける。`--strict` ありでは、すべての警告を `build: <警告>` の形で書き、`the compose file has N warning(s), which are errors with --strict` を返して終了コード 2 で終わる。
 - 警告を個別に、または一括で抑止する手段はない。
