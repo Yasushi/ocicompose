@@ -146,6 +146,7 @@ grep '^ocicompose:' /etc/passwd
 	// 値の誤りは、サービスを起動する前に終了コード 2 で知らせる。
 	for _, tt := range []struct{ name, value, wantLog string }{
 		{name: "不正な名前", value: "nosuch", wantLog: `OCICOMPOSE_USER: user "nosuch" not found in /etc/passwd`},
+		{name: "使えない uid", value: "4294967295", wantLog: `OCICOMPOSE_USER: invalid user spec "4294967295"`},
 		{name: "不正な書式", value: "a:b:c", wantLog: `OCICOMPOSE_USER: invalid user spec "a:b:c"`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -210,5 +211,64 @@ func TestRunnerUserPrivileged(t *testing.T) {
 		if got := parseItems(r.stdout)["CapEff"]; got == "" || got == noCaps {
 			t.Errorf("CapEff = %q で、ケーパビリティを持っていない\n%s", got, r)
 		}
+	})
+}
+
+// TestRunnerUserHome は、uid が /etc/passwd にないときのホームディレクトリに mount した場合と、
+// docker commit で焼き込んだイメージに前回のホームディレクトリが残っている場合を確かめる。
+func TestRunnerUserHome(t *testing.T) {
+	image := buildImage(t, filepath.Join(repoRoot, "e2e", "testdata", "runner-user", "compose.yml"), "runner-user-home")
+
+	// Docker は、mount の位置までの途中のディレクトリ（.cache）を root の所有で作る。
+	// init がその所有者を変えるので、テストコマンドは .cache の下にほかのディレクトリを作れる。
+	// mount した cache はホストのディレクトリなので、所有者を変えない。
+	t.Run("途中のディレクトリ", func(t *testing.T) {
+		cache := t.TempDir()
+		before, err := os.Stat(cache)
+		if err != nil {
+			t.Fatalf("mount するディレクトリの情報を取れない: %v", err)
+		}
+		r := runContainer(t, image, withUser("4242:4343", "-v", cache+":"+runnerHome+"/.cache/go-build"), "",
+			"sh", "-c", `mkdir "$HOME/.cache/pip" && echo "mkdir: ok"; echo "stat: $(stat -c '%u %g' "$HOME/.cache")"`)
+		checkItems(t, r, map[string]string{"mkdir": "ok", "stat": "4242 4343"})
+		after, err := os.Stat(cache)
+		if err != nil {
+			t.Fatalf("mount したディレクトリの情報を取れない: %v", err)
+		}
+		b, okBefore := before.Sys().(*syscall.Stat_t)
+		a, okAfter := after.Sys().(*syscall.Stat_t)
+		if !okBefore || !okAfter || a.Uid != b.Uid || a.Gid != b.Gid {
+			t.Errorf("mount したホストのディレクトリの所有者が変わった\n%s", r)
+		}
+	})
+
+	// 所有者を変えられなくても、警告して続ける。
+	t.Run("読み込み専用のホーム", func(t *testing.T) {
+		r := runContainer(t, image, withUser("4242:4343", "-v", t.TempDir()+":"+runnerHome+":ro"), "", "sh", "-c", userScript)
+		checkItems(t, r, map[string]string{"uid": "4242", "name": "ocicompose", "home": runnerHome})
+		checkLog(t, r, "runner user: cannot change the owner of files in /run/ocicompose/home to 4242:4343")
+	})
+
+	// uid 4242 のコンテナを docker commit し、別の uid で起動する。前回のホームディレクトリの中身も使える。
+	// docker commit は -e の値もイメージの Env に引き継ぐ。--change で空にすると、指定なしの起動は runner イメージの USER に戻る。
+	t.Run("docker commit したイメージ", func(t *testing.T) {
+		container := startReady(t, image, withUser("4242:4242"))
+		if r := command(t, "docker", "exec", container, "/oc", "run", "--", "sh", "-c", `mkdir -m 700 "$HOME/.cache" && touch "$HOME/.cache/old"`); r.code != 0 {
+			t.Fatalf("前回のファイルを作れなかった\n%s", r)
+		}
+		committed := fmt.Sprintf("ocicompose-e2e/runner-user-committed:%s", nameSuffix)
+		t.Cleanup(func() {
+			if out, err := cleanupDocker("image", "rm", "-f", committed); err != nil {
+				t.Logf("イメージ %s を消せなかった: %v\n%s", committed, err, out)
+			}
+		})
+		if r := command(t, "docker", "commit", "--change", "ENV OCICOMPOSE_USER=", container, committed); r.code != 0 {
+			t.Fatalf("docker commit が失敗した\n%s", r)
+		}
+		r := runContainer(t, committed, withUser("5000:5001"), "", "sh", "-c",
+			userScript+`echo x >"$HOME/.cache/old" && echo "write: ok"; echo "entries: $(grep -c '^ocicompose:' /etc/passwd)"`)
+		checkItems(t, r, map[string]string{"uid": "5000", "gid": "5001", "name": "ocicompose", "write": "ok", "entries": "1"})
+		r = runContainer(t, committed, privilegedRunArgs, "", "sh", "-c", userScript)
+		checkItems(t, r, map[string]string{"uid": "1000", "name": "runner", "home": "/home/runner"})
 	})
 }

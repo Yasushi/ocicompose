@@ -24,10 +24,10 @@ func TestRunnerUserRoundTrip(t *testing.T) {
 			want: RunnerUser{Source: RunnerSourceEnv, Spec: "runner:docker", UID: 1000, GID: 999, Groups: []uint32{10, 20}, Name: "runner", Home: "/home/runner"},
 		},
 		{
-			// uid と gid の最大値が、JSON の数値を経ても変わらないことも確かめる。
+			// uid と gid として使える最大値が、JSON の数値を経ても変わらないことも確かめる。
 			name: "補助グループと名前がない",
-			in:   RunnerUser{Source: RunnerSourceImage, Spec: "4294967295:4294967295", UID: 4294967295, GID: 4294967295},
-			want: RunnerUser{Source: RunnerSourceImage, Spec: "4294967295:4294967295", UID: 4294967295, GID: 4294967295, Groups: []uint32{}},
+			in:   RunnerUser{Source: RunnerSourceImage, Spec: "4294967294:4294967294", UID: 4294967294, GID: 4294967294},
+			want: RunnerUser{Source: RunnerSourceImage, Spec: "4294967294:4294967294", UID: 4294967294, GID: 4294967294, Groups: []uint32{}},
 		},
 		{
 			name: "既定の root",

@@ -35,6 +35,9 @@ const (
 	containerGroupPath  = "/etc/group"
 )
 
+// mountInfoPath は、init の mount 名前空間の mount の一覧である。
+const mountInfoPath = "/proc/self/mountinfo"
+
 // maxLineLength は、サービスの出力の 1 行として書く最大のバイト数である。
 // これを超える行は、この長さごとに分けて別の行として書く。
 const maxLineLength = 64 * 1024
@@ -184,6 +187,11 @@ type supervisor struct {
 // run は init の本体である。
 // readyTimeout は準備完了を待つ時間、stopTimeout は停止の処理を始めてから SIGKILL に切り替えるまでの待ち時間である。
 func run(cmd []string, readyTimeout, stopTimeout time.Duration, stdout io.Writer, log *logger) int {
+	// 前回の実行のファイルは、ほかの処理より先に消す。残っている間は、run が前回のユーザーでコマンドを実行しうるためである。
+	if err := removeStale(spec.RunnerUserPath, spec.ReadyPath); err != nil {
+		log.Printf("%v", err)
+		return ExitFailure
+	}
 	s, err := spec.Load(spec.SpecPath)
 	if err != nil {
 		log.Printf("%v", err)
@@ -288,11 +296,11 @@ func decideRunnerUser(r spec.Runner, log *logger) (runnerUserState, int) {
 }
 
 // prepareRunnerUser は、/etc/passwd のエントリー、ホームディレクトリ、spec.RunnerUserPath の順に用意する。
-// spec.RunnerUserPath は起動のたびに書き直す。docker commit で焼き込んだイメージに残った、前回の実行のファイルを使わないためである。
+// spec.RunnerUserPath は起動のたびに書き直す。前回の実行のファイルは、run の先頭で消してある。
 func prepareRunnerUser(s runnerUserState, log *logger) error {
 	updatePasswd(containerPasswdPath, s.passwd, &s.user, s.needEntry, log)
 	if s.needEntry {
-		if err := prepareRunnerHome(spec.RunnerHomePath, s.user.UID, s.user.GID); err != nil {
+		if err := prepareRunnerHome(spec.RunnerHomePath, s.user.UID, s.user.GID, log); err != nil {
 			return err
 		}
 	}
@@ -301,10 +309,11 @@ func prepareRunnerUser(s runnerUserState, log *logger) error {
 
 // prepareRunnerHome は、テストコマンドのユーザーのホームディレクトリ home を用意する。
 //
-// なければ、umask に関係なく 0700 で作る。すでにあれば中身を消さず、ディレクトリ自身の所有者だけを変える。
-// 利用者がキャッシュをこの下に bind mount した場合に、ホストのファイルを消さないためである。
+// なければ、umask に関係なく 0700 で作る。すでにあれば中身を消さず、chownHome で所有者を変える。
+// 所有者を変えられなければ、警告をログに書いて続ける。
+// 利用者が読み込み専用のディレクトリなどを mount した場合であり、テストコマンドは動かせるためである。
 // ディレクトリ以外（シンボリックリンクを含む）があれば、エラーを返す。
-func prepareRunnerHome(home string, uid, gid uint32) error {
+func prepareRunnerHome(home string, uid, gid uint32, log *logger) error {
 	fi, err := os.Lstat(home)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -316,7 +325,14 @@ func prepareRunnerHome(home string, uid, gid uint32) error {
 	case !fi.IsDir():
 		return fmt.Errorf("%s: not a directory", home)
 	}
-	return os.Lchown(home, int(uid), int(gid))
+	mountinfo, err := os.ReadFile(mountInfoPath)
+	if err != nil {
+		return err
+	}
+	if err = chownHome(home, uid, gid, mountPoints(mountinfo)); err != nil {
+		log.Printf("runner user: cannot change the owner of files in %s to %d:%d: %v; the test command may not be able to write there", home, uid, gid, err)
+	}
+	return nil
 }
 
 // prepare は、サービスを起動する前の準備（docs/design.md の「サービスの起動」の 2 と 3）を行う。
@@ -324,10 +340,6 @@ func prepareRunnerHome(home string, uid, gid uint32) error {
 // user は、decideRunnerUser で決めたテストコマンドのユーザーである。
 func prepare(services []spec.Service, envs [][]string, user runnerUserState, log *logger) error {
 	if err := os.MkdirAll(spec.RunDir, 0o755); err != nil { //nolint:gosec // G301: 準備完了のファイルは runner のユーザーも読めなければならない
-		return err
-	}
-	// 初期状態を docker commit で焼き込んだイメージには、前回の実行で作った準備完了のファイルが残っている。
-	if err := os.Remove(spec.ReadyPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	if err := prepareRunnerUser(user, log); err != nil {

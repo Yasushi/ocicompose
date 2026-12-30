@@ -95,5 +95,5 @@ macOS の Docker Desktop と colima では、ファイル共有の仕組みが�
 
 uid を揃える方法は 2 つある。
 
-- 起動時に揃える：`docker run` に `-e OCICOMPOSE_USER="$(id -u):$(id -g)"` を付ける。イメージを作り直さずに済む。uid が runner イメージの `/etc/passwd` になければ、`ocicompose` という名前のユーザーになり、`HOME` は `/run/ocicompose/home` になる。この場合、ホストのキャッシュは `/home/runner` ではなく `/run/ocicompose/home` の下に bind mount する。
+- 起動時に揃える：`docker run` に `-e OCICOMPOSE_USER="$(id -u):$(id -g)"` を付ける。イメージを作り直さずに済む。uid が runner イメージの `/etc/passwd` になければ、`ocicompose` という名前のユーザーになり、`HOME` は `/run/ocicompose/home` になる。この場合、ホストのキャッシュは `/home/runner` ではなく `/run/ocicompose/home` の下に bind mount する。init は mount したディレクトリの所有者を変えないので、`OCICOMPOSE_USER` のユーザーが書き込めるものを使う。空の名前付きボリュームは root の所有で作られるので、書き込めない。
 - ビルド時に揃える：`useradd` の `--uid` をホストのユーザーの uid にして runner イメージを作る。

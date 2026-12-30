@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/Yasushi/ocicompose/internal/spec"
@@ -121,6 +122,8 @@ func TestRunnerUserFailure(t *testing.T) {
 	}{
 		{name: "書式の誤り", spec: "a:b:c", wantErr: `invalid user spec "a:b:c": want user or user:group`},
 		{name: "範囲外の数値", spec: "4294967296", wantErr: `invalid user spec "4294967296": id "4294967296" out of range`},
+		// カーネルでは -1 を表すので、サービスの起動後ではなく、解決の時点で誤りにする。
+		{name: "-1 と同じ uid", spec: "4294967295", wantErr: `invalid user spec "4294967295": id "4294967295" out of range`},
 		{name: "ない名前", spec: "nosuch", wantErr: `user "nosuch" not found in /etc/passwd`},
 		{name: "ないグループ", spec: "runner:nosuch", wantErr: `group "nosuch" not found in /etc/group`},
 		// 前回の起動で加えたエントリーの名前は、runner イメージのユーザーではないので指定できない。
@@ -385,6 +388,110 @@ func TestReplacePasswd(t *testing.T) {
 		}
 		if _, err := os.Lstat(filepath.Join(dir, ".passwd.ocicompose")); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("一時ファイルが残っている（err: %v）", err)
+		}
+	})
+}
+
+// TestRemoveStale は、前回の実行のファイルを消し、ないファイルを無視することを確かめる。
+func TestRemoveStale(t *testing.T) {
+	dir := t.TempDir()
+	stale := filepath.Join(dir, "runner.json")
+	if err := os.WriteFile(stale, []byte("old"), 0o600); err != nil {
+		t.Fatalf("前回のファイルを作れなかった: %v", err)
+	}
+	// ないファイルを先に渡し、そこで止まらずに残りを消すことも確かめる。
+	if err := removeStale(filepath.Join(dir, "missing"), stale); err != nil {
+		t.Fatalf("removeStale が失敗した: %v", err)
+	}
+	if _, err := os.Lstat(stale); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("前回のファイルが残っている（err: %v）", err)
+	}
+}
+
+// TestMountPoints は、mountinfo から mount の位置を取り出し、8 進数で書かれた文字を戻すことを確かめる。
+// 位置を取り違えると、mount したホストのファイルの所有者を変えてしまう。
+func TestMountPoints(t *testing.T) {
+	const mountinfo = `22 1 0:21 / / rw,relatime - overlay overlay rw
+30 22 8:1 /src /run/ocicompose/home/.cache/go-build rw,relatime shared:5 - ext4 /dev/sda1 rw
+31 22 8:1 /src /run/ocicompose/home/a\040b\134c ro - ext4 /dev/sda1 rw
+`
+	want := map[string]bool{
+		"/":                                    true,
+		"/run/ocicompose/home/.cache/go-build": true,
+		`/run/ocicompose/home/a b\c`:           true,
+	}
+	if got := mountPoints([]byte(mountinfo)); !reflect.DeepEqual(got, want) {
+		t.Errorf("mount の位置が %v、期待値は %v", got, want)
+	}
+}
+
+// TestChownHome は、home の中身のうち、mount の位置とその中身を除いて所有者を変えることを確かめる。
+// 所有者を別のユーザーに変えるには root の権限が要るので、root 以外では飛ばす。
+// 実際の mount を使う確認は、E2E テストの TestRunnerUserHome で行う。
+func TestChownHome(t *testing.T) {
+	if os.Getuid() != 0 {
+		t.Skip("所有者を変えるには root の権限が要る")
+	}
+	const uid, gid = 4242, 4343
+	// owned は、期待どおり所有者を変えたパスを、home からの相対パスで並べて返す。
+	owned := func(t *testing.T, home string) []string {
+		t.Helper()
+		var out []string
+		err := filepath.WalkDir(home, func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			fi, err := d.Info()
+			if err != nil {
+				return err
+			}
+			if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Uid == uid && st.Gid == gid {
+				rel, err := filepath.Rel(home, p)
+				if err != nil {
+					return err
+				}
+				out = append(out, rel)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("所有者を調べられなかった: %v", err)
+		}
+		return out
+	}
+	// home は .cache/mounted/host、.cache/other、.netrc（mount したファイル）、z を持つ。
+	// .netrc より後ろに z を置き、mount したファイルで残りを飛ばさないことを確かめる。
+	newHome := func(t *testing.T) string {
+		t.Helper()
+		home := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(home, ".cache", "mounted"), 0o700); err != nil {
+			t.Fatalf("ディレクトリを作れなかった: %v", err)
+		}
+		for _, f := range []string{".cache/mounted/host", ".cache/other", ".netrc", "z"} {
+			if err := os.WriteFile(filepath.Join(home, f), nil, 0o600); err != nil {
+				t.Fatalf("ファイルを作れなかった: %v", err)
+			}
+		}
+		return home
+	}
+	t.Run("途中のディレクトリと前回のファイル", func(t *testing.T) {
+		home := newHome(t)
+		mounts := map[string]bool{filepath.Join(home, ".cache/mounted"): true, filepath.Join(home, ".netrc"): true}
+		if err := chownHome(home, uid, gid, mounts); err != nil {
+			t.Fatalf("chownHome が失敗した: %v", err)
+		}
+		if got, want := owned(t, home), []string{".", ".cache", ".cache/other", "z"}; !reflect.DeepEqual(got, want) {
+			t.Errorf("所有者を変えたパスが %v、期待値は %v", got, want)
+		}
+	})
+	// home 自身に mount した場合は、ホストのファイルである中身を変えない。
+	t.Run("home が mount の位置である", func(t *testing.T) {
+		home := newHome(t)
+		if err := chownHome(home, uid, gid, map[string]bool{home: true}); err != nil {
+			t.Fatalf("chownHome が失敗した: %v", err)
+		}
+		if got, want := owned(t, home), []string{"."}; !reflect.DeepEqual(got, want) {
+			t.Errorf("所有者を変えたパスが %v、期待値は %v", got, want)
 		}
 	})
 }

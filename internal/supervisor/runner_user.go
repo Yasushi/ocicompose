@@ -15,7 +15,7 @@ import (
 )
 
 // このファイルは、テストコマンドのユーザーの決定と、/etc/passwd へのエントリーの追加を行う（docs/design.md の「実行時にユーザーを変える」）。
-// / を対象にした呼び出しと、ホームディレクトリの用意は supervisor_linux.go に置く。
+// / を対象にした呼び出しと、ホームディレクトリの作成は supervisor_linux.go に置く。
 
 const (
 	// runtimeUserName は、解決した uid が /etc/passwd にないときに加えるエントリーの名前である。
@@ -111,6 +111,79 @@ func readOptional(path string) ([]byte, error) {
 		return nil, nil
 	}
 	return b, err
+}
+
+// removeStale は、前回の実行で作ったファイル paths を順に消す。ないファイルは無視する。
+// コンテナを再起動した場合と、初期状態を docker commit で焼き込んだイメージを起動した場合に、ファイルが残っている。
+func removeStale(paths ...string) error {
+	for _, p := range paths {
+		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
+// mountPoints は、/proc/self/mountinfo の内容から、mount の位置の集合を返す。
+// 位置は各行の 5 番目のフィールドであり、空白、タブ、改行、\ は 3 桁の 8 進数（\040 など）で書かれている。
+func mountPoints(mountinfo []byte) map[string]bool {
+	unescape := strings.NewReplacer(`\040`, " ", `\011`, "\t", `\012`, "\n", `\134`, `\`)
+	points := make(map[string]bool)
+	for line := range strings.Lines(string(mountinfo)) {
+		if f := strings.Fields(line); len(f) > 4 {
+			points[unescape.Replace(f[4])] = true
+		}
+	}
+	return points
+}
+
+// chownHome は、home とその中身の所有者を uid と gid にする。
+//
+// 中身も変えるのは、テストコマンドが書き込めないものが次の場合に残るためである。
+//   - 利用者が home/.cache/x に mount すると、Docker が途中の home/.cache を root の所有で作る。
+//   - docker commit で焼き込んだイメージを別の uid で起動すると、前回の uid のファイルが残っている。
+//
+// ホストのファイルの所有者を変えないように、mount の位置（mounts）とその中身は変えない。
+// home 自身が mount の位置なら、home だけを変え、中身は変えない。
+// 所有者がすでに一致しているものには、何もしない。読み込み専用の mount でも失敗しないようにするためである。
+// 失敗しても残りを続け、最初のエラーを返す。
+func chownHome(home string, uid, gid uint32, mounts map[string]bool) error {
+	var first error
+	record := func(err error) {
+		if first == nil {
+			first = err
+		}
+	}
+	// WalkDir はシンボリックリンクをたどらない。
+	_ = filepath.WalkDir(home, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			record(err)
+			return nil
+		}
+		mounted := mounts[p]
+		if p == home || !mounted {
+			if err = chownIfNeeded(p, d, uid, gid); err != nil {
+				record(err)
+			}
+		}
+		if mounted && d.IsDir() {
+			return fs.SkipDir
+		}
+		return nil
+	})
+	return first
+}
+
+// chownIfNeeded は、p の所有者が uid と gid でなければ変える。p がシンボリックリンクなら、リンク自身の所有者を変える。
+func chownIfNeeded(p string, d fs.DirEntry, uid, gid uint32) error {
+	fi, err := d.Info()
+	if err != nil {
+		return err
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Uid == uid && st.Gid == gid {
+		return nil
+	}
+	return os.Lchown(p, int(uid), int(gid))
 }
 
 // removeRuntimeEntry は、passwd から init が加えたエントリーの行を除いた内容を返す。

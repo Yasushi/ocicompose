@@ -71,7 +71,7 @@ func TestParseUser(t *testing.T) {
 		{name: "/etc/passwd にない uid:gid", spec: "4242:4343", want: User{UID: 4242, GID: 4343}},
 		{name: "/etc/passwd にない uid:group", spec: "4242:wheel", want: User{UID: 4242, GID: 10}},
 		// uint32 の最大値は数値として受け付ける。
-		{name: "uint32 の最大値", spec: "4294967295:4294967295", want: User{UID: 4294967295, GID: 4294967295}},
+		{name: "使える id の最大値", spec: "4294967294:4294967294", want: User{UID: 4294967294, GID: 4294967294}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -101,6 +101,9 @@ func TestParseUserError(t *testing.T) {
 		// uint32 の範囲を超える数字の列。
 		{name: "範囲を超える uid", spec: "4294967296"},
 		{name: "範囲を超える gid", spec: "app:4294967296"},
+		// uint32 には収まるが、カーネルでは -1（変更しない、または無効）を表すので、setuid と setgid に使えない値。
+		{name: "-1 と同じ uid", spec: "4294967295"},
+		{name: "-1 と同じ gid", spec: "app:4294967295"},
 		// /etc/passwd にない名前。
 		{name: "存在しないユーザー名", spec: "ghost"},
 		// フィールドの足りない行は照合の対象から外すので、broken は存在しない名前として扱う。
