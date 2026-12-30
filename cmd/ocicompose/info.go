@@ -86,14 +86,14 @@ func writeSection(b *strings.Builder, title string, items []infoItem) {
 	b.WriteString("\n")
 }
 
-// writeDockerVersion は、docker version の標準出力を載せる節を書く。標準出力は、hideStateDir が隠す値のほかは変えない。
+// writeDockerVersion は、docker version の標準出力を載せる節を書く。標準出力は、hideDirs が隠す値のほかは変えない。
 //
 // デーモンに接続できない場合も、docker version は Client の節を標準出力に書く。
 // クライアントの版と docker context は報告に役立つので、標準出力があれば載せ、その下に失敗の理由を書く。
 func writeDockerVersion(b *strings.Builder, cli *dockerCLI) {
 	out, reason := cli.run("version")
 	b.WriteString("### docker version\n")
-	if out = strings.TrimSpace(hideStateDir(out)); out != "" {
+	if out = strings.TrimSpace(hideDirs(out)); out != "" {
 		fmt.Fprintf(b, "```text\n%s\n```\n", out)
 	}
 	if reason != "" {
@@ -104,18 +104,20 @@ func writeDockerVersion(b *strings.Builder, cli *dockerCLI) {
 	}
 }
 
-// hideStateDir は、docker version の標準出力 s の StateDir の値を隠す。
+// hideDirs は、docker version の標準出力 s のうち、ディレクトリのパスを書く項目の値を隠す。
 //
-// rootless の Docker Engine は、rootlesskit の節の StateDir に、XDG_RUNTIME_DIR の下のパスを書く。
-// docker version が書く値のうち、パスはこれだけである。
-func hideStateDir(s string) string {
-	const key = "StateDir:"
+// 対象は次の 2 つである。どちらも rootless では XDG_RUNTIME_DIR の下のパスになる。
+//   - StateDir：rootless の Docker Engine の、rootlesskit の節にある。
+//   - rundir：Podman の OCI ランタイムが crun の場合に、版の文字列の中にある。
+func hideDirs(s string) string {
 	var b strings.Builder
 	for line := range strings.Lines(s) {
-		if before, value, ok := strings.Cut(line, key); ok && strings.TrimSpace(before) == "" {
-			// 値の桁を揃える空白は残す。
-			indent := value[:len(value)-len(strings.TrimLeft(value, " "))]
-			line = before + key + indent + "(omitted)\n"
+		for _, key := range []string{"StateDir:", "rundir:"} {
+			if before, value, ok := strings.Cut(line, key); ok && strings.TrimSpace(before) == "" {
+				// 値の桁を揃える空白は残す。
+				indent := value[:len(value)-len(strings.TrimLeft(value, " "))]
+				line = before + key + indent + "(omitted)\n"
+			}
 		}
 		b.WriteString(line)
 	}

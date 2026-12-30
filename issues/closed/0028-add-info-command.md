@@ -265,7 +265,7 @@ docker CLI を呼ぶ部分は、0018 と同じく、単体テストでは docker
 - Podman は、`docker version` の Server の `Components` に `Podman Engine` があることで判別する。Podman 4.9.3 の `server platform` は `linux/amd64/ubuntu-24.04` で、「設計方針」の条件（`Podman` を含む）に当てはまらなかった。
 - Docker Desktop、colima、OrbStack、Rancher Desktop の値は確かめられなかったので、「設計方針」のとおり規則に入れなかった。`detected` は `unknown` になる。
 - Docker Engine の 2 つの規則は、ホストが Linux の場合だけ当てはめる。colima の規則がないと、`server platform` が `Docker Engine` で始まる仮想マシンの中の Docker を、macOS で `Docker Engine` と書くおそれがあるためである。Linux で動かした colima は区別できない。
-- `docker version` の標準出力は、`StateDir:` の値だけを `(omitted)` に置き換える。rootless の Docker Engine が、`XDG_RUNTIME_DIR` の下のパスを書くためである。「設計方針」の「Client の節の `Context:` 以外に利用者を特定しうる値を含まない」は、rootless では正しくなかった。
+- `docker version` の標準出力は、`StateDir:` と `rundir:` の値だけを `(omitted)` に置き換える。前者は rootless の Docker Engine が、後者は Podman の OCI ランタイムの crun が書くパスで、rootless では `XDG_RUNTIME_DIR` の下になるためである。「設計方針」の「Client の節の `Context:` 以外に利用者を特定しうる値を含まない」は、これらの環境では正しくなかった。
 - ホームディレクトリの置き換えは、前後がパスの名前の一部でない場合だけ行う。`HOME` が `/root` のときに単純に置き換えると、`/tmp/rootlesskit...` が `/tmp~lesskit...` になったためである。
 - 失敗の理由に、docker CLI を起動できない場合（`docker command could not be run`）、出力を JSON として読めない場合（`docker command printed unexpected output`）、値が空の場合（`not reported by docker`）、sysctl と uname の失敗を加えた。
 - E2E テストに、応答しないデーモンの場合を加えた。接続を受け付けて何も返さないソケットを使い、10 秒で打ち切ることを確かめる。
@@ -278,7 +278,7 @@ docker CLI を呼ぶ部分は、0018 と同じく、単体テストでは docker
 ### 秘密の値と利用者を特定しうる値の確認
 
 - 単体テスト（`TestDockerInfoItems`）：ホスト名、ID、プロキシ、レジストリ、ラベル、パスと、未知のフィールドに目印を入れた `docker info` の JSON から作った出力の全体を、期待値と比べた。
-- 単体テスト（`TestInfoWithoutDocker`、`TestHideStateDir`、`TestHideHome`）：`DOCKER_HOST` の値、`StateDir` の値、ホームディレクトリが出ないことを確かめた。
+- 単体テスト（`TestInfoWithoutDocker`、`TestHideDirs`、`TestHideHome`）：`DOCKER_HOST` の値、`StateDir` と `rundir` の値、ホームディレクトリが出ないことを確かめた。
 - E2E テスト（`TestInfo`）：実際の Docker で、デーモンの ID、ホームディレクトリ、接続できないソケットのパスが出ないことを確かめた。この環境のホスト名 `vm` は 3 文字以下なので、テストは確認を省いた。代わりに、出力に単語としての `vm` がないことを `grep -w` で確かめた。
 
 ### 検証
@@ -300,8 +300,13 @@ docker CLI を呼ぶ部分は、0018 と同じく、単体テストでは docker
 - Docker：Docker Engine 29.10.2（linux/amd64）
 - Go：go1.27.5 linux/amd64
 
-macOS では実行していない。
-`Host` の節の macOS の値（sysctl の名前と `rosetta` の判定）と、WSL での判定は確かめていない。
+macOS では、ユーザーが `ocicompose info`（`cc57aa2` のビルド）を実行して確かめた（2026-12-30、PR 37 のコメント）。
+
+- ホスト：macOS 27.3.1、arm64。`os`、`kernel`、`rosetta: no` が正しく出た。
+- ランタイム：Podman 6.2.1（docker context は `podman`、docker CLI は 29.10.2）。`detected` は `Podman` になった。
+
+この出力に crun の `rundir` のパスがあったので、そのあとに隠すようにした。直したあとは、`make vet`、`make test`、`make lint` と、E2E テストの `TestInfo` だけをやり直した。
+Rosetta で動かした場合（`rosetta: yes`）、Intel の Mac、WSL は確かめていない。
 
 ### PR とマージコミット
 

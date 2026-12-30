@@ -180,18 +180,23 @@ func TestHideHome(t *testing.T) {
 	}
 }
 
-// TestHideStateDir は、rootless の Docker Engine の docker version から、StateDir のパスだけを隠すことを確かめる。
-func TestHideStateDir(t *testing.T) {
-	// 入力は、rootless の Docker Engine 29.10.2 の docker version の出力の一部である。
+// TestHideDirs は、docker version の出力から、StateDir と rundir のパスだけを隠すことを確かめる。
+func TestHideDirs(t *testing.T) {
+	// 入力は、rootless の Docker Engine 29.10.2 と、Podman 6.2.1（crun）の docker version の出力の一部をつないだものである。
+	// rundir は、rootless の Podman の形のパスに変えてある。
 	const input = ` rootlesskit:
   Version:          3.4.0+dev
   StateDir:         /run/user/1000/dockerd-rootless
  slirp4netns:
   Version:          1.3.8
+ OCI Runtime (crun):
+  Version:          crun version 1.29.1
+rundir: /run/user/1000/crun
+spec: 1.0.0
 `
-	want := strings.Replace(input, "/run/user/1000/dockerd-rootless", "(omitted)", 1)
-	if got := hideStateDir(input); got != want {
-		t.Errorf("StateDir を隠した結果が期待値と異なる\n--- 結果 ---\n%s--- 期待値 ---\n%s", got, want)
+	want := strings.NewReplacer("/run/user/1000/dockerd-rootless", "(omitted)", "/run/user/1000/crun", "(omitted)").Replace(input)
+	if got := hideDirs(input); got != want {
+		t.Errorf("パスを隠した結果が期待値と異なる\n--- 結果 ---\n%s--- 期待値 ---\n%s", got, want)
 	}
 }
 
