@@ -6,7 +6,7 @@
 - Model: Opus 5.5
 - Branch: feature/investigate-compose-reuse
 - Polished: 2026-12-20
-- Refreshed: 2026-12-29
+- Refreshed: 2026-12-30
 
 ## 関連 issue
 
@@ -58,7 +58,7 @@ compose ファイルを書き換える必要があることは、流用という
 
 ### build のオプションと compose ファイルの指定
 
-- `parseBuildArgs` は `-f`、`-t`、`--load`、`-o`、`--platform`、`--interpolate`、`--env-file`、`--bake-binds`、`--strict` を受け付ける（`--interpolate` と `--env-file` は 0016 で、`--bake-binds` は 0017 で加えた）。docs/design.md の「ホスト用 CLI」の書式にある `--pull` は未実装である。
+- `parseBuildArgs` は `-f`、`-t`、`--load`、`-o`、`--platform`、`--pull`、`--interpolate`、`--env-file`、`--bake-binds`、`--strict` を受け付ける（`--interpolate` と `--env-file` は 0016 で、`--bake-binds` は 0017 で、`--pull` は 0018 で加えた）。
 - `-f` は `flag.String` であり、既定は `compose.yml` である。`-f` を 2 回指定すると、エラーにならずに後の値だけを使う（確かめた）。
 - `-f -` は標準入力として扱わない。`build: -: cannot read file: open: no such file or directory` で終了コード 2 になる（確かめた）。
 - `compose.yaml`、`docker-compose.yml` などの既定の名前の探索、`compose.override.yml` の自動読み込み、環境変数 `COMPOSE_FILE` は、どれも実装していない。
@@ -68,7 +68,7 @@ compose ファイルを書き換える必要があることは、流用という
 ### 警告と `--strict`（0011）
 
 - 警告は `internal/compose` の `Warning`（`File`、`Line`、`Column`、`Path`、`Reason`）であり、`Project.Warnings` に入る。
-- `(*decoder).unsupportedKey` が未対応のキーを警告する。`x-` で始まるキーは警告しない。案内は `topLevelHints`（`version`）と `serviceHints`（`ports`、`networks`、`build`）にある。
+- `(*decoder).unsupportedKey` が未対応のキーを警告する。`x-` で始まるキーは警告しない。案内は `topLevelHints`（`version`）と `serviceHints`（`ports`、`networks`、`build`、`pull_policy`）にある。
 - 未対応のキーのほかに、`internal/compose` は次のものを警告する（`(*decoder).warnf` を呼ぶ箇所）。どれも docs/design.md の「対応しない項目」と「対応する項目」に書かれている。
   - `x-ocicompose` の中の未知のキー（`(*decoder).xOcicompose`。「`x-ocicompose` の読み取り」を参照）。
   - `depends_on` の `condition: service_completed_successfully`（`(*decoder).dependencyEntry`、`condition %q is not supported by ocicompose and the dependency is ignored; ...`）。その依存は `Service.DependsOn` に入れない。
@@ -226,7 +226,7 @@ compose ファイルを書き換える必要があることは、流用という
 ### 結論の反映
 
 - 結論は、反映の前にユーザーに示して承認を得る。調査の issue の結論は設計の方針を決めるものであり、issues-workflow の G2 と同じく方針の確定に当たるためである。
-- docs/design.md への反映はこの issue で行う。後続の実装の issue が docs/design.md を根拠にできるようにするためである。docs/design.md はすでに未実装の機能（`--pull`、`--bake-binds` など）を記述しているので、実装より先に書くことと矛盾しない。反映する節の候補は次のとおりである。
+- docs/design.md への反映はこの issue で行う。後続の実装の issue が docs/design.md を根拠にできるようにするためである。docs/design.md は、`--pull` や `--bake-binds` を実装の前から記述していたので、実装より先に書くことと矛盾しない。反映する節の候補は次のとおりである。
   - 検討対象 A：「対応しない項目」。オプションを加えるなら「ホスト用 CLI」の書式とオプションの説明。
   - 検討対象 B：「x-ocicompose」。外から渡す手段と優先順位を書く。オプションを加えるなら「ホスト用 CLI」。`user` を外から渡すなら「実行時にユーザーを変える」の順序。`privileged` の扱いを決めたら同じ節の理由の段落。
   - どちらか一方でも方式を変える場合は、「決定事項」の表に行を加え、「試作から変える点」に作業単位を加える。
