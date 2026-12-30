@@ -39,7 +39,7 @@ const envInitBinary = "OCICOMPOSE_INIT_BINARY"
 
 // buildUsage は build サブコマンドの使い方である。
 const buildUsage = `Usage:
-  ocicompose build [-f compose.yml] -t <tag> (--load | -o <file.tar>) [--platform linux/<arch>] [--pull missing|always|never] [--interpolate] [--env-file <path>]... [--bake-binds] [--strict]
+  ocicompose build [-f compose.yml] -t <tag> (--load | -o <file.tar>) [--platform linux/<arch>] [--pull missing|always|never] [--interpolate] [--env-file <path>]... [--bake-binds] [--no-bake-env] [--strict]
 
 Options:
   -f <file>             compose file (default "compose.yml")
@@ -54,6 +54,7 @@ Options:
   --env-file <path>     read variables for --interpolate from this file instead of the .env next to the compose file;
                         can be repeated, and later files take precedence; requires --interpolate
   --bake-binds          copy the host files and directories of bind mounts into the image
+  --no-bake-env         do not bake the values of environment and env_file; take them from the container at startup
   --strict              fail if the compose file has warnings, such as keys that ocicompose does not support
 
 Environment:
@@ -83,6 +84,8 @@ type buildOptions struct {
 	envFiles []string
 	// bakeBinds が true なら、ホストのファイルやディレクトリを bind する volumes を焼き込む。
 	bakeBinds bool
+	// noBakeEnv が true なら、environment と env_file のすべての変数を値なしとして扱い、値を焼き込まない。
+	noBakeEnv bool
 }
 
 // errHelp は、-h か --help で使い方の表示を求められたことを示す。
@@ -104,6 +107,7 @@ func parseBuildArgs(args []string) (*buildOptions, error) {
 	strict := fs.Bool("strict", false, "")
 	interpolate := fs.Bool("interpolate", false, "")
 	bakeBinds := fs.Bool("bake-binds", false, "")
+	noBakeEnv := fs.Bool("no-bake-env", false, "")
 	// --env-file は複数回指定でき、指定した順に読む。
 	var envFiles []string
 	fs.Func("env-file", "", func(v string) error {
@@ -147,7 +151,7 @@ func parseBuildArgs(args []string) (*buildOptions, error) {
 	}
 	return &buildOptions{
 		file: *file, tag: t, load: *load, output: *output, platform: p, pull: pullPolicy, strict: *strict,
-		interpolate: *interpolate, envFiles: envFiles, bakeBinds: *bakeBinds,
+		interpolate: *interpolate, envFiles: envFiles, bakeBinds: *bakeBinds, noBakeEnv: *noBakeEnv,
 	}, nil
 }
 
@@ -234,7 +238,9 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 // --interpolate では、展開に使った変数の名前を、警告のあとに interpolated variables: の 1 行で log に書く。値は書かない。
 // 作業ディレクトリは、成功、失敗、中断のどの場合も、戻る前に消す。
 func build(ctx context.Context, opts *buildOptions, log io.Writer) (err error) {
-	loadOpts := compose.LoadOptions{Interpolate: opts.interpolate, EnvFiles: opts.envFiles, BakeBinds: opts.bakeBinds}
+	loadOpts := compose.LoadOptions{
+		Interpolate: opts.interpolate, EnvFiles: opts.envFiles, BakeBinds: opts.bakeBinds, DiscardEnvValues: opts.noBakeEnv,
+	}
 	if opts.interpolate {
 		loadOpts.Environ = os.Environ()
 	}
@@ -317,7 +323,7 @@ func build(ctx context.Context, opts *buildOptions, log io.Writer) (err error) {
 		}
 	}
 
-	s, assembled, err := servicesOf(ctx, project, images, bakes, workDir, log)
+	s, assembled, err := servicesOf(ctx, project, images, bakes, opts.noBakeEnv, workDir, log)
 	if err != nil {
 		return err
 	}
@@ -366,8 +372,9 @@ func build(ctx context.Context, opts *buildOptions, log io.Writer) (err error) {
 // images は project.Services と同じ順に並べたサービスのイメージである。
 // bakes は、サービス名から、そのサービスに焼き込む bind への対応である（scanBinds の結果）。
 // 焼き込む bind があるサービスは、平坦化したレイヤーの上に焼き込みのレイヤーを作り、焼き込んだ bind ごとに 1 行を log に書く。
+// noBakeEnv は serviceSpec に渡す。
 // 返す Spec の Runner は設定しないので、呼び出し側が設定する。
-func servicesOf(ctx context.Context, project *compose.Project, images []v1.Image, bakes map[string][]bakeBind, workDir string, log io.Writer) (*spec.Spec, []image.AssembledService, error) {
+func servicesOf(ctx context.Context, project *compose.Project, images []v1.Image, bakes map[string][]bakeBind, noBakeEnv bool, workDir string, log io.Writer) (*spec.Spec, []image.AssembledService, error) {
 	s := &spec.Spec{SchemaVersion: spec.SchemaVersion, Services: make([]spec.Service, 0, len(project.Services))}
 	assembled := make([]image.AssembledService, 0, len(project.Services))
 	for i := range project.Services {
@@ -376,7 +383,7 @@ func servicesOf(ctx context.Context, project *compose.Project, images []v1.Image
 		if err != nil {
 			return nil, nil, fmt.Errorf("service %s: read image config: %w", svc.Name, err)
 		}
-		ss, err := serviceSpec(svc, &cf.Config)
+		ss, err := serviceSpec(svc, &cf.Config, noBakeEnv)
 		if err != nil {
 			return nil, nil, err
 		}

@@ -28,9 +28,12 @@ const (
 
 // serviceSpec は、サービスのイメージの設定 cfg と compose の値 svc から、services.json の 1 サービス分の起動設定を作る。
 //
+// noBakeEnv が true（--no-bake-env）なら、env_file と environment のすべての変数を、空文字列の値も含めて値なしとして扱う。
+// 値は Env に入らず、変数の名前がすべて RuntimeEnv に入る。Env はイメージの ENV だけになる。svc は書き換えない。
+//
 // 返すエラーのうち、Argv が空になるものは usageError で包む。compose ファイルで command か entrypoint を指定すれば直せるためである。
 // イメージの HEALTHCHECK が不正なものは包まない。compose ファイルではなく入力のイメージの誤りだからである。
-func serviceSpec(svc *compose.Service, cfg *v1.Config) (spec.Service, error) {
+func serviceSpec(svc *compose.Service, cfg *v1.Config, noBakeEnv bool) (spec.Service, error) {
 	argv := serviceArgv(svc, cfg)
 	if len(argv) == 0 {
 		return spec.Service{}, usageError{fmt.Errorf("service %s: nothing to run: "+
@@ -40,7 +43,18 @@ func serviceSpec(svc *compose.Service, cfg *v1.Config) (spec.Service, error) {
 	if err != nil {
 		return spec.Service{}, fmt.Errorf("service %s: %w", svc.Name, err)
 	}
-	env, runtimeEnv := serviceEnv(cfg.Env, svc.EnvFileVars, svc.Environment)
+	envFile, environment := svc.EnvFileVars, svc.Environment
+	if noBakeEnv {
+		// svc は呼び出し側のものなので、写しの値を捨てる。
+		envFile, environment = slices.Clone(envFile), slices.Clone(environment)
+		for i := range envFile {
+			envFile[i].Value = nil
+		}
+		for i := range environment {
+			environment[i].Value = nil
+		}
+	}
+	env, runtimeEnv := serviceEnv(cfg.Env, envFile, environment)
 	return spec.Service{
 		Name:       svc.Name,
 		Root:       spec.ServiceRoot(svc.Name),

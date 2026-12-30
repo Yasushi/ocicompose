@@ -201,7 +201,43 @@ func (d *decoder) lookup(name string) (string, bool) {
 	return v, ok
 }
 
-// interpolate は、ノード n とその下のすべての値を展開する。p は n の位置である。
+// position は、interpolate がたどるノードの、compose ファイルの構造の中での位置である。
+// 値を捨てる environment を、キーの位置の文字列（サービス名が . を含みうる）に頼らずに見分けるために使う。
+type position int
+
+const (
+	// posOther は、次のどれでもない位置である。
+	posOther position = iota
+	// posRoot は、トップレベルのマップである。
+	posRoot
+	// posServices は、トップレベルの services の値である。
+	posServices
+	// posService は、services の下の 1 つのサービスの設定である。
+	posService
+	// posEnvironment は、サービスの environment の値である。
+	posEnvironment
+)
+
+// child は、位置 p のマップの、キー key の値の位置を返す。
+func (p position) child(key string) position {
+	switch {
+	case p == posRoot && key == "services":
+		return posServices
+	case p == posServices:
+		return posService
+	case p == posService && key == "environment":
+		return posEnvironment
+	}
+	return posOther
+}
+
+// visit は、interpolate がたどったノードと、その位置の組である。
+type visit struct {
+	node *yaml.Node
+	pos  position
+}
+
+// interpolate は、ノード n とその下のすべての値を展開する。p は n の位置、pos は構造の中での位置である。
 // Parse が、checkDuplicateKeys のあと、decoder の各関数が値を読む前に呼ぶ。
 // docker compose が、型の変換とスキーマの検証の前に展開するのと同じ順序である。
 //
@@ -215,36 +251,52 @@ func (d *decoder) lookup(name string) (string, bool) {
 // 展開した結果はノードの Value に書き戻し、タグは !!str のまま変えない。${X} が空文字列になっても null にはならない。
 // 展開する前の値が $ を含んでいたノードは d.interpolated に記録する。retries などの型の変換を、展開した値だけに行うためである。
 //
+// d.discardEnvValues なら、サービスの environment の値（posEnvironment）はたどらない。値を捨てるので、展開の結果もエラーも警告も要らないためである。
+// アンカーで共有したノードは、environment 以外の位置（x- で始まるキーの下など）からもたどれば、その位置で展開する。
+// マップとリストを、ノードと位置の組ごとに 1 回たどるのはこのためである。
+// 同じサービスの設定を services の下と x- のキーの下で共有した場合に、先に services の下でたどっても、x- のキーの下の environment を展開できる。
+// スカラーは位置によらず 1 回だけ展開する。2 回展開すると、展開した値に含まれる $ をさらに展開してしまうためである。
+//
 // 未定義の変数は空文字列にして、値のノードの位置で警告する。
 // ${VAR:?message} と閉じていない ${ などのエラーは、値のノードの位置の *Error にする。
-func (d *decoder) interpolate(n *yaml.Node, p string) error {
+func (d *decoder) interpolate(n *yaml.Node, p string, pos position) error {
+	if d.discardEnvValues && pos == posEnvironment {
+		return nil
+	}
 	if n.Kind == yaml.AliasNode {
 		if n.Alias == nil {
 			return nil
 		}
-		return d.interpolate(n.Alias, p)
+		return d.interpolate(n.Alias, p, pos)
 	}
-	if d.visited[n] {
+	key := visit{node: n, pos: pos}
+	if n.Kind == yaml.ScalarNode {
+		key.pos = posOther
+	}
+	if d.visited[key] {
 		return nil
 	}
-	d.visited[n] = true
+	d.visited[key] = true
 	switch n.Kind {
 	case yaml.MappingNode:
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			k, v := resolve(n.Content[i]), n.Content[i+1]
 			// マージキー（<<）で取り込むマップのキーは、このマップのキーになるので、位置は p のままにする。
 			// 文字列でないキー（[k]: v）は、expand がエラーにする位置でなければ読まれないので、位置は p のままにする。
-			cp := p
+			// 構造の中での位置も、マージキーでは pos のままにする。
+			cp, cpos := p, pos
 			if k.Kind == yaml.ScalarNode && k.Tag != tagMerge {
-				cp = joinKey(p, k.Value)
+				cp, cpos = joinKey(p, k.Value), pos.child(k.Value)
 			}
-			if err := d.interpolate(v, cp); err != nil {
+			if err := d.interpolate(v, cp, cpos); err != nil {
 				return err
 			}
 		}
 	case yaml.SequenceNode:
+		// posRoot、posServices、posService のリストは、マージキーの値（<<: [*a, *b]）である。
+		// その要素のマップのキーは、取り込む先のマップのキーになるので、位置は pos のままにする。
 		for i, c := range n.Content {
-			if err := d.interpolate(c, joinIndex(p, i)); err != nil {
+			if err := d.interpolate(c, joinIndex(p, i), pos); err != nil {
 				return err
 			}
 		}

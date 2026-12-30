@@ -288,6 +288,7 @@ docker CLI を呼ぶ部分は、0018 と同じく、単体テストでは docker
 - `GOOS=darwin` の `golangci-lint run ./cmd/...` と、darwin、freebsd、windows 向けの `go vet ./cmd/ocicompose`：成功した。
 - `make e2e`：成功した。そのあとに `StateDir` とホームディレクトリの置き換えを直したので、直したバイナリで `TestInfo` だけをやり直し、成功した。
 - `main`（0031 の完了後、`128aac1`）を取り込んだあと：`make vet`、`make test`、`make e2e`、`make lint`（結果は上と同じ）をやり直し、`make e2e` の全体が、`StateDir` とホームディレクトリの置き換えを直したコードで成功した。衝突したのは CODEBASE.md の、両方が書き足した箇所だけである。次のランタイムの判別の確認はやり直していない。
+- `main`（0027 の完了後、`49bba1e`）を取り込んだあと：`make vet`、`make test`、`make lint` をやり直し、結果は上と同じだった。E2E テストは、`make build` のあと、時間を縮めるために 3 つのグループに分けて同時に実行し、14 個すべてが成功した。衝突したのは CHANGELOG.md と docs/design.md の、両方が書き足した箇所だけである。
 - 判別の規則は、次のランタイムで実際に `ocicompose info` を実行して確かめた。
   - Docker Engine 29.10.2：`Docker Engine`
   - rootless の Docker Engine 29.10.2（`docker:29-dind-rootless` のコンテナの中のデーモン）：`Docker Engine (rootless)`
