@@ -36,6 +36,10 @@ const (
 	// BindSpecial は、通常のファイル、ディレクトリ、シンボリックリンクのどれでもないもの（ソケット、名前付きパイプ、デバイス、fs.ModeIrregular）である。
 	// イメージに複製できないので、焼き込まない。
 	BindSpecial
+	// BindWhiteout は、名前が .wh.（whiteoutPrefix）で始まる通常のファイル、ディレクトリ、シンボリックリンクである。
+	// レイヤーに書くと、下のレイヤーの項目を消す whiteout として解釈されるので、焼き込まない。
+	// 種類が BindSpecial に当たるものは、名前によらず BindSpecial にする。名前を変えても焼き込めないためである。
+	BindWhiteout
 )
 
 // BindEntry は、ディレクトリのソースの中の 1 項目である。
@@ -44,7 +48,7 @@ type BindEntry struct {
 	Path string
 	// Kind は項目の種類である。
 	Kind BindEntryKind
-	// Special は、Kind が BindSpecial のときの種類の名前（socket、named pipe、device、irregular file）である。
+	// Special は、Kind が BindSpecial のときの種類の名前（socket、named pipe、device、irregular file）である。それ以外では空である。
 	Special string
 }
 
@@ -62,10 +66,11 @@ type BindSource struct {
 	// Special は、ソースそのものが通常のファイルでもディレクトリでもない場合の種類の名前である。
 	// 空でなければ、その bind は焼き込まない。Entries と Skipped は空である。
 	Special string
-	// Entries は、ディレクトリのソースの中で焼き込む項目（通常のファイル、ディレクトリ、シンボリックリンク）である。
+	// Entries は、ディレクトリのソースの中で焼き込む項目（通常のファイル、ディレクトリ、シンボリックリンク）である。名前が .wh. で始まるものは含めない。
 	// ソースのディレクトリそのものは含めない。filepath.WalkDir の順（名前のバイト列の順の深さ優先）に並ぶ。
 	Entries []BindEntry
-	// Skipped は、ディレクトリのソースの中で焼き込まない項目（BindSpecial）である。走査の順に並ぶ。
+	// Skipped は、ディレクトリのソースの中で焼き込まない項目（BindSpecial と BindWhiteout）である。走査の順に並ぶ。
+	// BindWhiteout のディレクトリの下の項目は含めない。
 	Skipped []BindEntry
 	// Size は、焼き込む通常のファイルの大きさの合計である。ファイルのソースでは、そのファイルの大きさである。
 	Size int64
@@ -76,6 +81,8 @@ type BindSource struct {
 // ソースは os.Stat で調べ、シンボリックリンクならリンクの先を対象にする。bind mount もリンクの先を mount するためである。
 // ディレクトリなら、filepath.EvalSymlinks で解決したディレクトリを filepath.WalkDir でたどる。
 // WalkDir は中のシンボリックリンクをたどらず、名前のバイト列の順に並べるので、ホストによらず同じ順序になる。
+// 名前が .wh. で始まるディレクトリは、焼き込まない項目として 1 つだけ記録し、その下をたどらない。
+// ソースのパスそのものの名前は判定しない。レイヤーにはターゲットの名前で書くためである。
 //
 // os.Stat、filepath.EvalSymlinks、WalkDir がたどる途中のディレクトリの読み込みと項目の情報の取得の失敗は、そのままエラーとして返す。
 // 呼び出し側は、ソースのパスを compose.Load で確かめ終えているので、これらを compose ファイルの誤りではなくホストのファイルの状態による失敗として扱う。
@@ -114,23 +121,32 @@ func ScanBindSource(hostPath string) (*BindSource, error) {
 		}
 		e := BindEntry{Path: filepath.ToSlash(rel)}
 		t := d.Type()
+		// 種類の判定を名前の判定より先に行う。ソケットなどは名前を変えても焼き込めず、名前を変えるよう案内すると誤りになるためである。
+		if !t.IsRegular() && !t.IsDir() && t&fs.ModeSymlink == 0 {
+			e.Kind, e.Special = BindSpecial, specialKind(t)
+			src.Skipped = append(src.Skipped, e)
+			return nil
+		}
+		if strings.HasPrefix(d.Name(), whiteoutPrefix) {
+			e.Kind = BindWhiteout
+			src.Skipped = append(src.Skipped, e)
+			if t.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
 		switch {
 		case t.IsDir():
 			e.Kind = BindDir
 		case t&fs.ModeSymlink != 0:
 			e.Kind = BindSymlink
-		case t.IsRegular():
+		default:
 			info, err := d.Info()
 			if err != nil {
 				return err
 			}
 			e.Kind = BindRegular
 			src.Size += info.Size()
-		default:
-			e.Kind = BindSpecial
-			e.Special = specialKind(t)
-			src.Skipped = append(src.Skipped, e)
-			return nil
 		}
 		src.Entries = append(src.Entries, e)
 		return nil
@@ -248,6 +264,9 @@ func isUnder(p, d string) bool {
 //   - ターゲットがサービスの rootfs の / に解決される。
 //   - たどるシンボリックリンクが 40 個を超えた。
 //
+// 解決したターゲットの要素に .wh. で始まるものがある場合も、エラーにする。
+// Docker では mount できるが、レイヤーに書くと whiteout として解釈され、イメージの無関係の項目が消えるためである。
+//
 // レイヤーには、bind が置いた項目と、ターゲットの祖先のうちイメージにも先の bind にもないディレクトリ（0755、所有者 0:0）を書く。
 // イメージにある祖先のディレクトリは書かない。書くと、イメージのディレクトリのパーミッションと所有者を変えてしまうためである。
 // ディレクトリのソースのターゲットの直後には opaque whiteout を置く。ファイルのソースには置かない。
@@ -349,6 +368,13 @@ func (f *bakeFS) place(b Bake) (string, error) {
 	desc := b.Target
 	if resolved != b.Target {
 		desc += " (resolved to " + resolved + ")"
+	}
+	// compose ファイルに書いたターゲットは internal/compose が検査済みだが、イメージか先の bind のシンボリックリンクをたどった先に、
+	// .wh. で始まる名前が現れることがある。
+	for _, name := range strings.Split(resolved, "/") {
+		if strings.HasPrefix(name, whiteoutPrefix) {
+			return "", fmt.Errorf("cannot bake %s into %s: %q is reserved for whiteouts in image layers", src.HostPath, desc, name)
+		}
 	}
 	// comesFrom は、衝突の相手が先に処理した bind の項目なら、その bind のソースを示す文を返す。
 	comesFrom := func(n fsNode) string {

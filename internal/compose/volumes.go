@@ -75,6 +75,10 @@ var startupMountDirs = []string{"/proc", "/dev", "/sys"}
 // startupRewrittenFiles は、init がサービスの rootfs に起動時に作り直すファイルである（internal/supervisor の prepareRootfs）。
 var startupRewrittenFiles = []string{"/etc/hosts", "/etc/resolv.conf"}
 
+// whiteoutPrefix は、イメージのレイヤーで、下のレイヤーの項目を消す whiteout の名前の接頭辞である（OCI image-spec の「Whiteouts」）。
+// internal/image の whiteoutPrefix と同じ値である。OCI image-spec が決めた変わらない値なので、共有のパッケージを作らずに両方に書く。
+const whiteoutPrefix = ".wh."
+
 // bakeIgnoredWarning は、焼き込みで :ro と read_only を無視する警告の後半である。
 const bakeIgnoredWarning = " is ignored when baking; the baked files are writable in the container and changes are not written back to the host"
 
@@ -119,7 +123,7 @@ func (v *volumeElem) key() string {
 // 捨てる要素については、未対応のキーの警告を含めて警告を出さない。docker compose は警告せずに捨てるので、捨てる要素の書き方を利用者に直させる理由がないためである。
 // 2 回読むのは、アンカーで共有したノードの変数の記法の警告が、捨てる要素に吸われないようにするためでもある。
 //
-// 焼き込みに固有の検査（ターゲットが絶対パスである、/ ではない、ソースが Windows のパスではない）は、
+// 焼き込みに固有の検査（ターゲットが絶対パスである、/ ではない、ソースが Windows のパスではない、ターゲットに .wh. で始まる名前がない）は、
 // d.bakeBinds のときに、残す bind についてだけ行う。焼き込まない要素をこれらの理由でエラーにしないためである。
 func (d *decoder) volumes(n *yaml.Node, p string) ([]Bind, error) {
 	items, err := d.sequence(n, p)
@@ -328,6 +332,7 @@ func (d *decoder) bindOptions(n *yaml.Node, p string) error {
 //   - ターゲットが、init が起動時に mount する /proc、/dev、/sys か、その下にある。
 //   - ターゲットが、init が起動時に作り直す /etc/hosts か /etc/resolv.conf である。
 //
+// 無視しない bind のターゲットの要素に .wh. で始まるものがあれば、エラーにする。
 // 判定は、compose ファイルに書いたターゲットを path.Clean したもので行う。イメージの中でシンボリックリンクを解決した結果では判定しない。
 // 焼き込む bind の :ro と read_only: true、短い書式の未知の指定は警告する。無視する bind については、これらを警告しない。
 // bind ごと無視することをすでに警告しており、指定が効かないことを重ねて知らせる必要がないためである。
@@ -377,6 +382,13 @@ func (d *decoder) classifyVolume(v *volumeElem) (*Bind, error) {
 	if slices.Contains(startupRewrittenFiles, target) {
 		d.warnf(v.node, v.p, "bind target %q is rewritten by ocicompose at startup, so the bind is ignored", target)
 		return nil, nil
+	}
+	// 無視する bind を、焼き込めないという理由でエラーにしないように、上の判定のあとで確かめる。
+	for _, name := range strings.Split(target, "/") {
+		if strings.HasPrefix(name, whiteoutPrefix) {
+			return nil, d.errorf(targetAt, targetPath,
+				"bind target must not contain a name starting with %q, which is reserved for whiteouts in image layers: %q", whiteoutPrefix, target)
+		}
 	}
 
 	for _, o := range v.options {

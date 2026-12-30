@@ -165,6 +165,55 @@ func TestScanBindSource(t *testing.T) {
 	})
 }
 
+// TestScanBindSourceWhiteoutNames は、名前が .wh. で始まる項目を、焼き込まない項目として分けることを確かめる。
+// この名前の項目をレイヤーに書くと、下のレイヤーの項目を消す whiteout として解釈されるためである。
+func TestScanBindSourceWhiteoutNames(t *testing.T) {
+	// ソースのパスそのものも .wh. で始まる名前にする。レイヤーにはターゲットの名前で書くので、ソースの名前では判定しない。
+	src := filepath.Join(t.TempDir(), ".wh.src")
+	hostFile(t, filepath.Join(src, ".wh."), "1", 0o644)
+	hostFile(t, filepath.Join(src, ".wh.dir", "in"), "22", 0o644)
+	hostFile(t, filepath.Join(src, ".wh.foo"), "333", 0o644)
+	hostLink(t, "foo", filepath.Join(src, ".wh.ln"))
+	if err := syscall.Mkfifo(filepath.Join(src, ".wh.pipe"), 0o600); err != nil {
+		t.Fatalf("名前付きパイプを作れなかった: %v", err)
+	}
+	// 名前の途中に .wh. を含むだけのものは、whiteout ではないので焼き込む。
+	hostFile(t, filepath.Join(src, "a.wh.b"), "4444", 0o644)
+	hostFile(t, filepath.Join(src, "foo"), "55555", 0o644)
+	// 最上位だけでなく、下の階層にある項目も分ける。
+	hostFile(t, filepath.Join(src, "sub", ".wh.x"), "666666", 0o644)
+
+	t.Run("ディレクトリ", func(t *testing.T) {
+		s := scanSource(t, src)
+		wantEntries := []BindEntry{{Path: "a.wh.b", Kind: BindRegular}, {Path: "foo", Kind: BindRegular}, {Path: "sub", Kind: BindDir}}
+		if !reflect.DeepEqual(s.Entries, wantEntries) {
+			t.Errorf("焼き込む項目が期待と異なる:\n got: %v\nwant: %v", s.Entries, wantEntries)
+		}
+		// .wh.dir の下の in は、どちらにも入らない。
+		// 名前付きパイプは名前を変えても焼き込めないので、名前ではなく種類を理由にする。
+		wantSkipped := []BindEntry{
+			{Path: ".wh.", Kind: BindWhiteout}, {Path: ".wh.dir", Kind: BindWhiteout}, {Path: ".wh.foo", Kind: BindWhiteout},
+			{Path: ".wh.ln", Kind: BindWhiteout}, {Path: ".wh.pipe", Kind: BindSpecial, Special: "named pipe"},
+			{Path: "sub/.wh.x", Kind: BindWhiteout},
+		}
+		if !reflect.DeepEqual(s.Skipped, wantSkipped) {
+			t.Errorf("焼き込まない項目が期待と異なる:\n got: %v\nwant: %v", s.Skipped, wantSkipped)
+		}
+		// 大きさの合計は、焼き込む a.wh.b と foo だけを数える。
+		if s.Size != 9 {
+			t.Errorf("大きさの合計が %d、期待値は 9", s.Size)
+		}
+	})
+
+	// ファイルのソースも、ソースの名前では判定しない。
+	t.Run("ファイル", func(t *testing.T) {
+		s := scanSource(t, filepath.Join(src, ".wh.foo"))
+		if s.Dir || s.Special != "" || s.Size != 3 || s.Skipped != nil {
+			t.Errorf("ソースの判定が期待と異なる: Dir=%v Special=%q Size=%d Skipped=%v", s.Dir, s.Special, s.Size, s.Skipped)
+		}
+	})
+}
+
 // TestBakeLayerDirectory は、ディレクトリのソースを焼き込んだレイヤーの項目の並びと属性を確かめる。
 func TestBakeLayerDirectory(t *testing.T) {
 	src := t.TempDir()
@@ -335,17 +384,22 @@ func TestBakeLayerOverlap(t *testing.T) {
 	})
 }
 
-// TestBakeLayerConflicts は、Docker では起動時に mount が失敗する組み合わせをエラーにすることと、そのメッセージを確かめる。
+// TestBakeLayerConflicts は、Docker では起動時に mount が失敗する組み合わせと、レイヤーで表せない名前に解決されるターゲットを
+// エラーにすることと、そのメッセージを確かめる。
 // / に解決される場合とリンクの循環では、(resolved to ...) を付けない。
 func TestBakeLayerConflicts(t *testing.T) {
 	srcDir := t.TempDir()
 	hostFile(t, filepath.Join(srcDir, "f"), "f", 0o644)
 	srcFile := filepath.Join(t.TempDir(), "file")
 	hostFile(t, srcFile, "file", 0o644)
+	// linkDir は、.wh. で始まる名前を指すシンボリックリンクを持つソースである。リンクそのものの名前は .wh. で始まらないので焼き込める。
+	linkDir := t.TempDir()
+	hostLink(t, "/.wh.etc", filepath.Join(linkDir, "l"))
 	image := []item{
 		dir("etc/"), file("etc/passwd", "root"),
 		dir("var/"), symlink("var/run", "/run"), dir("run/"), file("run/x", "x"),
 		symlink("root", "/"), symlink("loop", "/loop"), symlink("l", "/a"),
+		symlink("wh", "/.wh.etc"),
 	}
 	tests := []struct {
 		name  string
@@ -373,6 +427,14 @@ func TestBakeLayerConflicts(t *testing.T) {
 			{Target: "/a/b", Source: scanSource(t, srcDir)},
 			{Target: "/l/b", Source: scanSource(t, srcFile)},
 		}, want: "cannot bake file " + srcFile + " into /l/b (resolved to /a/b): the target is a directory; it comes from bind source " + srcDir},
+		// 検査しなければ、/.wh.etc が whiteout として解釈され、イメージの /etc が消える。
+		{name: "イメージのリンクが .wh. で始まる名前を指す", binds: []Bake{{Target: "/wh", Source: scanSource(t, srcFile)}},
+			want: "cannot bake " + srcFile + ` into /wh (resolved to /.wh.etc): ".wh.etc" is reserved for whiteouts in image layers`},
+		// 途中の要素が .wh. で始まる場合も、その祖先のディレクトリを作る前に止める。
+		{name: "先の bind のリンクが .wh. で始まる名前を指す", binds: []Bake{
+			{Target: "/d", Source: scanSource(t, linkDir)},
+			{Target: "/d/l/x", Source: scanSource(t, srcFile)},
+		}, want: "cannot bake " + srcFile + ` into /d/l/x (resolved to /.wh.etc/x): ".wh.etc" is reserved for whiteouts in image layers`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
