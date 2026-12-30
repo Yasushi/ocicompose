@@ -50,6 +50,7 @@ type Project struct {
 	Warnings []Warning
 	// InterpolatedVars は、変数展開に使い、定義されていた変数の名前である。重複を除いて昇順に並ぶ。
 	// compose ファイルの値と env_file の値の展開に使った名前を含む。未定義だった変数と、.env や --env-file のファイルの中の展開に使った変数は含まない。
+	// DiscardEnvValues で展開しなかった値だけに現れた変数も含まない。
 	// 展開しなかった場合と、展開に使った変数がない場合は nil である。build がビルドのログに出す。
 	InterpolatedVars []string
 }
@@ -83,7 +84,7 @@ type Service struct {
 	// EnvFileVars は、Load が EnvFiles のファイルから読んだ変数である。
 	// EnvFiles の順に、各ファイルの中では定義の順に並ぶ。同じ名前の変数があっても 1 つにまとめない。
 	// 変数展開が「先に読んだ変数」を探すのに、読んだ順の並びが要るためである。
-	// LoadOptions.Interpolate が true なら、展開の対象の値は展開済みである（EnvFileVar.Expand のコメントを参照）。
+	// LoadOptions.Interpolate が true で DiscardEnvValues が false なら、展開の対象の値は展開済みである（EnvFileVar.Expand のコメントを参照）。
 	// Parse はファイルを読まないので、Parse の結果では nil である。
 	EnvFileVars []EnvFileVar
 	// User は user の値である。空文字列は書かなかったことを表す。
@@ -173,8 +174,7 @@ var (
 // そのため、先頭を英数字に限り、2 文字目以降も英数字、_、.、- に限る。
 var serviceNamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
 
-// LoadOptions は Load のオプションである。ゼロ値は、変数を展開せず、bind を焼き込まないことを表す。
-// 0027（DiscardEnvValues）は、この構造体にフィールドを加える。
+// LoadOptions は Load のオプションである。ゼロ値は、変数を展開せず、bind を焼き込まず、環境変数の値を捨てないことを表す。
 type LoadOptions struct {
 	// Interpolate は、変数を展開するかどうかである（build の --interpolate）。
 	Interpolate bool
@@ -189,10 +189,15 @@ type LoadOptions struct {
 	// BakeBinds は、ホストのファイルやディレクトリを bind する volumes を焼き込むかどうかである（build の --bake-binds）。
 	// Parse に渡し、true なら Load が各 Bind のソースのパスを解決する。
 	BakeBinds bool
+	// DiscardEnvValues は、呼び出し側が environment と env_file の値を捨てるかどうかである（build の --no-bake-env）。
+	// true でも、Project の Environment と EnvFileVars には書かれた値を入れる。値を捨てるのは build である。
+	// true なら、結果に影響しない値を展開せず、変数の記法も警告しない。
+	// environment の扱いは ParseOptions.DiscardEnvValues のコメントを参照。env_file の値は、どれも展開も警告もしない。
+	DiscardEnvValues bool
 }
 
 // ParseOptions は Parse のオプションである。
-// ゼロ値は、変数を展開しないこと（変数の記法を含む値を警告すること）と、bind を焼き込まないことを表す。
+// ゼロ値は、変数を展開しないこと（変数の記法を含む値を警告すること）、bind を焼き込まないこと、環境変数の値を捨てないことを表す。
 type ParseOptions struct {
 	// Vars は、compose ファイルの値の展開に使う変数である。
 	Vars Variables
@@ -200,6 +205,11 @@ type ParseOptions struct {
 	// true なら、焼き込む bind を Service.Binds に入れ、焼き込みに固有の検査と警告を行う。
 	// false なら、bind を警告して無視する（volumes のコメントを参照）。
 	BakeBinds bool
+	// DiscardEnvValues は、呼び出し側が environment の値を捨てるかどうかである。
+	// true なら、サービスの environment の値を展開せず、値の中の変数の記法を警告しない。${VAR:?message} のエラーも出さない。
+	// リスト形式の要素の名前の部分に変数を書いた場合は、展開しないと名前が docker compose と一致しないので、
+	// Vars.Interpolate が true ならエラーにし、false なら警告する（environment のコメントを参照）。
+	DiscardEnvValues bool
 }
 
 // Load は、path にある compose ファイルを読んで解析し、各サービスの env_file のファイルを読む。
@@ -207,6 +217,7 @@ type ParseOptions struct {
 //
 // opts.Interpolate が true なら、先に loadProjectEnv でプロジェクトの環境（シェルの環境変数と、.env か --env-file のファイル）を作り、
 // その探索関数を Parse に渡して compose ファイルの値を展開する。env_file の値も、loadEnvFiles が読んだあとに展開する。
+// opts.DiscardEnvValues なら、environment と env_file の値は展開しない。
 //
 // env_file のファイルは、Parse が成功したあとに、サービス名の昇順、各サービスの中では宣言の順に読み、Service.EnvFileVars に入れる。
 // 相対パスは filepath.Dir(path) を起点に解決し、絶対パスはそのまま使う。
@@ -228,7 +239,7 @@ func Load(path string, opts LoadOptions) (*Project, error) {
 	}
 	var penv *projectEnv
 	var envWarnings []Warning
-	popts := ParseOptions{BakeBinds: opts.BakeBinds}
+	popts := ParseOptions{BakeBinds: opts.BakeBinds, DiscardEnvValues: opts.DiscardEnvValues}
 	if opts.Interpolate {
 		if penv, envWarnings, err = loadProjectEnv(path, opts); err != nil {
 			return nil, err
@@ -242,7 +253,7 @@ func Load(path string, opts LoadOptions) (*Project, error) {
 	if len(envWarnings) > 0 {
 		p.Warnings = append(envWarnings, p.Warnings...)
 	}
-	if err := loadEnvFiles(p, path, penv); err != nil {
+	if err := loadEnvFiles(p, path, penv, opts.DiscardEnvValues); err != nil {
 		return nil, err
 	}
 	if err := resolveBindSources(p, path, opts.Interpolate); err != nil {
@@ -259,10 +270,12 @@ func Load(path string, opts LoadOptions) (*Project, error) {
 // .env と --env-file のファイルも読まず、opts.Vars の探索関数で変数を探す。
 //
 // opts.Vars.Interpolate が true なら、decoder が値を読む前に、interpolate でファイル全体の値を展開する。
+// opts.DiscardEnvValues なら、サービスの environment だけは展開しない。
 // false なら展開せず、decoder が読む値に変数の記法があれば checkSyntax で警告する。
 func Parse(data []byte, filename string, opts ParseOptions) (*Project, error) {
 	d := newDecoder(filename, opts.Vars)
 	d.bakeBinds = opts.BakeBinds
+	d.discardEnvValues = opts.DiscardEnvValues
 	root, err := d.loadDocument(data)
 	if err != nil {
 		return nil, err
@@ -274,7 +287,7 @@ func Parse(data []byte, filename string, opts ParseOptions) (*Project, error) {
 		return nil, err
 	}
 	if opts.Vars.Interpolate {
-		if err = d.interpolate(root, ""); err != nil {
+		if err = d.interpolate(root, "", posRoot); err != nil {
 			return nil, err
 		}
 	}
@@ -457,6 +470,9 @@ func (d *decoder) workingDir(n *yaml.Node, p string) (string, error) {
 //   - 名前が空である（- =v）。
 //   - 名前に = を含む（マップの "C=D": v）。
 //   - 同じ名前を 2 回書いた。マップでの重複は checkDuplicateKeys がエラーにするので、リストでも同じ扱いにする。
+//
+// d.discardEnvValues なら、値は呼び出し側が捨てるので、値の中の変数の記法を警告しない。
+// リストの要素の名前の部分に書いた変数だけを、checkEnvName で確かめる。
 func (d *decoder) environment(n *yaml.Node, p string) ([]EnvVar, error) {
 	if isNull(n) {
 		return nil, nil
@@ -490,9 +506,17 @@ func (d *decoder) environment(n *yaml.Node, p string) ([]EnvVar, error) {
 		}
 		for i, c := range items {
 			ip := joinIndex(p, i)
-			s, err := d.requiredString(c, ip)
+			s, ok, err := d.environmentString(c, ip)
 			if err != nil {
 				return nil, err
+			}
+			if !ok {
+				return nil, d.errorf(c, ip, "must be a string")
+			}
+			if d.discardEnvValues {
+				if err := d.checkEnvName(c, ip); err != nil {
+					return nil, err
+				}
 			}
 			v := EnvVar{Name: s}
 			if name, value, found := strings.Cut(s, "="); found {
@@ -509,7 +533,7 @@ func (d *decoder) environment(n *yaml.Node, p string) ([]EnvVar, error) {
 		}
 		for _, e := range es {
 			kp := joinKey(p, e.key)
-			value, ok, err := d.optionalString(e.value, kp)
+			value, ok, err := d.environmentString(e.value, kp)
 			if err != nil {
 				return nil, err
 			}
@@ -525,6 +549,39 @@ func (d *decoder) environment(n *yaml.Node, p string) ([]EnvVar, error) {
 		return nil, d.errorf(n, p, "must be a sequence or a mapping")
 	}
 	return vars, nil
+}
+
+// environmentString は、environment の値かリストの要素 n を optionalString と同じく文字列として読む。
+// d.discardEnvValues なら、値の中の変数の記法が結果に影響しないので、警告しない。
+func (d *decoder) environmentString(n *yaml.Node, p string) (string, bool, error) {
+	if d.discardEnvValues {
+		return d.scalarString(n, p)
+	}
+	return d.optionalString(n, p)
+}
+
+// checkEnvName は、environment の値を捨てるときに、リストの要素 n の名前の部分（最初の = より前、= がなければ要素の全体）に書いた変数を確かめる。
+// p は n の位置である。
+//
+// docker compose は、要素を展開してから名前と値に分けるので（- ${P}_HOST=x は DB_HOST になりうる）、展開しないと名前が一致しない。
+//   - 展開するとき（d.vars.Interpolate が true）は、名前の部分が $ を含めばエラーにする。
+//     ただし、ほかの位置と共有していて interpolate が展開した要素は、名前も展開済みなので、そのまま受け付ける。
+//   - 展開しないときは、名前の部分から始まる変数の記法を、checkSyntax と同じ形で警告する。
+//     = をまたぐ記法（${P:-a=b}）も、名前の部分に含まれるので警告する。共有した要素の警告は、checkSyntax と合わせて 1 回だけにする。
+func (d *decoder) checkEnvName(n *yaml.Node, p string) error {
+	r := resolve(n)
+	name, _, _ := strings.Cut(r.Value, "=")
+	if d.vars.Interpolate {
+		if !d.interpolated[r] && strings.Contains(name, "$") {
+			return d.errorf(n, p, `variable name %q contains "$", but environment is not interpolated with --no-bake-env`, name)
+		}
+		return nil
+	}
+	// firstSyntax は値の先頭に最も近い記法を返すので、それが名前の部分から始まらなければ、名前の部分に記法はない。
+	if s := firstSyntax(r.Value); s != "" && strings.Index(r.Value, s) < len(name) {
+		d.checkSyntax(n, p)
+	}
+	return nil
 }
 
 // dependency は、depends_on に書いた 1 つの依存である。

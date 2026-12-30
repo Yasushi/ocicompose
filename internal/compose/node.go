@@ -119,8 +119,9 @@ type decoder struct {
 	warnings []Warning
 	// vars は、変数展開に使う変数である（ParseOptions.Vars）。
 	vars Variables
-	// visited は、interpolate がたどったノードである。アンカーで共有したノードを 1 回だけ展開するために使う。
-	visited map[*yaml.Node]bool
+	// visited は、interpolate がたどったノードと、その構造上の位置の組である。アンカーで共有したノードを 1 回だけたどるために使う。
+	// 位置を含める理由は interpolate のコメントを参照。
+	visited map[visit]bool
 	// interpolated は、interpolate が展開したノードのうち、展開する前の値が $ を含んでいたものである。
 	// retries などを、展開した値に限って文字列から変換するために使う。
 	interpolated map[*yaml.Node]bool
@@ -133,6 +134,8 @@ type decoder struct {
 	used map[string]bool
 	// bakeBinds は、bind を焼き込むかどうかである（ParseOptions.BakeBinds）。
 	bakeBinds bool
+	// discardEnvValues は、environment の値を呼び出し側が捨てるかどうかである（ParseOptions.DiscardEnvValues）。
+	discardEnvValues bool
 }
 
 // newDecoder は、ファイル名 file の compose ファイルを、変数 vars で解析する decoder を作る。
@@ -142,7 +145,7 @@ func newDecoder(file string, vars Variables) *decoder {
 		expanded:      map[*yaml.Node][]entry{},
 		expanding:     map[*yaml.Node]bool{},
 		vars:          vars,
-		visited:       map[*yaml.Node]bool{},
+		visited:       map[visit]bool{},
 		interpolated:  map[*yaml.Node]bool{},
 		syntaxChecked: map[*yaml.Node]bool{},
 		used:          map[string]bool{},
@@ -432,6 +435,15 @@ func (d *decoder) stringSequence(n *yaml.Node, path string) ([]string, error) {
 // 数値として読んでから文字列に戻すと、8 進数として読んだ 010 が "8" になるように、書いた値と変わることがあるためである。
 // --interpolate なしなら、checkSyntax で変数の記法を警告する。
 func (d *decoder) optionalString(n *yaml.Node, path string) (s string, ok bool, err error) {
+	s, ok, err = d.scalarString(n, path)
+	if ok {
+		d.checkSyntax(n, path)
+	}
+	return s, ok, err
+}
+
+// scalarString は、optionalString と同じ規則で n を文字列として読む。変数の記法は確かめない。
+func (d *decoder) scalarString(n *yaml.Node, path string) (s string, ok bool, err error) {
 	if isNull(n) {
 		return "", false, nil
 	}
@@ -439,7 +451,6 @@ func (d *decoder) optionalString(n *yaml.Node, path string) (s string, ok bool, 
 	if r.Kind != yaml.ScalarNode {
 		return "", false, d.errorf(n, path, "must be a string")
 	}
-	d.checkSyntax(n, path)
 	return r.Value, true, nil
 }
 

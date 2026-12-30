@@ -97,11 +97,13 @@ type Service struct {
 	// nil は空の配列 [] として書き出し、読み込むと空のスライスになる。
 	Argv []string `json:"argv"`
 	// Env は KEY=VALUE の形の環境変数である。
-	// イメージの ENV に compose の environment を重ねた結果を入れる。
+	// イメージの ENV に compose の env_file と environment を重ねた結果を入れる。
+	// build に --no-bake-env を付けた場合は、compose の値を重ねず、イメージの ENV だけを入れる。
 	// nil は空の配列 [] として書き出し、読み込むと空のスライスになる。
 	// 値なしの変数（RuntimeEnv）は含めない。イメージの ENV に同じ名前の変数があれば、その値が残る。
 	Env []string `json:"env"`
 	// RuntimeEnv は、compose に値なしで書いた変数の名前である。
+	// build に --no-bake-env を付けた場合は、env_file と environment に書いたすべての変数の名前である。
 	// init は、起動時のコンテナの環境変数のうち、ここに名前がある変数をサービスの環境変数に加える（docs/design.md の「起動時の環境変数」）。
 	// 名前は、build が env_file と environment を合成したときに最初に現れた順に並べる。
 	// 空なら書き出さない。

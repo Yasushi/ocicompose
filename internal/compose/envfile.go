@@ -53,13 +53,15 @@ type EnvFileVar struct {
 	Name string
 	// Value は変数の値である。引用符を外し、二重引用符の中のエスケープを処理した値である。
 	// 二重引用符の値の \$ は、展開で $ になるように $$ にしてある。
-	// LoadOptions.Interpolate が true なら、展開の対象の値は展開済みである。false なら展開していない。
+	// LoadOptions.Interpolate が true なら、展開の対象の値は展開済みである。
+	// false の場合と、LoadOptions.DiscardEnvValues が true の場合は展開していない。
 	// nil は、= も : も含まない行（値なしの変数）を表す。KEY= と書いた行の空文字列とは区別する。
 	// 値なしの変数は、--interpolate の有無によらず展開せず、起動時のコンテナの環境変数から値を取る（0015）。
 	Value *string
 	// Expand は、値がまだ展開されておらず、展開の対象かどうかである。
 	// .env の書式の引用符なしの値と二重引用符の値は true、一重引用符の値と raw の書式の値は false である。
-	// 値なしの変数では false である。LoadOptions.Interpolate が true なら、Load が展開したあとに false にする。
+	// 値なしの変数では false である。LoadOptions.Interpolate が true なら、Load が展開したあとに false にする
+	// （LoadOptions.DiscardEnvValues が true なら展開しないので、true のままである）。
 	// build は、Value をそのまま使う。
 	Expand bool
 	// File は、変数を読んだファイルの解決したパスである。
@@ -192,8 +194,10 @@ func (d *decoder) envFileEntry(n *yaml.Node, p string) (EnvFile, error) {
 //
 // penv が nil でなければ（--interpolate）、展開の対象の値を expandEnvFileVars で展開する。
 // nil なら展開せず、展開の対象の値が変数の記法を含めば警告する。
+// discard が true（--no-bake-env）なら、penv によらず、値を展開せず警告もしない。変数の値は build が捨てるためである。
+// ファイルは変数名を得るために読むので、ファイルがない場合や中身の誤りの扱いは変わらない。
 // 警告は p.Warnings の末尾に加え、展開に使った変数の名前は p.InterpolatedVars に加える。
-func loadEnvFiles(p *Project, composePath string, penv *projectEnv) error {
+func loadEnvFiles(p *Project, composePath string, penv *projectEnv, discard bool) error {
 	base := filepath.Dir(composePath)
 	used := map[string]bool{}
 	for _, name := range p.InterpolatedVars {
@@ -214,6 +218,10 @@ func loadEnvFiles(p *Project, composePath string, penv *projectEnv) error {
 			vars, err := readEnvFile(decl, base, composePath)
 			if err != nil {
 				return err
+			}
+			if discard {
+				s.EnvFileVars = append(s.EnvFileVars, vars...)
+				continue
 			}
 			for j := range vars {
 				v := &vars[j]

@@ -2,11 +2,11 @@
 
 - Priority: Low
 - Created: 2026-11-30
-- Completed: {YYYY-MM-DD}
+- Completed: 2026-12-30
 - Model: Opus 5.5
 - Branch: feature/add-no-bake-env
 - Polished: 2026-12-20
-- Refreshed: 2026-12-29
+- Refreshed: 2026-12-30
 
 ## 前提となる issue
 
@@ -37,8 +37,8 @@ compose.yml で変数を値なしに書けば、同じことを変数ごとに�
 
 build の引数（`cmd/ocicompose/build.go`）：
 
-- `parseBuildArgs` は `-f`、`-t`、`--load`、`-o`、`--platform`、`--interpolate`、`--env-file`、`--bake-binds`、`--strict` を受け付け、結果を `buildOptions` に入れる。真偽値のオプションは `fs.Bool` で定義している。
-- `buildUsage` の書式の行は `ocicompose build [-f compose.yml] -t <tag> (--load | -o <file.tar>) [--platform linux/<arch>] [--interpolate] [--env-file <path>]... [--bake-binds] [--strict]` である。
+- `parseBuildArgs` は `-f`、`-t`、`--load`、`-o`、`--platform`、`--pull`、`--interpolate`、`--env-file`、`--bake-binds`、`--strict` を受け付け、結果を `buildOptions` に入れる。真偽値のオプションは `fs.Bool` で定義している。
+- `buildUsage` の書式の行は `ocicompose build [-f compose.yml] -t <tag> (--load | -o <file.tar>) [--platform linux/<arch>] [--pull missing|always|never] [--interpolate] [--env-file <path>]... [--bake-binds] [--strict]` である。
 - `build` は `compose.Load(opts.file, loadOpts)` を呼び、`scanBinds` で bind のソースを走査し（0017）、`reportWarnings` で警告を書いてから、イメージを取得する。取得したあとに `servicesOf(ctx, project, images, bakes, workDir, log)` で起動設定を作り、`reportRuntimeEnv(s.Services, log)` を呼ぶ。
 
 サービスの環境変数（`cmd/ocicompose/service.go`）：
@@ -76,7 +76,7 @@ compose の解析（`internal/compose/`）：
 
 - docs/design.md の「ホスト用 CLI」の書式は `... [--bake-binds] [--strict]` で、`--no-bake-env` はない。
 - docs/design.md の「起動時の環境変数」は、値なしの変数を 3 つの書き方で定め、`--interpolate` による変数展開とは互いに独立していると書いている。
-- `e2e/testdata/` には、ディレクトリごとに `compose.yml` を 1 つ置いている（`bake-binds/`、`fallback/`、`runtime-env/`、`stop/`、`stop-kill/`、`unhealthy/`）。`env_file` のファイルを置いたディレクトリはない。
+- `e2e/testdata/` には、ディレクトリごとに `compose.yml` を 1 つ置いている（`bake-binds/`、`fallback/`、`pull/`、`runner-user/`、`runner-user-privileged/`、`runtime-env/`、`stop/`、`stop-kill/`、`unhealthy/`）。`env_file` のファイルを置いたディレクトリはない。
 - `e2e/e2e_test.go` の `buildImage(t, composeFile, name)` は、`build -f <composeFile> -t <tag> --load` だけを実行する。ほかのオプションは、0017 が加えた `buildImageWithLog(t, composeFile, name, extraArgs...)` で渡せる。
 
 ## 設計方針
@@ -84,7 +84,7 @@ compose の解析（`internal/compose/`）：
 ### `--no-bake-env` の名前と書式
 
 - `build` に `--no-bake-env`（真偽値）を加える。既定では付けない。`buildOptions` に `noBakeEnv bool` を加える。
-- `buildUsage` の書式の行は `ocicompose build [-f compose.yml] -t <tag> (--load | -o <file.tar>) [--platform linux/<arch>] [--interpolate] [--env-file <path>]... [--bake-binds] [--no-bake-env] [--strict]` にする。説明の行は `--no-bake-env         do not bake the values of environment and env_file; take them from the container at startup` とし、`--strict` の行の前に置く。
+- `buildUsage` の書式の行は `ocicompose build [-f compose.yml] -t <tag> (--load | -o <file.tar>) [--platform linux/<arch>] [--pull missing|always|never] [--interpolate] [--env-file <path>]... [--bake-binds] [--no-bake-env] [--strict]` にする。説明の行は `--no-bake-env         do not bake the values of environment and env_file; take them from the container at startup` とし、`--strict` の行の前に置く。
 - docs/design.md の書式は `... [--bake-binds] [--no-bake-env] [--strict]` にする。`--bake-binds` と同じく、イメージに何を残すかをビルドのたびに明示させるため、`x-ocicompose` の設定にはしない。
 - オプション名は、`--bake-binds`（ホストのファイルを焼き込む）と対になる名前にした。
 
@@ -146,7 +146,7 @@ compose の解析（`internal/compose/`）：
   - runner イメージの `ENV` にある変数と、`PATH`、`HOSTNAME`、`HOME`（tty を割り当てた場合は `TERM` も）は、`-e` で渡さなくても起動時に定義されているので、その値がサービスに渡ること。値は、runner イメージの `ENV` になければ Docker と runc が加える値であること。
   - `required: false` で存在しなかった `env_file` の変数は、起動時に渡してもサービスに渡らないこと。
 - `spec.Service` の `Env` と `RuntimeEnv` のコメントに、`--no-bake-env` を付けた場合を加える。`serviceSpec` のコメントに、`noBakeEnv` の扱いを書く。
-- CODEBASE.md の `e2e/` の説明の `e2e/testdata/` の一覧に、`--no-bake-env`（`no-bake-env/`）を加える。CODEBASE.md の `cmd/ocicompose/` の説明は、未実装のオプションを挙げる括弧書きなので、変えない。
+- CODEBASE.md の `e2e/` の説明の `e2e/testdata/` の一覧に、`--no-bake-env`（`no-bake-env/`）を加える。CODEBASE.md の `cmd/ocicompose/` の説明は、オプションを挙げていないので、変えない。
 
 ## スコープ外
 
@@ -195,3 +195,36 @@ compose の解析（`internal/compose/`）：
 - CHANGELOG.md の `## develop` の `ADD` に、次の趣旨のエントリを記載している。「`build` に `--no-bake-env` を加えた。`environment` と `env_file` のすべての変数を値なしとして扱い、値を統合イメージに焼き込まずに、起動時のコンテナの環境変数から取る。サービスのイメージの `ENV` は焼き込む。」
 
 ## 解決方法
+
+`build` に `--no-bake-env` を加えた。
+0016 が先に完了しているので、「`--interpolate` との組み合わせ」もこの issue で実装した。
+
+- 引数：`cmd/ocicompose/build.go` の `buildOptions` に `noBakeEnv` を加え、`compose.LoadOptions.DiscardEnvValues` と `servicesOf` に渡す。
+- 値を捨てる処理：`cmd/ocicompose/service.go` の `serviceSpec` が、`EnvFileVars` と `Environment` の写しの値をすべて nil にしてから `serviceEnv` に渡す。`serviceEnv` は変えていない。
+- `environment` の展開：`internal/compose/interpolate.go` の `interpolate` に、構造の中での位置（`position`）を渡し、サービスの `environment` をたどらないようにした。マージキーで取り込んだ `environment` も同じ扱いになる。
+- `environment` の名前の部分：`internal/compose/compose.go` の `checkEnvName` が、リスト形式の要素の名前の `$` を、`--interpolate` ありではエラー、なしでは警告にする。
+- `env_file`：`internal/compose/envfile.go` の `loadEnvFiles` が、値を展開も警告もせずにそのまま返す。
+- テスト：`internal/compose/discard_env_test.go`、`cmd/ocicompose/no_bake_env_test.go`、`cmd/ocicompose/service_test.go` の `TestServiceSpecNoBakeEnv`、`e2e/no_bake_env_test.go`、`e2e/testdata/no-bake-env/` を加えた。結合テストは、`build_test.go` が長いので別のファイルに置いた。
+- 文書：docs/design.md、CODEBASE.md、CHANGELOG.md、`spec.Service` のコメントを更新した。
+
+設計方針に書いていない細部は、次のとおりに決めた。
+
+- `environment` 以外の位置で展開した要素は、名前の部分も展開済みで docker compose と一致するので、`$` のエラーの対象にしない。
+- `--interpolate` なしの警告は、`${P:-a=b}` のように `=` をまたぐ記法も、名前の部分から始まるので対象にする。
+
+### 検証
+
+- `make check`：成功した（golangci-lint は 0 件）。
+- `make e2e`：成功した（356 秒）。
+- 0031（PR 35）がマージされた main（`128aac1`）を取り込み、docs/design.md の衝突を解消したあとに、`make check` と `make e2e`（300 秒）をやり直し、成功した。
+- 未確認：macOS での実行。
+
+実行した環境は次のとおりである。
+
+- ホスト：Ubuntu 24.04.5 LTS（クラウドのコンテナ）、x86_64
+- Docker：Docker Engine 29.10.2、containerd image store
+- Go：go1.27.5 linux/amd64
+
+### PR とマージコミット
+
+- PR: https://github.com/Yasushi/ocicompose/pull/38
