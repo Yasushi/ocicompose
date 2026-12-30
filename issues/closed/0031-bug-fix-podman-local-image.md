@@ -171,6 +171,10 @@ macOS の podman 6.2.0（docker CLI 29.10.2）で、上の修正を入れて `ma
 - `/proc` の mount が `permission denied` になり、mysql と redis が終了した。`--security-opt label=disable` を付けると拒否されなくなったので、podman machine の SELinux による拒否と判断した。E2E テストの起動オプションに加え、docs/design.md と `examples/mysql-redis/README.md` に書いた。
 - `docker exec` が `ExecInspectResponse.DetachKeys` のエラーで終了コード 1 になった。`~/.docker/config.json` に `detachKeys` を設定すると、クラウド環境の podman 4.9.3 でも同じエラーを再現できた。podman は受け取った値を文字列のまま返し、docker CLI 29 以降は base64 として読む。ocicompose では直せないので、CODEBASE.md に避け方を書いた。
 
+2 つに対応したあとに、同じ macOS の podman 6.2.0（Docker 互換 API 1.44）で `make e2e` を実行し、すべて通った（テスト本体は 261 秒）。
+`detachKeys` を含まない `config.json` を `DOCKER_CONFIG` に指定した。
+「複数のプラットフォームを持つイメージ」のサブテストだけを、containerd image store ではないので飛ばした。
+
 直したあとに、クラウド環境（Ubuntu 24.04、x86_64）で、E2E テストを分けて実行し、podman 4.9.3 と Docker Engine 29.10.2 の両方ですべて通った。
 podman では、「複数のプラットフォームを持つイメージ」のサブテストだけを、containerd image store ではないので飛ばした。
 この環境の podman 4.9.3 は、新しい runc と組み合わせるとコンテナの中で fork できない。
