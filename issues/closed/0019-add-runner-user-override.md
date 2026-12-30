@@ -5,7 +5,7 @@
 - Completed: 2026-12-29
 - Model: Opus 5.5
 - Branch: feature/add-runner-user-override
-- Polished: 2026-12-27
+- Polished: 2026-12-30
 - Refreshed: 2026-12-28
 
 ## 前提となる issue
@@ -132,7 +132,11 @@ E2E（`e2e/`）：
   - 書き換えに失敗した（読み込み専用の root ファイルシステム、bind mount、シンボリックリンクなど）。警告は `[ocicompose] runner user: cannot add uid <uid> to /etc/passwd: <理由>; the test command runs without a user name` とする。シンボリックリンクの理由は `/etc/passwd is a symbolic link` とする。
   - 目印のない `ocicompose` という名前の行がすでにある。理由は `user name "ocicompose" is already used by uid <その行の uid>` とする。
 - エントリーを加えたら、`[ocicompose] runner user: added /etc/passwd entry ocicompose for uid <uid> with home /run/ocicompose/home` を出す。
-- `/run/ocicompose/home` は、なければ 0700 で作り（umask に関係なく `Chmod` する）、`Lchown` で uid と gid の所有にする。すでにディレクトリがあれば中身を消さず、ディレクトリ自身の所有者だけを `Lchown` で変える。中身を消さないのは、利用者がキャッシュを `-v` でこの下に bind mount した場合に、ホストのファイルを消さないためである。ディレクトリ以外があれば、終了コード 1 で終わる。
+- `/run/ocicompose/home` は、なければ 0700 で作り（umask に関係なく `Chmod` する）、`Lchown` で uid と gid の所有にする。すでにディレクトリがあれば中身を消さず、ディレクトリと中身の所有者を `Lchown` で変える。中身も変えるのは、Docker が mount の位置までの途中に root の所有で作るディレクトリと、`docker commit` で焼き込んだイメージに残る前回の uid のファイルに、テストコマンドが書き込めるようにするためである。ディレクトリ以外があれば、終了コード 1 で終わる。
+  - ホストのファイルを変えないように、この下に mount したもの（`/proc/self/mountinfo` で判定する）とその中身の所有者は変えない。ホームディレクトリそのものが mount の位置なら、ディレクトリ自身だけを変える。
+  - 所有者がすでに一致していれば何もしない。変えられなければ、警告して続ける。
+- init は、起動の最初に、前回の実行の `runner.json` と準備完了のファイルを消す。`docker commit` で焼き込んだイメージに残った `runner.json` を `run` が読み、前回のユーザーでコマンドを実行するのを防ぐためである。
+- uid と gid の 4294967295 は、カーネルでは -1 を表し、`setuid` と `setgid` が失敗するので、`rootfs.ParseUser` でエラーにする。
 - `/etc/group` には何も加えない。ユーザー名を引けないと失敗するツール（git、ssh など）は `getpwuid` を使い、グループ名がなくても `id` や `ls -l` は数値を表示するだけだからである。また、gid は runner イメージの既存のグループと重なることが多く、名前を付けると衝突を扱う必要が生じる。
 - 解決した uid が `/etc/passwd` にある場合は、そのエントリーのホームディレクトリを使う。uid 0 では `HOME` を変えない（現状の `replaceHome` と同じ）。
 
@@ -305,10 +309,10 @@ echo "NoNewPrivs: $(sed -n 's/^NoNewPrivs:[[:space:]]*//p' /proc/self/status)"
 変更は次のとおりである。
 
 - `internal/spec`：`spec.go` に定数 `RunnerUserPath`、`RunnerHomePath`、`RunnerUserEnv` を加え、`runner.go` に `RunnerUser` 型と `WriteRunnerUser`、`LoadRunnerUser` を置いた。
-- `internal/supervisor/runner_user.go`（新規、ビルドタグなし）：指定の選択（`selectRunnerUser`）、解決（`resolveRunnerUser`）、エラーの文言と終了コード（`runnerUserFailure`）、`/etc/passwd` の書き換え（`updatePasswd`、`replacePasswd`）を置いた。
+- `internal/supervisor/runner_user.go`（新規、ビルドタグなし）：指定の選択（`selectRunnerUser`）、解決（`resolveRunnerUser`）、エラーの文言と終了コード（`runnerUserFailure`）、`/etc/passwd` の書き換え（`updatePasswd`、`replacePasswd`）、ホームディレクトリの所有者の変更（`chownHome`、`mountPoints`）を置いた。
 - `internal/supervisor/supervisor_linux.go`：`decideRunnerUser` を `checkDeps` のあとに、`prepareRunnerUser` を `prepare` の中で呼ぶ。
 - `internal/runner`：`Run` が `loadRunnerUser` で `runner.json` を読み、`ignoredUserWarning` で警告を判定する。`runCommand` は `rootfs.LookupUser` を呼ばない。
-- `e2e/runner_user_test.go`（新規）：`TestRunnerUser` と `TestRunnerUserPrivileged` を加えた。
+- `e2e/runner_user_test.go`（新規）：`TestRunnerUser`、`TestRunnerUserPrivileged`、`TestRunnerUserHome` を加えた。
 - 文書：docs/design.md の「終了コード」「要件」「実行時にユーザーを変える」「テストと CI」、CODEBASE.md、CHANGELOG.md、`examples/runner-debian/README.md` を更新した。
 
 ### 設計方針とテスト方針に書いた内容との違い
@@ -317,13 +321,23 @@ echo "NoNewPrivs: $(sed -n 's/^NoNewPrivs:[[:space:]]*//p' /proc/self/status)"
 - 前回の起動で加えたエントリーを除くだけの書き換えに失敗した場合の扱いは、「設計方針」になかった。`runner user: cannot remove the previous ocicompose entry from /etc/passwd: <理由>` を警告して続ける。
 - E2E テストのシェルの断片のうち、`name` の行を変えた。`id -un` は、名前を引けないと標準出力に uid を書いて失敗するので、「テスト方針」の書き方では `none` だけにならないためである。
 
+### コードレビューで直した点
+
+PR のコードレビューで見つかった次の 5 点を直し、「設計方針」にも反映した。検証の結果は、直したあとのものである。
+
+- ホームディレクトリの下に mount すると、途中のディレクトリに書き込めなかった。中身の所有者も変えるようにした。
+- ホームディレクトリに読み込み専用で mount すると、起動に失敗した。警告して続けるようにした。
+- `docker commit` で焼き込んだイメージの起動直後に、`run` が前回の `runner.json` を読む可能性があった。init が起動の最初に消すようにした。init が動き始めてから消すまでのごく短い間は、前回のファイルが残る。
+- `OCICOMPOSE_USER=4294967295` が、サービスの起動後に 126 で失敗した。`rootfs.ParseUser` でエラーにし、起動時に 2 で終わるようにした。`ParseUser` を共有するので、サービスの `user` でも同じ値がエラーになる。
+- `docker commit` が `OCICOMPOSE_USER` をイメージに引き継ぐことを書いていなかった。docs/design.md に、値を空にする方法を加えた。
+
 ### 検証
 
 - `make check` にあたる `go vet ./...`、`golangci-lint run`、`go test -race ./...`：成功した。
-- E2E テスト：`make build` のあと、`make e2e` と同じビルドタグとホスト用 CLI で、テストを 3 つのグループに分けて同時に実行し、9 個すべてが成功した。時間を縮めるために分けたので、`make e2e` のコマンドそのものは実行していない。
+- E2E テスト：`make build` のあと、`make e2e` と同じビルドタグとホスト用 CLI で、テストを 3 つのグループに分けて同時に実行し、10 個すべてが成功した。時間を縮めるために分けたので、`make e2e` のコマンドそのものは実行していない。
 - 手動で次のことを確かめた。
   - コンテナを `docker restart` しても、`ocicompose` のエントリーは 1 行のままである。
-  - uid 4242 で起動したコンテナを `docker commit` し、uid 5000 で起動すると、エントリーが uid 5000 の 1 行に置き換わり、ホームディレクトリの所有者も変わる。指定なしで起動すると、エントリーが消え、`runner` で動く。
+  - uid 4242 で起動したコンテナを `docker commit` し、uid 5000 で起動すると、エントリーが uid 5000 の 1 行に置き換わり、ホームディレクトリの所有者も変わる。`OCICOMPOSE_USER` を空にして起動すると、エントリーが消え、`runner` で動く。`-e` も `--change` も付けずに commit と起動をすると、commit 前の uid 4242 で動く。
   - uid 12345、gid 12346 が所有する 0700 のディレクトリを bind mount し、`OCICOMPOSE_USER=12345:12346` で起動すると、ファイルを作れ、ホストから見た所有者も 12345:12346 になる。指定しなければ作れない。E2E テストを root で実行したので、`TestRunnerUser` の所有者の照合は uid 0 でしか行っていない。
 
 実行した環境は次のとおりである。
