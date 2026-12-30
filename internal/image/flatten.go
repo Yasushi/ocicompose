@@ -194,6 +194,19 @@ func validatePrefix(prefix string) error {
 
 // resolve は全レイヤーのヘッダーを読み、平坦化したレイヤーに書く内容を求める。
 func resolve(layers []v1.Layer) (*plan, error) {
+	infos, err := readLayerInfos(layers)
+	if err != nil {
+		return nil, err
+	}
+	final := finalEntries(infos)
+	if err := validateAncestors(final); err != nil {
+		return nil, err
+	}
+	return makePlan(infos, final)
+}
+
+// readLayerInfos は、layers の全レイヤーのヘッダーを読み、項目と whiteout を layers と同じ順に返す。
+func readLayerInfos(layers []v1.Layer) ([]*layerInfo, error) {
 	infos := make([]*layerInfo, len(layers))
 	for i, l := range layers {
 		info, err := readLayerInfo(l, i)
@@ -202,11 +215,7 @@ func resolve(layers []v1.Layer) (*plan, error) {
 		}
 		infos[i] = info
 	}
-	final := finalEntries(infos)
-	if err := validateAncestors(final); err != nil {
-		return nil, err
-	}
-	return makePlan(infos, final)
+	return infos, nil
 }
 
 // readLayerInfo は layer の tar のヘッダーを読み、項目と whiteout を集める。li はレイヤーの添字である。

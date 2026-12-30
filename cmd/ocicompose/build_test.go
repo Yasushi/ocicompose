@@ -359,7 +359,9 @@ func writeFullImages(t *testing.T, src string) {
 			image.LabelVersion:                   "stale",
 			image.LabelRuntimeEnvPrefix + "gone": "OLD",
 		},
-	}, testLayer(t, testFile("bin/runner-entry", "runner")))
+	}, testLayer(t, testFile("bin/runner-entry", "runner"),
+		// USER の runner を解決できるように、/etc/passwd を置く。
+		testFile("etc/passwd", "runner:x:1000:1000::/home/runner:/bin/sh\n")))
 
 	writeTestImage(t, dir, "app.tar", linuxAmd64, v1.Config{
 		Entrypoint:  []string{"/app/entry"},
@@ -439,13 +441,18 @@ func TestBuildFull(t *testing.T) {
 		}
 	}
 
+	// runner イメージの ENTRYPOINT は統合イメージで使われないので警告する。CMD は警告しない。
+	if want := `build: warning: runner image "docker-archive:images/runner.tar" sets ENTRYPOINT ["/bin/runner-entry"], `; !strings.Contains(log, want) {
+		t.Errorf("ビルドのログに %q がない\n%s", want, log)
+	}
+
 	_, cf, layers, s := loadOutput(t, out)
 
 	// レイヤーは、runner イメージの 1 枚、サービスの 4 枚（サービス名の昇順）、制御用の 1 枚の順に重なる。
 	if len(layers) != 6 {
 		t.Fatalf("レイヤーの数が %d、期待値は 6", len(layers))
 	}
-	if got := entryNames(readLayerEntries(t, layers[0])); !slices.Equal(got, []string{"bin/runner-entry"}) {
+	if got := entryNames(readLayerEntries(t, layers[0])); !slices.Equal(got, []string{"bin/runner-entry", "etc/passwd"}) {
 		t.Errorf("1 枚目のレイヤーが runner イメージのレイヤーではない: %q", got)
 	}
 	serviceFiles := map[string]string{
@@ -642,7 +649,7 @@ func TestBuildWithoutBase(t *testing.T) {
 	writeTestImage(t, e.src, "svc.tar", linuxArm64, v1.Config{Cmd: []string{"/bin/svc"}},
 		testLayer(t, testFile("bin/svc", "svc")))
 	composePath := writeCompose(t, e.src, `x-ocicompose:
-  user: tester
+  user: "1000"
 services:
   only:
     image: docker-archive:svc.tar
@@ -663,7 +670,8 @@ services:
 		t.Errorf("ExposedPorts が空ではない: %v", cf.Config.ExposedPorts)
 	}
 	// x-ocicompose.user を指定したので、テストコマンドのユーザーはその値になる。
-	if want := (spec.Runner{User: "tester"}); s.Runner != want {
+	// runner の rootfs は空で、名前のユーザーは解決できないので、数値で指定する。
+	if want := (spec.Runner{User: "1000"}); s.Runner != want {
 		t.Errorf("Runner が %+v、期待値は %+v", s.Runner, want)
 	}
 }

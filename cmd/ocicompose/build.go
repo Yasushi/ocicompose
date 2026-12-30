@@ -233,7 +233,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 
 // build は compose ファイルから統合イメージを組み立てて書き出す。進行状況は log に英語で書く。
 //
-// compose ファイルの誤りと、Argv が空になるサービスは usageError で包んで返す。
+// compose ファイルの誤りと、Argv が空になるサービスと、runner イメージで解決できないテストコマンドのユーザーは、usageError で包んで返す。
 // compose ファイルの警告は reportWarnings で log に書く。--strict で警告があれば、reportWarnings が返すエラーを usageError で包んで返す。
 // --interpolate では、展開に使った変数の名前を、警告のあとに interpolated variables: の 1 行で log に書く。値は書かない。
 // 作業ディレクトリは、成功、失敗、中断のどの場合も、戻る前に消す。
@@ -315,6 +315,20 @@ func build(ctx context.Context, opts *buildOptions, log io.Writer) (err error) {
 			return err
 		}
 	}
+	runnerCfg, err := runner.ConfigFile()
+	if err != nil {
+		return fmt.Errorf("read runner image config: %w", err)
+	}
+	runnerUser := cmp.Or(project.X.User, runnerCfg.Config.User)
+	// runner イメージは、サービスのイメージを取得する前に検査する。
+	// 使えない runner イメージのために、サービスのイメージの取得と平坦化の時間を無駄にしないためである。
+	if err = checkRunner(project.X, runner, &runnerCfg.Config, runnerUser, log); err != nil {
+		return err
+	}
+	// checkRunner は ctx を受け取らないので、ここで中断を確かめる。
+	if err = ctx.Err(); err != nil {
+		return err
+	}
 	images := make([]v1.Image, len(project.Services))
 	for i := range project.Services {
 		svc := &project.Services[i]
@@ -328,12 +342,8 @@ func build(ctx context.Context, opts *buildOptions, log io.Writer) (err error) {
 		return err
 	}
 	reportRuntimeEnv(s.Services, log)
-	runnerCfg, err := runner.ConfigFile()
-	if err != nil {
-		return fmt.Errorf("read runner image config: %w", err)
-	}
 	s.Runner = spec.Runner{
-		User:       cmp.Or(project.X.User, runnerCfg.Config.User),
+		User:       runnerUser,
 		Privileged: project.X.Privileged,
 	}
 	specJSON, err := spec.Marshal(s)
