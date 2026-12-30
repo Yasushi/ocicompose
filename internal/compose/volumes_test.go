@@ -130,6 +130,13 @@ func TestParseVolumeErrors(t *testing.T) {
 		{name: "長い書式の Windows の名前付きパイプのソース", bake: true,
 			yaml: head + "      - type: bind\n        source: '\\\\.\\pipe\\x'\n        target: /d\n",
 			want: `c.yml:6:17: services.a.volumes[0].source: Windows paths are not supported as a bind source: "\\\\.\\pipe\\x"`},
+		// .wh. で始まる名前は、イメージのレイヤーでは下のレイヤーの項目を消す印になるので、焼き込めない。最後の要素と途中の要素の両方を確かめる。
+		{name: "最後の要素が .wh. で始まるターゲット", bake: true, yaml: head + "      - ./x:/etc/.wh.passwd\n",
+			want: `c.yml:5:9: services.a.volumes[0]: bind target must not contain a name starting with ".wh.", ` +
+				`which is reserved for whiteouts in image layers: "/etc/.wh.passwd"`},
+		{name: "長い書式の途中の要素が .wh. で始まるターゲット", bake: true, yaml: head + "      - type: bind\n        source: ./x\n        target: /a/.wh.b/c\n",
+			want: `c.yml:7:17: services.a.volumes[0].target: bind target must not contain a name starting with ".wh.", ` +
+				`which is reserved for whiteouts in image layers: "/a/.wh.b/c"`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -150,7 +157,7 @@ func TestParseVolumeErrors(t *testing.T) {
 // TestParseVolumesWithoutBake は、--bake-binds なしでは、焼き込みに固有の誤りをエラーにせず、bind を警告して無視することを確かめる。
 // docker compose が受け付ける compose ファイルを、焼き込まないのにエラーにしないためである。
 func TestParseVolumesWithoutBake(t *testing.T) {
-	yaml := "services:\n  a:\n    image: x\n    volumes:\n      - ./x:rel\n      - ./y:/\n      - 'C:\\data:/d'\n"
+	yaml := "services:\n  a:\n    image: x\n    volumes:\n      - ./x:rel\n      - ./y:/\n      - 'C:\\data:/d'\n      - ./z:/etc/.wh.passwd\n"
 	p, err := Parse([]byte(yaml), "c.yml", ParseOptions{})
 	if err != nil {
 		t.Fatalf("解析に失敗した: %v", err)
@@ -162,6 +169,7 @@ func TestParseVolumesWithoutBake(t *testing.T) {
 		`c.yml:5:9: services.a.volumes[0]: bind mount of "./x" at "rel" is ignored; use --bake-binds to copy it into the image at build time`,
 		`c.yml:6:9: services.a.volumes[1]: bind mount of "./y" at "/" is ignored; use --bake-binds to copy it into the image at build time`,
 		`c.yml:7:9: services.a.volumes[2]: bind mount of "C:\\data" at "/d" is ignored; use --bake-binds to copy it into the image at build time`,
+		`c.yml:8:9: services.a.volumes[3]: bind mount of "./z" at "/etc/.wh.passwd" is ignored; use --bake-binds to copy it into the image at build time`,
 	})
 }
 
@@ -233,6 +241,23 @@ func TestParseBinds(t *testing.T) {
 			t.Errorf("Binds が期待と異なる:\n got: %s\nwant: %s", formatBinds(got), formatBinds(want))
 		}
 		assertWarnings(t, p.Warnings, nil)
+	})
+
+	// 焼き込まない bind は、ターゲットに .wh. で始まる名前があってもエラーにせず、無視する理由だけを警告する。
+	// 名前の途中に .wh. を含むだけのターゲットは焼き込む。
+	t.Run(".wh. を含むターゲット", func(t *testing.T) {
+		yaml := "services:\n  a:\n    image: x\n    volumes:\n      - ./a:/proc/.wh.x\n      - ./b:/etc/a.wh.b\n"
+		p, err := Parse([]byte(yaml), "c.yml", ParseOptions{BakeBinds: true})
+		if err != nil {
+			t.Fatalf("解析に失敗した: %v", err)
+		}
+		want := []Bind{{Source: "./b", Target: "/etc/a.wh.b", Line: 6, Column: 9, KeyPath: "services.a.volumes[1]"}}
+		if got := p.Services[0].Binds; !reflect.DeepEqual(got, want) {
+			t.Errorf("Binds が期待と異なる:\n got: %s\nwant: %s", formatBinds(got), formatBinds(want))
+		}
+		assertWarnings(t, p.Warnings, []string{
+			`c.yml:5:9: services.a.volumes[0]: bind target "/proc/.wh.x" is under "/proc", which ocicompose mounts at startup, so the bind is ignored`,
+		})
 	})
 
 	// 最後の要素が bind でなければ、同じターゲットの bind も捨てるので、焼き込まない。

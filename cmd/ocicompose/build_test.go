@@ -1331,6 +1331,9 @@ func writeBakeSource(t *testing.T, dir, rel, body string) {
 	}
 }
 
+// whiteoutNameWarning は、.wh. で始まる名前の項目を焼き込まない警告の、ソースのパスよりあとの部分である。
+const whiteoutNameWarning = ` is not baked; names starting with ".wh." are reserved for whiteouts in image layers, so rename it to bake it`
+
 // layerDigests は、レイヤーのダイジェストを順に返す。
 func layerDigests(t *testing.T, layers []v1.Layer) []v1.Hash {
 	t.Helper()
@@ -1406,6 +1409,44 @@ func TestBuildBakeBinds(t *testing.T) {
 		}
 		if _, _, layers, _ := loadOutput(t, out); len(layers) != 3 {
 			t.Errorf("レイヤーの数が %d、期待値は 3（焼き込みのレイヤーがない）", len(layers))
+		}
+	})
+
+	// .wh. で始まる名前の項目は、警告して焼き込まない。レイヤーに書くと、下のレイヤーの項目を消す whiteout として解釈されるためである。
+	t.Run(".wh. で始まる名前の項目", func(t *testing.T) {
+		e := newBuildEnv(t)
+		writeBakeInputs(t, e.src)
+		writeBakeSource(t, e.src, "initdb/.wh.01.sql", "x")
+		writeBakeSource(t, e.src, "initdb/.wh.dir/in", "x")
+		composePath := writeCompose(t, e.src, bakeCompose)
+		out := filepath.Join(e.out, "image.tar")
+		log := e.mustBuild(t, "-f", composePath, "-t", "example/it:1", "-o", out, "--platform", "linux/amd64", "--bake-binds")
+		src := filepath.Join(e.src, "initdb")
+		for _, want := range []string{
+			"build: warning: " + composePath + ":5:9: services.db.volumes[0]: .wh.01.sql in bind source " + src + whiteoutNameWarning + "\n",
+			"build: warning: " + composePath + ":5:9: services.db.volumes[0]: .wh.dir in bind source " + src + whiteoutNameWarning + "\n",
+			// 項目の数と大きさには、焼き込まない項目を数えない。
+			"service db: baked directory " + src + " into /docker-entrypoint-initdb.d (2 entries, 48 bytes)\n",
+		} {
+			if !strings.Contains(log, want) {
+				t.Errorf("ビルドのログに %q がない\n%s", want, log)
+			}
+		}
+		// ディレクトリの下の項目については、重ねて警告しない。
+		if strings.Contains(log, ".wh.dir/in") {
+			t.Errorf(".wh.dir の下の項目についての行がある\n%s", log)
+		}
+		// 焼き込みのレイヤーにある .wh. で始まる名前は、ターゲットの opaque whiteout だけである。
+		_, _, layers, _ := loadOutput(t, out)
+		if len(layers) != 4 {
+			t.Fatalf("レイヤーの数が %d、期待値は 4", len(layers))
+		}
+		want := []string{
+			"svc/db/docker-entrypoint-initdb.d/", "svc/db/docker-entrypoint-initdb.d/.wh..wh..opq",
+			"svc/db/docker-entrypoint-initdb.d/01.sql", "svc/db/docker-entrypoint-initdb.d/02.sql", "svc/db/etc/my.cnf",
+		}
+		if got := entryNames(readLayerEntries(t, layers[1])); !reflect.DeepEqual(got, want) {
+			t.Errorf("焼き込みのレイヤーの項目が期待と異なる:\n got: %q\nwant: %q", got, want)
 		}
 	})
 
@@ -1485,6 +1526,25 @@ func TestBuildBakeBindsErrors(t *testing.T) {
 		}
 		checkOutput(t, "標準エラー出力", stderr, "build: "+composePath+":4:15: services.db.volumes[0]: s.sock in bind source "+src+
 			" is a socket and is not baked; sockets, named pipes and devices cannot be copied into an image")
+		checkOutput(t, "標準エラー出力", stderr, "build: the compose file has 1 warning(s), which are errors with --strict")
+		if strings.Contains(stderr, "fetching") {
+			t.Errorf("イメージを取得する前に止まっていない: %q", stderr)
+		}
+	})
+
+	// .wh. で始まる名前の項目の警告も、--strict ではエラーになり、イメージを取得する前に止まる。
+	t.Run("--strict で .wh. で始まる名前の項目を含むソース", func(t *testing.T) {
+		e := newBuildEnv(t)
+		writeTestImage(t, e.src, "svc.tar", linuxAmd64, v1.Config{Cmd: []string{"/bin/svc"}})
+		writeBakeSource(t, e.src, "d/.wh.foo", "x")
+		composePath := writeCompose(t, e.src, "services:\n  db:\n    image: docker-archive:svc.tar\n    volumes: [./d:/d]\n")
+		code, _, stderr := e.runBuildCmd(t, "-f", composePath, "-t", "example/it:1", "-o", filepath.Join(e.out, "image.tar"),
+			"--platform", "linux/amd64", "--bake-binds", "--strict")
+		if code != exitUsage {
+			t.Errorf("終了コードが %d、期待値は %d。標準エラー出力: %s", code, exitUsage, stderr)
+		}
+		checkOutput(t, "標準エラー出力", stderr, "build: "+composePath+":4:15: services.db.volumes[0]: .wh.foo in bind source "+
+			filepath.Join(e.src, "d")+whiteoutNameWarning)
 		checkOutput(t, "標準エラー出力", stderr, "build: the compose file has 1 warning(s), which are errors with --strict")
 		if strings.Contains(stderr, "fetching") {
 			t.Errorf("イメージを取得する前に止まっていない: %q", stderr)

@@ -433,12 +433,16 @@ type bakeBind struct {
 // bindSpecialHint は、イメージに複製できない種類の項目の警告に添える理由である。
 const bindSpecialHint = "sockets, named pipes and devices cannot be copied into an image"
 
+// bindWhiteoutHint は、名前が .wh. で始まる項目の警告に添える理由と対処である。
+const bindWhiteoutHint = `names starting with ".wh." are reserved for whiteouts in image layers, so rename it to bake it`
+
 // scanBinds は、project の各サービスの Binds のソースを image.ScanBindSource で走査し、サービス名から焼き込む bind への対応を返す。
 // composePath は compose ファイルのパスであり、警告の File に使う。
 //
 // 次の項目は焼き込まずに警告する。警告は compose.Warning として、サービス名の昇順、Binds の順、走査の順に並べて返す。
 //   - ソースそのものが、通常のファイルでもディレクトリでもない（/var/run/docker.sock など）。その bind を焼き込まない。
 //   - ディレクトリのソースの中の、通常のファイル、ディレクトリ、シンボリックリンクのどれでもない項目。
+//   - ディレクトリのソースの中の、名前が .wh. で始まる項目。ディレクトリなら、その下の項目も焼き込まず、警告はそのディレクトリについて 1 つだけ出す。
 //
 // 走査の失敗は、service <名前>: read bind source <パス>: <原因> のエラーにする。
 // ソースのパスは compose.Load で確かめ終えており、失敗の原因はホストのファイルの状態にあるので、usageError で包まない（終了コード 1）。
@@ -462,6 +466,10 @@ func scanBinds(project *compose.Project, composePath string) (map[string][]bakeB
 				continue
 			}
 			for _, e := range src.Skipped {
+				if e.Kind == image.BindWhiteout {
+					warn("%s in bind source %s is not baked; %s", e.Path, b.HostPath, bindWhiteoutHint)
+					continue
+				}
 				warn("%s in bind source %s is a %s and is not baked; %s", e.Path, b.HostPath, e.Special, bindSpecialHint)
 			}
 			bakes[svc.Name] = append(bakes[svc.Name], bakeBind{bind: b, source: src})
