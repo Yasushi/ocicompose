@@ -6,11 +6,11 @@
 - Model: Opus 5.6
 - Branch: feature/add-selinux-mount-hint
 - Polished: {YYYY-MM-DD}
-- Refreshed: {YYYY-MM-DD}
+- Refreshed: 2026-12-30
 
 ## 関連 issue
 
-- `0031`（open、実装は https://github.com/Yasushi/ocicompose/pull/35 ）: podman でのビルドの失敗を直す。その検証で、macOS の podman での mount の拒否が見つかった。PR 35 は、`--security-opt label=disable` を E2E テストの起動オプション、docs/design.md、`examples/mysql-redis/README.md` に加える。init のログは変えない。
+- `0031`（完了 2026-12-30）: podman でのビルドの失敗を直した（https://github.com/Yasushi/ocicompose/pull/35 ）。その検証で、macOS の podman での mount の拒否が見つかった。`--security-opt label=disable` は、E2E テストの起動オプション、docs/design.md、`examples/mysql-redis/README.md` に加えた。init のログは変えていない。
 - `0021`（open）: 本文で、init が EACCES のときに出す案内の文言を引用している。文言を変えたら、引用も合わせる。
 
 ## 目的
@@ -22,7 +22,7 @@ SELinux による拒否では、案内のとおりに付けても解決しない
 ## 優先度根拠
 
 SELinux が有効なホストと podman は、docs/design.md で非保証としている。
-必要なオプションは、PR 35 で文書にも載る。
+必要なオプションは、docs/design.md と `examples/mysql-redis/README.md` に書いてある。
 そのため Low とする。
 
 ## 現状
