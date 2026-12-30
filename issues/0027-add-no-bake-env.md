@@ -2,7 +2,7 @@
 
 - Priority: Low
 - Created: 2026-11-30
-- Completed: {YYYY-MM-DD}
+- Completed: 2026-12-30
 - Model: Opus 5.5
 - Branch: feature/add-no-bake-env
 - Polished: 2026-12-20
@@ -195,3 +195,35 @@ compose の解析（`internal/compose/`）：
 - CHANGELOG.md の `## develop` の `ADD` に、次の趣旨のエントリを記載している。「`build` に `--no-bake-env` を加えた。`environment` と `env_file` のすべての変数を値なしとして扱い、値を統合イメージに焼き込まずに、起動時のコンテナの環境変数から取る。サービスのイメージの `ENV` は焼き込む。」
 
 ## 解決方法
+
+`build` に `--no-bake-env` を加えた。
+0016 が先に完了しているので、「`--interpolate` との組み合わせ」もこの issue で実装した。
+
+- 引数：`cmd/ocicompose/build.go` の `buildOptions` に `noBakeEnv` を加え、`compose.LoadOptions.DiscardEnvValues` と `servicesOf` に渡す。
+- 値を捨てる処理：`cmd/ocicompose/service.go` の `serviceSpec` が、`EnvFileVars` と `Environment` の写しの値をすべて nil にしてから `serviceEnv` に渡す。`serviceEnv` は変えていない。
+- `environment` の展開：`internal/compose/interpolate.go` の `interpolate` に、構造の中での位置（`position`）を渡し、サービスの `environment` をたどらないようにした。マージキーで取り込んだ `environment` も同じ扱いになる。
+- `environment` の名前の部分：`internal/compose/compose.go` の `checkEnvName` が、リスト形式の要素の名前の `$` を、`--interpolate` ありではエラー、なしでは警告にする。
+- `env_file`：`internal/compose/envfile.go` の `loadEnvFiles` が、値を展開も警告もせずにそのまま返す。
+- テスト：`internal/compose/discard_env_test.go`、`cmd/ocicompose/no_bake_env_test.go`、`cmd/ocicompose/service_test.go` の `TestServiceSpecNoBakeEnv`、`e2e/no_bake_env_test.go`、`e2e/testdata/no-bake-env/` を加えた。結合テストは、`build_test.go` が長いので別のファイルに置いた。
+- 文書：docs/design.md、CODEBASE.md、CHANGELOG.md、`spec.Service` のコメントを更新した。
+
+設計方針に書いていない細部は、次のとおりに決めた。
+
+- `environment` 以外の位置で展開した要素は、名前の部分も展開済みで docker compose と一致するので、`$` のエラーの対象にしない。
+- `--interpolate` なしの警告は、`${P:-a=b}` のように `=` をまたぐ記法も、名前の部分から始まるので対象にする。
+
+### 検証
+
+- `make check`：成功した（golangci-lint は 0 件）。
+- `make e2e`：成功した（356 秒）。
+- 未確認：macOS での実行。
+
+実行した環境は次のとおりである。
+
+- ホスト：Ubuntu 24.04.5 LTS（クラウドのコンテナ）、x86_64
+- Docker：Docker Engine 29.10.2、containerd image store
+- Go：go1.27.5 linux/amd64
+
+### PR とマージコミット
+
+- PR: https://github.com/Yasushi/ocicompose/pull/38
