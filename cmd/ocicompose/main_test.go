@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"slices"
 	"strings"
 	"testing"
 
@@ -39,6 +40,60 @@ func TestRun(t *testing.T) {
 			}
 			checkOutput(t, "標準出力", stdout.String(), tc.wantStdout)
 			checkOutput(t, "標準エラー出力", stderr.String(), tc.wantStderr)
+		})
+	}
+}
+
+// TestUsageListsBuildOptions は、build のすべてのオプションが、全体の使い方と build の使い方の書式の行に載ることを確かめる。
+// オプションの一覧には buildUsage の Options の節を使う。
+// 節にオプションを加えて書式の行に加え忘れると、このテストが失敗する。
+func TestUsageListsBuildOptions(t *testing.T) {
+	// Options の節だけを取り出す。
+	_, rest, ok := strings.Cut(buildUsage, "\nOptions:\n")
+	if !ok {
+		t.Fatal("buildUsage に Options の節がない")
+	}
+	section, _, ok := strings.Cut(rest, "\n\n")
+	if !ok {
+		t.Fatal("buildUsage の Options の節の終わりが見つからない")
+	}
+
+	// オプションの行は空白 2 つと「-」で始まる。説明の続きの行は字下げが深いので、一致しない。
+	var options []string
+	for line := range strings.Lines(section) {
+		if strings.HasPrefix(line, "  -") {
+			options = append(options, strings.Fields(line)[0])
+		}
+	}
+	if len(options) == 0 {
+		t.Fatal("buildUsage の Options の節にオプションがない")
+	}
+
+	// 利用者が見る出力で確かめるため、定数ではなく run の出力から書式の行を取り出す。
+	for _, args := range [][]string{{"--help"}, {"build", "--help"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			if code := run(args, &stdout, &stderr); code != exitOK {
+				t.Fatalf("終了コードが %d、期待値は %d", code, exitOK)
+			}
+			var synopsis string
+			for line := range strings.Lines(stdout.String()) {
+				if strings.HasPrefix(line, "  ocicompose build ") {
+					synopsis = line
+				}
+			}
+			if synopsis == "" {
+				t.Fatalf("build の書式の行がない: %q", stdout.String())
+			}
+			// 「-t」が「--strict」の一部に一致しないように、書式の記号を除いて語の単位で比べる。
+			words := strings.FieldsFunc(synopsis, func(r rune) bool {
+				return strings.ContainsRune(" []()|.\n", r)
+			})
+			for _, option := range options {
+				if !slices.Contains(words, option) {
+					t.Errorf("build の書式の行に %s がない: %q", option, synopsis)
+				}
+			}
 		})
 	}
 }
