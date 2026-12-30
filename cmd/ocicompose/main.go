@@ -1,7 +1,8 @@
 // ocicompose はホスト用 CLI である。
 //
 // compose ファイルに書いた複数の OCI イメージを 1 つの統合イメージにまとめる。
-// build サブコマンドで統合イメージを組み立て、version サブコマンドでバージョンを表示する。
+// build サブコマンドで統合イメージを組み立て、version サブコマンドでバージョンを、
+// info サブコマンドで不具合の報告に要る情報を表示する。
 package main
 
 import (
@@ -25,6 +26,7 @@ const (
 // usage は引数の誤りやヘルプの要求に対して表示する使い方である。
 const usage = `Usage:
   ocicompose build [-f compose.yml] -t <tag> (--load | -o <file.tar>) [--platform linux/<arch>] [--interpolate] [--env-file <path>]... [--bake-binds] [--strict]
+  ocicompose info
   ocicompose version
 `
 
@@ -42,6 +44,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	switch args[0] {
 	case "build":
 		return runBuild(args[1:], stdout, stderr)
+	case "info":
+		return runInfo(args[1:], stdout, stderr)
 	case "version":
 		if len(args) > 1 {
 			fmt.Fprintf(stderr, "version: unexpected arguments: %q\n", args[1:])
