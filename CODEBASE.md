@@ -73,6 +73,14 @@ E2E テストは、公式の mysql と redis を使う統合イメージを手�
 複数のプラットフォームを持つイメージのサブテストは、containerd image store を使う Docker でだけ実行し、classic の image store では飛ばす。
 classic の image store は、1 つの参照に複数のプラットフォームのイメージを持てないためである。
 
+API の版が古いデーモンでの取得を確かめる `TestOldDockerAPI` は、`build` に環境変数 `DOCKER_API_VERSION=1.44` を渡し、手元の Docker と古い API で通信させる。
+podman や古い Docker Engine を用意せずに、`docker save --platform` を使えない経路を確かめるためである。
+
+podman に接続した docker CLI でも `make e2e` を実行できるが、正式な対象ではない。
+`~/.docker/config.json` に `detachKeys` を設定していると、docker CLI 29 以降の `docker exec` が `ExecInspectResponse.DetachKeys` のエラーで失敗する。
+podman が、受け取った `detachKeys` を docker CLI の期待する形式（base64）で返さないためである。
+この場合は、`detachKeys` のない `config.json` を置いたディレクトリを `DOCKER_CONFIG` に指定して実行する。
+
 停止の処理を確かめるテストは、`docker stop -t 10` で猶予を明示する。
 Docker Desktop はデーモンの `default-stop-timeout` を 3 秒に設定することがあり、`-t` を省くと init の既定の待ち時間（8 秒）に届く前に Docker がコンテナを強制終了するためである。
 

@@ -390,13 +390,14 @@ x-ocicompose:
 
 ローカルの Docker にイメージがあるかどうかは、`docker image inspect` で次のように調べる。
 
-1. プラットフォームを指定せずに `docker image inspect` を実行する。標準エラー出力に `No such image:` があれば、ローカルにないとみなす。
+1. プラットフォームを指定せずに `docker image inspect` を実行する。標準エラー出力に `No such image` があれば、ローカルにないとみなす。
 2. 返ったイメージの OS とアーキテクチャが `--platform` と一致すれば、そのイメージを使う。
 3. 一致しなければ、`--platform` を付けて `docker image inspect` を実行し、対象のプラットフォームのイメージもあるかを調べる。containerd image store は 1 つの参照に複数のプラットフォームのイメージを持て、1 ではホストのプラットフォームのものを優先して返すためである。
 
 1 でプラットフォームを指定しないのは、イメージがない場合と、対象のプラットフォームのものだけがない場合を区別するためである。
 
 イメージの読み出しには、試作と同じく `docker save` を使う。
+対象のプラットフォームのイメージだけを読むために `--platform` を付けるが、デーモンの API が 1.48 より古い場合は付けない（「動作環境」）。
 Docker API を直接使わず docker CLI を呼ぶ理由は、依存ライブラリを増やさず、利用者の docker context 設定（colima などの接続先）をそのまま使えるからである。
 
 アーキテクチャの確認も試作と同じである。
@@ -775,12 +776,14 @@ MySQL 8.4 の既定の認証方式（`caching_sha2_password`）で接続でき�
 公式イメージ（mysql、redis など）を動かすには、コンテナに `CAP_SYS_ADMIN` が必要である。
 各サービスの rootfs に `/proc` を mount するためである。
 AppArmor が有効なホスト（Ubuntu など）では、さらに `--security-opt apparmor=unconfined` が必要になる。
+SELinux が有効なホスト（macOS の podman machine など）では、`--security-opt label=disable` が必要になる。
 
 ```sh
 docker run --rm --cap-add SYS_ADMIN --security-opt apparmor=unconfined -v "$PWD":/work <統合イメージ> ./it.sh
 ```
 
 `/proc` を使わない自作イメージだけで構成する場合は、これらのオプションなしでも動く（mknod による代替モード）。
+Podman は `CAP_MKNOD` を既定で付けないので、代替モードで `/dev` のデバイスを作るには `--cap-add MKNOD` が要る。
 
 ### テストコマンドの権限を落とす機能
 
@@ -803,7 +806,7 @@ docker run --rm --cap-add SYS_ADMIN --security-opt apparmor=unconfined -v "$PWD"
 | コンテナランタイム | Docker Engine、Docker Desktop、colima | 正式対応。CI では Linux の Docker Engine で検証する |
 | コンテナランタイム | Podman、rootless Docker、OrbStack など | 非保証。`-o` で書き出した tar を読み込めば動く可能性がある |
 | セキュリティモジュール | AppArmor | `--security-opt apparmor=unconfined` で動作することを確かめている |
-| セキュリティモジュール | SELinux | 非保証。mount が拒否される可能性がある |
+| セキュリティモジュール | SELinux | 非保証。mount が拒否される。macOS の podman machine では、`--security-opt label=disable` を付けると拒否されないことを確かめた |
 
 `build` はホストで動き、`init` などはコンテナ内（Linux）でだけ動く。
 macOS のホストでは、Linux コンテナを動かす環境（Docker Desktop か colima）が別に必要である。
@@ -811,9 +814,11 @@ macOS のホストでは、Linux コンテナを動かす環境（Docker Desktop
 Docker のバージョンは、CI（GitHub Actions の Ubuntu ランナー）に入っている版だけを正式対応とする。
 リリースのたびに、そのリリースの CI で検証した Docker Engine の版を README と CHANGELOG に記載する。
 それより古い版と新しい版は非保証とする。
-ocicompose が使う docker CLI の機能のうち、次の 2 つは Docker Engine の版に下限がある。
+ocicompose が使う docker CLI の機能のうち、次の 2 つは Docker Engine の版によって使えない。
 
-- `docker save --platform`：Docker Engine 28.0（API 1.48）以降が要る。ローカルの Docker からイメージを読むときに必ず使う。
+- `docker save --platform`：Docker Engine 28.0（API 1.48）以降が要る。ローカルの Docker からイメージを読むときに使う。
+  API の版は `docker version` で調べ、1.48 より古いデーモン（Docker Engine 27 以前と、Docker 互換 API が 1.44 以下の Podman）では `--platform` を付けずに読む。
+  この場合は、ローカルに対象のプラットフォームのイメージがあっても、ホストと異なるものは読めないことがある。読んだイメージのプラットフォームが対象と異なれば、エラーにする。
 - `docker image inspect --platform`：Docker Engine 28.1（API 1.49）以降が要る。ローカルのイメージについて Docker が既定で返すプラットフォームが、`--platform` の対象と異なるときにだけ使う。
 
 これらの版以降なら動くと見込んでいるが、確かめるのは CI の版だけである。
@@ -918,7 +923,7 @@ mknod による代替モードの検証は、`/proc` を使わない小さなイ
 |---|---|---|
 | 単体テスト | compose の解析、`shellSplit`、`env_file` の読み込み、変数展開の有効と無効（無効時の警告を含む）、bind の判定（短い書式と長い書式）、PATH とユーザーの解決、平坦化（whiteout、ハードリンク） | macOS と Linux |
 | 結合テスト | 統合イメージの組み立て結果（レイヤーの中身、設定、ラベル、焼き込みのレイヤーの opaque whiteout と所有者） | macOS と Linux。Docker なしで、`docker-archive:` の入力を使う |
-| E2E テスト | 公式の mysql と redis を使った起動、`--bake-binds` で焼き込んだ初期化スクリプト（`/docker-entrypoint-initdb.d`）の実行、`docker run -e` で渡した `MYSQL_ROOT_PASSWORD` での接続、`--no-bake-env` で焼き込まなかった変数の受け渡し、テストコマンドの終了コード、権限を落とす処理の確認、代替モード、停止処理、`--pull` の値ごとのイメージの取得元、`OCICOMPOSE_USER` によるユーザーの上書き | GitHub Actions の Ubuntu ランナー（amd64、arm64）。Docker Engine を使う |
+| E2E テスト | 公式の mysql と redis を使った起動、`--bake-binds` で焼き込んだ初期化スクリプト（`/docker-entrypoint-initdb.d`）の実行、`docker run -e` で渡した `MYSQL_ROOT_PASSWORD` での接続、`--no-bake-env` で焼き込まなかった変数の受け渡し、テストコマンドの終了コード、権限を落とす処理の確認、代替モード、停止処理、`--pull` の値ごとのイメージの取得元、古い API のデーモンからのイメージの取得、`OCICOMPOSE_USER` によるユーザーの上書き | GitHub Actions の Ubuntu ランナー（amd64、arm64）。Docker Engine を使う |
 
 E2E テストでは、試作の `demo-runner/check.sh` と同じ観点（uid、CapEff、CapBnd、NoNewPrivs、mount の可否、ほかのサービスへのシグナルの可否）を確かめる。
 macOS のホストでの E2E テストは CI に含めず、リリース前に手動で確かめる。

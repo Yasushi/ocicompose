@@ -14,7 +14,7 @@
 1. runner イメージを作る。
 
    ```sh
-   docker build -t ocicompose-e2e/runner-debian:latest examples/runner-debian
+   docker build --load -t ocicompose-e2e/runner-debian:latest examples/runner-debian
    ```
 
 2. 統合イメージを作り、手元の Docker に読み込む。
@@ -34,6 +34,7 @@
 
 `--cap-add SYS_ADMIN` は、各サービスの rootfs に `/proc` を mount するために必要である。
 `--security-opt apparmor=unconfined` は、AppArmor が有効なホスト（Ubuntu など）で必要である。
+SELinux が有効なホスト（macOS の podman machine など）では、`--security-opt label=disable` も付ける。
 テストコマンドは、init が `CAP_SYS_ADMIN` を含むケーパビリティをすべて落としてから実行する。
 
 ## 自分の runner イメージへの差し替え
