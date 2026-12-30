@@ -153,6 +153,8 @@ podman は引き続き非保証とする。正式に対応するランタイム�
   - ローカルにない `busybox:1.36` を、既定の `--pull missing` でレジストリから取得できる。`--pull never` では、ローカルにないことのエラーになる。
   - `--platform linux/arm64` では、API の版が古いことを含むエラーになる。
 
+PR 32（0019）がマージされた `main`（`cfe7da0`）を取り込んだあとに、`make lint`、`make test`、E2E テスト（4 つに分けて並行に実行）、podman での `docker-daemon:` と `--pull missing` の `--load` のビルドをやり直し、すべて通った。
+
 確かめていないことは次のとおりである。
 
 - podman での統合イメージの起動と、`make e2e` の完走。上の環境の podman では、コンテナの中でプロセスを fork できない。
