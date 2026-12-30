@@ -77,6 +77,7 @@ ocicompose は、ホストで動く**ホスト用 CLI**（`ocicompose`）と、�
 
 ```
 ocicompose build [-f compose.yml] -t <tag> (--load | -o <file.tar>) [--platform linux/<arch>] [--pull missing|always|never] [--interpolate] [--env-file <path>]... [--bake-binds] [--no-bake-env] [--strict]
+ocicompose info
 ocicompose version
 ```
 
@@ -97,6 +98,25 @@ ocicompose version
 試作の `-init` オプションは廃止する。
 イメージ内用バイナリをホスト用 CLI に埋め込むため、外部から渡す必要がなくなるからである。
 開発者が手元でビルドしたイメージ内用バイナリを試すための隠しオプション（環境変数 `OCICOMPOSE_INIT_BINARY`）は残す。
+
+`info` は、不具合の報告にそのまま貼れるように、次の情報を Markdown で標準出力に書く。
+
+- ocicompose のバージョンと、バイナリの OS とアーキテクチャ
+- ホスト OS の名前と版、カーネルの版。macOS では Rosetta で動いているかどうか、Linux では WSL かどうか
+- コンテナランタイムの種類と、判別に使った値、`docker info` から選んだ値（ストレージドライバー、cgroup、セキュリティオプションなど）
+- `docker version` の標準出力。rootless の Docker Engine が書く `StateDir` のパスだけは `(omitted)` に置き換える
+
+ホスト名、ユーザー名、環境変数の値、プロキシとレジストリの設定、docker CLI の標準エラー出力は書かない。
+`docker info` からは、書くと決めたフィールドだけを取り出す。
+`DOCKER_HOST` は、設定されているかどうかだけを書く。
+ホームディレクトリのパスが値に入っていた場合は、`~` に置き換える。
+
+docker CLI がない場合やデーモンに接続できない場合も、集められなかった項目に理由を書いて終了コード 0 で終わる。
+報告したい不具合の状況で、報告の材料を集めるコマンドが失敗しないようにするためである。
+docker CLI の呼び出しは、1 回あたり 10 秒で打ち切る。
+
+コンテナランタイムの種類は、値を実際に確かめた Docker Engine（rootless を含む）と Podman だけを判別し、ほかは `unknown` と書く。
+macOS の Docker Engine は仮想マシンの中で動いているので、`Docker Engine` とは書かず `unknown` にする。
 
 ### イメージ内用バイナリ
 
@@ -951,3 +971,4 @@ macOS 上で確かめる対象は `build` の動作（イメージの取得、�
 - `services.json` に `schemaVersion` を、統合イメージに `io.ocicompose.version` ラベルを加える。
 - 平坦化で作る一時ファイルを、ビルドの終了時に消す。
 - `version` サブコマンドを加える。
+- 不具合の報告に要る情報を表示する `info` サブコマンドを加える。

@@ -73,6 +73,9 @@ E2E テストは、公式の mysql と redis を使う統合イメージを手�
 複数のプラットフォームを持つイメージのサブテストは、containerd image store を使う Docker でだけ実行し、classic の image store では飛ばす。
 classic の image store は、1 つの参照に複数のプラットフォームのイメージを持てないためである。
 
+`info` を確かめる `TestInfo` は、応答しないデーモンの代わりに、接続を受け付けて何も返さないソケットを使う。
+docker CLI の呼び出しを 10 秒で打ち切ることを 3 回分確かめるので、30 秒ほどかかる。
+
 API の版が古いデーモンでの取得を確かめる `TestOldDockerAPI` は、`build` に環境変数 `DOCKER_API_VERSION=1.44` を渡し、手元の Docker と古い API で通信させる。
 podman や古い Docker Engine を用意せずに、`docker save --platform` を使えない経路を確かめるためである。
 
@@ -135,7 +138,7 @@ docs/design.md の「リポジトリの構成」にあるほかのパッケー�
 
 | パス | 内容 |
 |---|---|
-| `cmd/ocicompose/` | ホスト用 CLI。`build` サブコマンドと `version` サブコマンドを実装している。`build` は、引数の解析、サービスの起動設定の合成、統合イメージの書き出しを受け持ち、イメージの取得、平坦化、bind のソースの走査と焼き込み、統合イメージの組み立ては `internal/image` に任せる |
+| `cmd/ocicompose/` | ホスト用 CLI。`build`、`info`、`version` サブコマンドを実装している。`build` は、引数の解析、サービスの起動設定の合成、統合イメージの書き出しを受け持ち、イメージの取得、平坦化、bind のソースの走査と焼き込み、統合イメージの組み立ては `internal/image` に任せる。`info` は不具合の報告に要る情報を集める。ホスト OS の情報の取り方は `info_linux.go`、`info_darwin.go`、`info_other.go` に分け、解析と判別はビルドタグのない `info.go` に置く |
 | `cmd/ocicompose-init/` | イメージ内用バイナリ。統合イメージには `/.ocicompose/ocicompose` の名前で置き、`/oc` のシンボリックリンクからも呼べる。`init`、`run`、`wait`、`exec`、`version` サブコマンドを実装している。`init` は引数を `internal/supervisor` に、`run`、`wait`、`exec` は引数を `internal/runner` に渡し、その戻り値を終了コードにする |
 | `internal/embedded/` | イメージ内用バイナリの埋め込み |
 | `internal/version/` | バージョン文字列 |

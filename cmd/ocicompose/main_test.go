@@ -21,6 +21,8 @@ func TestRun(t *testing.T) {
 		{name: "version", args: []string{"version"}, wantCode: exitOK, wantStdout: version.String() + "\n"},
 		// version に余分な引数を渡すと、引数の誤りとして終了コード 2 で終わる。
 		{name: "version に余分な引数", args: []string{"version", "x"}, wantCode: exitUsage, wantStderr: "unexpected arguments"},
+		// info に余分な引数を渡すと、情報を集めずに終了コード 2 で終わる。
+		{name: "info に余分な引数", args: []string{"info", "x"}, wantCode: exitUsage, wantStderr: "info: unexpected arguments"},
 		// 引数なしは、引数の誤りとして使い方を標準エラー出力に出す。
 		{name: "引数なし", args: nil, wantCode: exitUsage, wantStderr: "Usage:"},
 		// ヘルプの要求は、使い方を標準出力に出して正常終了する。

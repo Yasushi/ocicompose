@@ -2,7 +2,7 @@
 
 - Priority: Low
 - Created: 2026-12-27
-- Completed: {YYYY-MM-DD}
+- Completed: 2026-12-30
 - Model: Claude
 - Branch: feature/add-info-command
 - Polished: 2026-12-28
@@ -249,3 +249,60 @@ docker CLI を呼ぶ部分は、0018 と同じく、単体テストでは docker
 - CHANGELOG.md の `## develop` の `ADD` に、次の趣旨のエントリがある：不具合の報告に要る情報（ocicompose のバージョン、ホスト OS、コンテナランタイム、`docker version` の出力）を表示する `info` サブコマンドを加えた。ホスト名、パス、プロキシの設定などは出力しない。Docker が使えない場合も、集められた情報を表示して終了コード 0 で終わる。
 
 ## 解決方法
+
+設計方針のとおり、ホスト用 CLI に `info` サブコマンドを加えた。
+
+変更は次のとおりである。
+
+- `cmd/ocicompose/info.go`（新規、ビルドタグなし）：`runInfo` が 4 つの節を書く。docker CLI の呼び出しと失敗の理由は `dockerCLI`、`docker info` から取り出すフィールドは `dockerInfo`、ランタイムの判別は `detectRuntime`、ホームディレクトリの置き換えは `hideHome` に置いた。
+- `cmd/ocicompose/info_linux.go`、`info_darwin.go`、`info_other.go`（新規）：`hostItems` が `Host` の節の項目を返す。
+- `cmd/ocicompose/main.go`：`info` の振り分けと、`usage` の行を加えた。
+- `cmd/ocicompose/info_test.go`、`e2e/info_test.go`（新規）：単体テストと、E2E テストの `TestInfo` を加えた。
+- 文書：docs/design.md、CODEBASE.md、CHANGELOG.md を更新した。
+
+### 設計方針とテスト方針に書いた内容との違い
+
+- Podman は、`docker version` の Server の `Components` に `Podman Engine` があることで判別する。Podman 4.9.3 の `server platform` は `linux/amd64/ubuntu-24.04` で、「設計方針」の条件（`Podman` を含む）に当てはまらなかった。
+- Docker Desktop、colima、OrbStack、Rancher Desktop の値は確かめられなかったので、「設計方針」のとおり規則に入れなかった。`detected` は `unknown` になる。
+- Docker Engine の 2 つの規則は、ホストが Linux の場合だけ当てはめる。colima の規則がないと、`server platform` が `Docker Engine` で始まる仮想マシンの中の Docker を、macOS で `Docker Engine` と書くおそれがあるためである。Linux で動かした colima は区別できない。
+- `docker version` の標準出力は、`StateDir:` の値だけを `(omitted)` に置き換える。rootless の Docker Engine が、`XDG_RUNTIME_DIR` の下のパスを書くためである。「設計方針」の「Client の節の `Context:` 以外に利用者を特定しうる値を含まない」は、rootless では正しくなかった。
+- ホームディレクトリの置き換えは、前後がパスの名前の一部でない場合だけ行う。`HOME` が `/root` のときに単純に置き換えると、`/tmp/rootlesskit...` が `/tmp~lesskit...` になったためである。
+- 失敗の理由に、docker CLI を起動できない場合（`docker command could not be run`）、出力を JSON として読めない場合（`docker command printed unexpected output`）、値が空の場合（`not reported by docker`）、sysctl と uname の失敗を加えた。
+- E2E テストに、応答しないデーモンの場合を加えた。接続を受け付けて何も返さないソケットを使い、10 秒で打ち切ることを確かめる。
+
+### 不具合報告のテンプレート
+
+0021 は未完了（PR 25 が開いている）なので、`bug_report.yml` はまだない。
+4 つの欄を `environment` の欄にまとめる作業は、後に完了する 0021 が受け持つ。
+
+### 秘密の値と利用者を特定しうる値の確認
+
+- 単体テスト（`TestDockerInfoItems`）：ホスト名、ID、プロキシ、レジストリ、ラベル、パスと、未知のフィールドに目印を入れた `docker info` の JSON から作った出力の全体を、期待値と比べた。
+- 単体テスト（`TestInfoWithoutDocker`、`TestHideStateDir`、`TestHideHome`）：`DOCKER_HOST` の値、`StateDir` の値、ホームディレクトリが出ないことを確かめた。
+- E2E テスト（`TestInfo`）：実際の Docker で、デーモンの ID、ホームディレクトリ、接続できないソケットのパスが出ないことを確かめた。この環境のホスト名 `vm` は 3 文字以下なので、テストは確認を省いた。代わりに、出力に単語としての `vm` がないことを `grep -w` で確かめた。
+
+### 検証
+
+- `make vet`、`make test`：成功した。
+- `make lint`：golangci-lint 2.14.0 では指摘がない。`mise install` が入れる最新の 2.16.0 では、この issue で変えていない `internal/supervisor/supervisor_linux.go` の `os.Chmod` に gosec の G302 が出て失敗する。`main` にある同じ行への指摘であり、この issue では直していない。そのため、2.16.0 では `make check` は通らない。
+- `GOOS=darwin` の `golangci-lint run ./cmd/...` と、darwin、freebsd、windows 向けの `go vet ./cmd/ocicompose`：成功した。
+- `make e2e`：成功した。そのあとに `StateDir` とホームディレクトリの置き換えを直したので、直したバイナリで `TestInfo` だけをやり直し、成功した。
+- `main`（0031 の完了後、`128aac1`）を取り込んだあと：`make vet`、`make test`、`make e2e`、`make lint`（結果は上と同じ）をやり直し、`make e2e` の全体が、`StateDir` とホームディレクトリの置き換えを直したコードで成功した。衝突したのは CODEBASE.md の、両方が書き足した箇所だけである。次のランタイムの判別の確認はやり直していない。
+- `main`（0027 の完了後、`49bba1e`）を取り込んだあと：`make vet`、`make test`、`make lint` をやり直し、結果は上と同じだった。E2E テストは、`make build` のあと、時間を縮めるために 3 つのグループに分けて同時に実行し、14 個すべてが成功した。衝突したのは CHANGELOG.md と docs/design.md の、両方が書き足した箇所だけである。
+- 判別の規則は、次のランタイムで実際に `ocicompose info` を実行して確かめた。
+  - Docker Engine 29.10.2：`Docker Engine`
+  - rootless の Docker Engine 29.10.2（`docker:29-dind-rootless` のコンテナの中のデーモン）：`Docker Engine (rootless)`
+  - Podman 4.9.3（`podman system service` のソケットを `DOCKER_HOST` に指定）：`Podman`
+
+実行した環境は次のとおりである。
+
+- ホスト：Ubuntu 24.04.5 LTS（クラウドのコンテナ、Linux 6.18）、x86_64
+- Docker：Docker Engine 29.10.2（linux/amd64）
+- Go：go1.27.5 linux/amd64
+
+macOS では実行していない。
+`Host` の節の macOS の値（sysctl の名前と `rosetta` の判定）と、WSL での判定は確かめていない。
+
+### PR とマージコミット
+
+- PR: https://github.com/Yasushi/ocicompose/pull/37
