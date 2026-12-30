@@ -5,13 +5,13 @@
 - Completed: {YYYY-MM-DD}
 - Model: Opus 5.6
 - Branch: feature/add-selinux-mount-hint
-- Polished: {YYYY-MM-DD}
+- Polished: 2026-12-30
 - Refreshed: 2026-12-30
 
 ## 関連 issue
 
 - `0031`（完了 2026-12-30）: podman でのビルドの失敗を直した（https://github.com/Yasushi/ocicompose/pull/35 ）。その検証で、macOS の podman での mount の拒否が見つかった。`--security-opt label=disable` は、E2E テストの起動オプション、docs/design.md、`examples/mysql-redis/README.md` に加えた。init のログは変えていない。
-- `0021`（open）: 本文で、init が EACCES のときに出す案内の文言を引用している。文言を変えたら、引用も合わせる。
+- `0021`（open、実装は https://github.com/Yasushi/ocicompose/pull/25 ）: 本文で、init が EACCES のときに出す案内の文言を引用している。PR 25 の README.md の「必要な起動オプション」の表にも、SELinux の行がない。どちらも、この issue ではなく PR 25 のブランチで直す。PR 25 は、ほかの実装のあとにマージするためである。
 
 ## 目的
 
@@ -32,6 +32,8 @@ SELinux が有効なホストと podman は、docs/design.md で非保証とし�
 - `mountHint`（`internal/supervisor/supervisor.go`）は、mount の失敗の errno で案内を決める。EPERM なら `add --cap-add SYS_ADMIN to docker run`、EACCES なら `add --security-opt apparmor=unconfined to docker run` を返し、それ以外なら空文字列を返す。
 - 案内は、`internal/supervisor/supervisor_linux.go` が、mount に失敗して代替モードに切り替えるときのログの末尾に括弧で付ける。
 - `TestMountHint`（`internal/supervisor/supervisor_test.go`）が、errno ごとの案内を確かめる。
+- E2E テストの `TestFallback`（`e2e/e2e_test.go`）は、`--cap-add SYS_ADMIN` なしで起動したときの EPERM の案内を確かめる。EACCES の案内を確かめる E2E テストはない。
+- docs/design.md は、必要なオプションを「コンテナに必要な権限」に書いているが、init のログの案内の文言は書いていない。
 
 ### 観測した失敗
 
@@ -47,22 +49,28 @@ SELinux が有効なホストと podman は、docs/design.md で非保証とし�
 
 ## 設計方針
 
-次の方針を案とする。polish で確定する。
-
-- EACCES の案内を、AppArmor と SELinux の両方のオプションと、それぞれの対象が分かる文にする。文言の案は次のとおりである。
+- `mountHint` の EACCES の案内を次の文に変える。AppArmor と SELinux の両方のオプションと、それぞれの対象が分かる文にする。
 
   ```text
   add --security-opt apparmor=unconfined (AppArmor) or --security-opt label=disable (SELinux) to docker run
   ```
 
 - どちらによる拒否かは判別しない。errno はどちらも EACCES であり、区別できないためである。
-- 別の案は、`/proc/self/attr/current` などからホストのセキュリティモジュールを調べ、該当するオプションだけを案内することである。案内は短くなるが、環境ごとの確認が増える。
+- 両方を示すので、片方をすでに付けている利用者は、もう片方を試せばよいと分かる。「観測した失敗」の場合がこれに当たる。該当しないモジュールのオプションを付けても、mount の可否は変わらない。E2E テストは、どのホストでも両方のオプションを付けている。
+- `mountHint` のコメントに、EACCES ではどちらのモジュールによる拒否かを区別できないので両方を示すことを書く。
+- EPERM の案内と、ログのほかの部分は変えない。
+- docs/design.md と `examples/mysql-redis/README.md` は変えない。必要なオプションをすでに書いてあるためである。
+
+採らない案は次のとおりである。
+
+- `/proc/self/attr/current` などからホストのセキュリティモジュールを調べ、該当するオプションだけを案内する。案内は短くなるが、環境ごとの確認が増える。判定を誤ると、今と同じく、従っても解決しない案内になる。
+- `label=disable` だけを案内に加え、対象を書かない。利用者が、自分のホストに要るオプションを選べない。
 
 ## テスト方針
 
-- 単体テスト（`TestMountHint`）：EACCES の案内に、`--security-opt apparmor=unconfined` と `--security-opt label=disable` の両方が含まれることを確かめる。
-- E2E テストには加えない。SELinux が有効なホストが要るためである。
-- 手動の確認：macOS の podman で、`label=disable` を付けずに起動し、新しい案内がログに出ることを確かめる。
+- 単体テスト（`TestMountHint`）：EACCES の案内に、`--security-opt apparmor=unconfined` と `--security-opt label=disable` の両方が含まれることを確かめる。EPERM の案内にはどちらも含まれないことと、ENOENT の案内が空文字列であることも確かめる。
+- E2E テストには加えない。EACCES を起こすには、AppArmor か SELinux が有効なホストが要るためである。
+- 手動の確認：macOS の podman で、公式の mysql と redis を使う統合イメージを `--cap-add SYS_ADMIN --security-opt apparmor=unconfined` で起動し、新しい案内がログに出ることを確かめる。続けて `--security-opt label=disable` を加え、案内に従えば mount できることを確かめる。
 
 ## 完了条件
 
