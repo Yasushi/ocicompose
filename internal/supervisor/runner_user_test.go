@@ -67,8 +67,9 @@ func TestResolveRunnerUser(t *testing.T) {
 			want: spec.RunnerUser{UID: 1000, GID: 1000, Groups: []uint32{999}, Name: "runner", Home: "/home/runner"},
 		},
 		{
+			// グループを明示した指定では、runner が docker のメンバーでも補助グループを集めない。
 			name: "名前とグループ名", spec: "runner:docker", passwd: testPasswd,
-			want: spec.RunnerUser{UID: 1000, GID: 999, Groups: []uint32{999}, Name: "runner", Home: "/home/runner"},
+			want: spec.RunnerUser{UID: 1000, GID: 999, Name: "runner", Home: "/home/runner"},
 		},
 		{
 			name: "/etc/passwd にない uid と gid", spec: "4242:4343", passwd: testPasswd,
