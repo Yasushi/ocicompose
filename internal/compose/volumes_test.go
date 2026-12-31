@@ -331,6 +331,53 @@ func TestParseVolumesInterpolate(t *testing.T) {
 	}
 }
 
+// TestParseVolumeReadOnlyInterpolate は、長い書式の read_only に変数の記法を書いた場合に、
+// 展開した文字列を compose-go の loader と同じ規則で真偽値に変換することを確かめる（interpolatedBool）。
+// bind.create_host_path は compose-go の変換の対象外なので、展開した文字列は真偽値の誤りになる。
+func TestParseVolumeReadOnlyInterpolate(t *testing.T) {
+	const head = "services:\n  a:\n    image: x\n    volumes:\n      - type: bind\n        source: ./s\n        target: /t\n"
+	// readOnly は、焼き込む bind の read_only: true を無視することの警告である。read_only が true と読めたことの根拠になる。
+	readOnly := `c.yml:8:9: services.a.volumes[0].read_only: "read_only"` + bakeIgnoredWarning
+	tests := []struct {
+		name string
+		yaml string
+		vars map[string]string
+		// warn は警告の期待値である。err が空でないときは使わない。
+		warn []string
+		// err はエラーの期待値である。空ならエラーにならないことを期待する。
+		err string
+	}{
+		// true と false は、大文字と小文字を区別しない。
+		{name: "TRUE", yaml: head + "        read_only: ${RO}\n", vars: map[string]string{"RO": "TRUE"}, warn: []string{readOnly}},
+		{name: "false", yaml: head + "        read_only: ${RO}\n", vars: map[string]string{"RO": "false"}},
+		// yes は true として受け付け、YAML 1.2 では真偽値ではないことを警告する。
+		{name: "yes", yaml: head + "        read_only: ${RO}\n", vars: map[string]string{"RO": "yes"}, warn: []string{
+			`c.yml:8:20: services.a.volumes[0].read_only: "yes" is read as true for compatibility with docker compose, but it is not a boolean in YAML 1.2; use true`,
+			readOnly,
+		}},
+		{name: "真偽値でない", yaml: head + "        read_only: ${RO}\n", vars: map[string]string{"RO": "maybe"},
+			err: `c.yml:8:20: services.a.volumes[0].read_only: must be a boolean: the interpolated value is "maybe"`},
+		// 変数の記法を含まない "true" は、--interpolate を付けてもエラーのままである。
+		{name: "引用符で囲んだ true", yaml: head + "        read_only: \"true\"\n",
+			err: `c.yml:8:20: services.a.volumes[0].read_only: must be a boolean`},
+		{name: "create_host_path", yaml: head + "        bind:\n          create_host_path: ${C}\n", vars: map[string]string{"C": "true"},
+			err: `c.yml:9:29: services.a.volumes[0].bind.create_host_path: must be a boolean`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p, err := Parse([]byte(tt.yaml), "c.yml", ParseOptions{Vars: mapVars(tt.vars), BakeBinds: true})
+			if tt.err != "" {
+				checkErrorString(t, err, tt.err)
+				return
+			}
+			if err != nil {
+				t.Fatalf("解析に失敗した: %v", err)
+			}
+			assertWarnings(t, p.Warnings, tt.warn)
+		})
+	}
+}
+
 // TestLoadBindSources は、Load が bind のソースのホストの絶対パスを決めることを確かめる。
 // 相対パスは compose ファイルのあるディレクトリを、~ は HOME を起点にし、シンボリックリンクは解決せずに残す。
 func TestLoadBindSources(t *testing.T) {
