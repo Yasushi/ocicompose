@@ -335,11 +335,11 @@ func (d *decoder) interpolate(n *yaml.Node, p string, pos position) error {
 }
 
 // checkSyntax は、--interpolate なしのときに、decoder が読む値 n が変数の記法を含めば警告する。p は n の位置である。
-// 展開するとき（d.vars.Interpolate が true）は何もしない。
+// 展開するとき（d.vars.Interpolate が true）と、quietly の中（d.quiet が true）では何もしない。
 // アンカーで共有したノードは、最初に読んだ位置で 1 回だけ警告する。
 // 無視するキーの値は decoder が読まないので、この関数は呼ばれない。無視することをすでに警告しているので、重ねて警告しないためである。
 func (d *decoder) checkSyntax(n *yaml.Node, p string) {
-	if d.vars.Interpolate {
+	if d.vars.Interpolate || d.quiet {
 		return
 	}
 	r := resolve(n)
@@ -347,7 +347,6 @@ func (d *decoder) checkSyntax(n *yaml.Node, p string) {
 		return
 	}
 	d.syntaxChecked[r] = true
-	d.syntaxMarks = append(d.syntaxMarks, r)
 	if s := firstSyntax(r.Value); s != "" {
 		d.warnf(n, p, "%s", syntaxWarning(s))
 	}
