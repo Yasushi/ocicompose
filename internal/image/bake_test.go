@@ -193,7 +193,7 @@ func TestScanBindSourceError(t *testing.T) {
 			t.Fatalf("ディレクトリの権限を変えられなかった: %v", err)
 		}
 		// t.TempDir の後始末で消せるように、権限を戻す。
-		t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+		t.Cleanup(func() { _ = os.Chmod(locked, 0o700) }) //nolint:gosec // G302: ディレクトリの読み取りと検索の権限を戻すため。
 		_, err := ScanBindSource(src)
 		var pe *fs.PathError
 		if !errors.As(err, &pe) || pe.Path != locked {
