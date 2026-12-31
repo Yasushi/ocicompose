@@ -503,7 +503,7 @@ func isWindowsPath(s string) bool {
 // パスは次の順に決める。
 //  1. ~ で始まれば、os.UserHomeDir() に残りをつなぐ（~/x は <ホーム>/x、~foo/x は <ホーム>/foo/x になる）。
 //     ホームディレクトリが分からなければ、os.UserHomeDir のエラーを返す。
-//     compose-go の paths.ExpandUser は警告して ~ のまま残すが、そのまま進めると compose ファイルのディレクトリの下の ~ というディレクトリを探すことになり、
+//     compose-go の paths.ExpandUser はこの場合に警告して ~ のまま残すが、そのまま進めると compose ファイルのディレクトリの下の ~ というディレクトリを探すことになり、
 //     利用者の意図と異なるためである。
 //     なお、compose-go v2.17.0 の paths.ExpandUser は、~ だけのパスと ~/ で始まるパスだけを展開し、~foo/x はそのまま残す。
 //  2. 絶対パスでなければ、base とつなぐ。
