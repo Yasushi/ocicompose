@@ -1,9 +1,6 @@
 package compose
 
 import (
-	"errors"
-	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 )
@@ -14,18 +11,6 @@ import (
 // parseDiscard は、yaml を DiscardEnvValues を true にして解析する。vars のゼロ値は、展開しないことを表す。
 func parseDiscard(yaml string, vars Variables) (*Project, error) {
 	return Parse([]byte(yaml), "c.yml", ParseOptions{Vars: vars, DiscardEnvValues: true})
-}
-
-// checkErrorString は、err が *Error であり、文字列が want と一致することを確かめる。
-func checkErrorString(t *testing.T, err error, want string) {
-	t.Helper()
-	var ce *Error
-	if !errors.As(err, &ce) {
-		t.Fatalf("*Error のエラーを期待したが、%v が返った", err)
-	}
-	if ce.Error() != want {
-		t.Errorf("エラーが期待と異なる:\n got: %s\nwant: %s", ce.Error(), want)
-	}
 }
 
 // TestDiscardEnvInterpolate は、値を捨てる場合に、environment の値だけを展開しないことを確かめる。
@@ -256,15 +241,8 @@ func TestDiscardEnvNoInterpolateWarnings(t *testing.T) {
 // TestLoadDiscardEnvFile は、env_file の値を、--interpolate の有無によらず展開も警告もせず、書いたとおりに返すことを確かめる。
 func TestLoadDiscardEnvFile(t *testing.T) {
 	dir := t.TempDir()
-	composePath := filepath.Join(dir, "compose.yml")
-	for name, body := range map[string]string{
-		"compose.yml": "services:\n  s:\n    image: x\n    env_file: a.env\n",
-		"a.env":       "PW=${PW:?set PW}\nUNSET=${UNSET}\nDEFINED=\"${SECRET}\"\nNONE\n",
-	} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
-			t.Fatalf("ファイルを書き出せなかった: %v", err)
-		}
-	}
+	composePath := writeFile(t, dir, "compose.yml", "services:\n  s:\n    image: x\n    env_file: a.env\n")
+	writeFile(t, dir, "a.env", "PW=${PW:?set PW}\nUNSET=${UNSET}\nDEFINED=\"${SECRET}\"\nNONE\n")
 	for name, opts := range map[string]LoadOptions{
 		"展開する":  {DiscardEnvValues: true, Interpolate: true, Environ: []string{"SECRET=s"}},
 		"展開しない": {DiscardEnvValues: true},
