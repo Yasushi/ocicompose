@@ -41,7 +41,7 @@ func TestParseRunArgs(t *testing.T) {
 				t.Fatalf("解析に失敗した: %v", err)
 			}
 			if got.noWait != tt.want.noWait || got.timeout != tt.want.timeout || !slices.Equal(got.cmd, tt.want.cmd) {
-				t.Errorf("解析の結果が期待と異なる: got %+v, want %+v", got, tt.want)
+				t.Errorf("解析の結果が %+v、期待値は %+v", got, tt.want)
 			}
 		})
 	}
@@ -78,14 +78,14 @@ func TestParseWaitArgs(t *testing.T) {
 		t.Fatalf("引数なしの解析に失敗した: %v", err)
 	}
 	if got.timeout != spec.DefaultReadyTimeout {
-		t.Errorf("既定の待つ時間が期待と異なる: got %s, want %s", got.timeout, spec.DefaultReadyTimeout)
+		t.Errorf("既定の待つ時間が %s、期待値は %s", got.timeout, spec.DefaultReadyTimeout)
 	}
 	got, err = parseWaitArgs([]string{"--timeout", "5s"})
 	if err != nil {
 		t.Fatalf("--timeout の解析に失敗した: %v", err)
 	}
 	if got.timeout != 5*time.Second {
-		t.Errorf("待つ時間が期待と異なる: got %s, want %s", got.timeout, 5*time.Second)
+		t.Errorf("待つ時間が %s、期待値は %s", got.timeout, 5*time.Second)
 	}
 
 	for _, args := range [][]string{
@@ -217,7 +217,7 @@ func TestWaitReadyTimeout(t *testing.T) {
 		t.Errorf("待つ時間より前に返った: %s", d)
 	}
 	if want := "services not ready after 50ms"; err.Error() != want {
-		t.Errorf("エラーメッセージが期待と異なる: got %q, want %q", err.Error(), want)
+		t.Errorf("エラーメッセージが %q、期待値は %q", err.Error(), want)
 	}
 }
 
@@ -292,10 +292,10 @@ func TestReplaceHome(t *testing.T) {
 			orig := slices.Clone(tt.env)
 			got := replaceHome(tt.env, tt.uid, tt.home)
 			if !slices.Equal(got, tt.want) {
-				t.Errorf("置き換えた環境変数が期待と異なる: got %q, want %q", got, tt.want)
+				t.Errorf("置き換えた環境変数が %q、期待値は %q", got, tt.want)
 			}
 			if !slices.Equal(tt.env, orig) {
-				t.Errorf("引数の環境変数が書き換わった: got %q, want %q", tt.env, orig)
+				t.Errorf("引数の環境変数が %q に書き換わった、元の値は %q", tt.env, orig)
 			}
 		})
 	}
@@ -324,7 +324,7 @@ func TestExecEnv(t *testing.T) {
 	// readErr は、ファイルがあるのに読めない場合のエラーである。fs.ErrNotExist を包まない。
 	readErr := errors.New("decode service env: invalid")
 	notExist := fmt.Errorf("read service env: %w", fs.ErrNotExist)
-	cases := []struct {
+	tests := []struct {
 		name    string
 		svc     spec.Service
 		fileEnv []string
@@ -362,10 +362,10 @@ func TestExecEnv(t *testing.T) {
 			wantErr: true,
 		},
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := execEnv(&tc.svc, tc.fileEnv, tc.fileErr)
-			if tc.wantErr {
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := execEnv(&tt.svc, tt.fileEnv, tt.fileErr)
+			if tt.wantErr {
 				if err == nil {
 					t.Fatalf("エラーを期待したが、%q が返った", got)
 				}
@@ -374,8 +374,8 @@ func TestExecEnv(t *testing.T) {
 			if err != nil {
 				t.Fatalf("execEnv が失敗した: %v", err)
 			}
-			if !slices.Equal(got, tc.want) {
-				t.Errorf("環境変数が %q、期待値は %q", got, tc.want)
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("環境変数が %q、期待値は %q", got, tt.want)
 			}
 		})
 	}

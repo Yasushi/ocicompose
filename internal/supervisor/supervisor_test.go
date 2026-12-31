@@ -727,91 +727,131 @@ func TestMountHint(t *testing.T) {
 }
 
 // TestEnsureDir は、rootfs の中のディレクトリを、シンボリックリンクで rootfs の外に出ずに用意することを確かめる。
+// 場面ごとに新しい rootfs を使い、ほかの場面で作ったものに影響されないようにする。
 func TestEnsureDir(t *testing.T) {
-	outside := t.TempDir()
-	root := t.TempDir()
+	t.Run("存在しないディレクトリを作る", func(t *testing.T) {
+		root := t.TempDir()
+		// umask に関係なく指定の権限にする。
+		host, err := ensureDir(root, "/tmp", fs.ModeSticky|0o777)
+		if err != nil {
+			t.Fatalf("ディレクトリの用意に失敗した: %v", err)
+		}
+		if host != filepath.Join(root, "tmp") {
+			t.Errorf("返したパスが %s、期待値は %s", host, filepath.Join(root, "tmp"))
+		}
+		fi, err := os.Stat(host)
+		if err != nil {
+			t.Fatalf("作ったディレクトリの情報を取れなかった: %v", err)
+		}
+		if fi.Mode()&(fs.ModeSticky|fs.ModePerm) != fs.ModeSticky|0o777 {
+			t.Errorf("権限が %s、1777 を期待した", fi.Mode())
+		}
+	})
 
-	// 存在しないディレクトリは作り、umask に関係なく指定の権限にする。
-	host, err := ensureDir(root, "/tmp", fs.ModeSticky|0o777)
-	if err != nil {
-		t.Fatalf("予期しないエラー: %v", err)
-	}
-	if host != filepath.Join(root, "tmp") {
-		t.Errorf("返したパスが %s", host)
-	}
-	fi, err := os.Stat(host)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if fi.Mode()&(fs.ModeSticky|fs.ModePerm) != fs.ModeSticky|0o777 {
-		t.Errorf("権限が %s、1777 を期待した", fi.Mode())
-	}
+	t.Run("既存のディレクトリをそのまま使う", func(t *testing.T) {
+		root := t.TempDir()
+		if err := os.Mkdir(filepath.Join(root, "tmp"), 0o750); err != nil {
+			t.Fatalf("既存のディレクトリの作成に失敗した: %v", err)
+		}
+		host, err := ensureDir(root, "/tmp", 0o755)
+		if err != nil {
+			t.Fatalf("既存のディレクトリでエラーになった: %v", err)
+		}
+		if host != filepath.Join(root, "tmp") {
+			t.Errorf("返したパスが %s、期待値は %s", host, filepath.Join(root, "tmp"))
+		}
+	})
 
-	// すでにあるディレクトリは、そのまま使う。
-	if _, err = ensureDir(root, "/tmp", 0o755); err != nil {
-		t.Errorf("既存のディレクトリでエラー: %v", err)
-	}
+	t.Run("親のシンボリックリンクを rootfs の中で解決する", func(t *testing.T) {
+		root := t.TempDir()
+		// 親のディレクトリが絶対パスのシンボリックリンクである。ホストの側でたどると、rootfs の外の /real に作ってしまう。
+		if err := os.Mkdir(filepath.Join(root, "real"), 0o750); err != nil {
+			t.Fatalf("リンク先のディレクトリの作成に失敗した: %v", err)
+		}
+		if err := os.Symlink("/real", filepath.Join(root, "link")); err != nil {
+			t.Fatalf("シンボリックリンクの作成に失敗した: %v", err)
+		}
+		host, err := ensureDir(root, "/link/sub", 0o755)
+		if err != nil {
+			t.Fatalf("ディレクトリの用意に失敗した: %v", err)
+		}
+		if host != filepath.Join(root, "real", "sub") {
+			t.Errorf("返したパスが %s、親のシンボリックリンクを rootfs の中で解決した %s を期待した", host, filepath.Join(root, "real", "sub"))
+		}
+	})
 
-	// 親のディレクトリが絶対パスのシンボリックリンクなら、rootfs の中で解決する。
-	// ホストの側でたどると outside（rootfs の外）に作ってしまう。
-	if err = os.Mkdir(filepath.Join(root, "real"), 0o750); err != nil {
-		t.Fatal(err)
-	}
-	if err = os.Symlink("/real", filepath.Join(root, "link")); err != nil {
-		t.Fatal(err)
-	}
-	host, err = ensureDir(root, "/link/sub", 0o755)
-	if err != nil {
-		t.Fatalf("予期しないエラー: %v", err)
-	}
-	if host != filepath.Join(root, "real", "sub") {
-		t.Errorf("親のシンボリックリンクを rootfs の中で解決していない: %s", host)
-	}
+	t.Run("最後の要素のシンボリックリンクの先を使う", func(t *testing.T) {
+		root := t.TempDir()
+		// 最後の要素が、rootfs の中のディレクトリを指すシンボリックリンクである。
+		if err := os.Mkdir(filepath.Join(root, "real"), 0o750); err != nil {
+			t.Fatalf("リンク先のディレクトリの作成に失敗した: %v", err)
+		}
+		if err := os.Symlink("/real", filepath.Join(root, "dev")); err != nil {
+			t.Fatalf("シンボリックリンクの作成に失敗した: %v", err)
+		}
+		host, err := ensureDir(root, "/dev", 0o755)
+		if err != nil {
+			t.Fatalf("ディレクトリの用意に失敗した: %v", err)
+		}
+		if host != filepath.Join(root, "real") {
+			t.Errorf("返したパスが %s、最後の要素のシンボリックリンクを rootfs の中で解決した %s を期待した", host, filepath.Join(root, "real"))
+		}
+	})
 
-	// 最後の要素が rootfs の中のディレクトリを指すシンボリックリンクなら、その先を使う。
-	if err = os.Symlink("/real", filepath.Join(root, "dev")); err != nil {
-		t.Fatal(err)
-	}
-	host, err = ensureDir(root, "/dev", 0o755)
-	if err != nil {
-		t.Fatalf("予期しないエラー: %v", err)
-	}
-	if host != filepath.Join(root, "real") {
-		t.Errorf("最後の要素のシンボリックリンクを rootfs の中で解決していない: %s", host)
-	}
+	t.Run("循環するシンボリックリンクをディレクトリに置き換える", func(t *testing.T) {
+		root := t.TempDir()
+		// 最後の要素が自分自身を指すシンボリックリンク（/proc が /proc を指す）である。ホストの側でたどると、コンテナの /proc に mount してしまう。
+		if err := os.Symlink("/proc", filepath.Join(root, "proc")); err != nil {
+			t.Fatalf("シンボリックリンクの作成に失敗した: %v", err)
+		}
+		host, err := ensureDir(root, "/proc", 0o755)
+		if err != nil {
+			t.Fatalf("ディレクトリの用意に失敗した: %v", err)
+		}
+		if host != filepath.Join(root, "proc") {
+			t.Errorf("返したパスが %s、期待値は %s", host, filepath.Join(root, "proc"))
+		}
+		fi, err := os.Lstat(host)
+		if err != nil {
+			t.Fatalf("置き換えたディレクトリの情報を取れなかった: %v", err)
+		}
+		if !fi.IsDir() {
+			t.Errorf("種類が %s、ディレクトリを期待した", fi.Mode())
+		}
+	})
 
-	// 最後の要素が自分自身を指すシンボリックリンク（/proc が /proc を指す）なら、リンクを消してディレクトリを作る。
-	// ホストの側でたどると、コンテナの /proc に mount してしまう。
-	if err = os.Symlink("/proc", filepath.Join(root, "proc")); err != nil {
-		t.Fatal(err)
-	}
-	host, err = ensureDir(root, "/proc", 0o755)
-	if err != nil {
-		t.Fatalf("予期しないエラー: %v", err)
-	}
-	fi, err = os.Lstat(host)
-	if err != nil || !fi.IsDir() || host != filepath.Join(root, "proc") {
-		t.Errorf("循環するシンボリックリンクをディレクトリに置き換えていない: %s %v", host, err)
-	}
+	t.Run("存在しない先を指すシンボリックリンクをディレクトリに置き換える", func(t *testing.T) {
+		outside := t.TempDir()
+		root := t.TempDir()
+		if err := os.Symlink(filepath.Join(outside, "sys"), filepath.Join(root, "sys")); err != nil {
+			t.Fatalf("シンボリックリンクの作成に失敗した: %v", err)
+		}
+		host, err := ensureDir(root, "/sys", 0o755)
+		if err != nil {
+			t.Fatalf("ディレクトリの用意に失敗した: %v", err)
+		}
+		fi, err := os.Lstat(host)
+		if err != nil {
+			t.Fatalf("置き換えたディレクトリの情報を取れなかった: %v", err)
+		}
+		if host != filepath.Join(root, "sys") || !fi.IsDir() {
+			t.Errorf("返したパスが %s（種類 %s）、ディレクトリの %s を期待した", host, fi.Mode(), filepath.Join(root, "sys"))
+		}
+		// rootfs の外には何も作らない。
+		if _, err = os.Lstat(filepath.Join(outside, "sys")); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("rootfs の外にディレクトリを作った: %v", err)
+		}
+	})
 
-	// 存在しない先を指すシンボリックリンクも、リンクを消してディレクトリを作る。rootfs の外には何も作らない。
-	if err = os.Symlink(filepath.Join(outside, "sys"), filepath.Join(root, "sys")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = ensureDir(root, "/sys", 0o755); err != nil {
-		t.Fatalf("予期しないエラー: %v", err)
-	}
-	if _, err = os.Lstat(filepath.Join(outside, "sys")); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("rootfs の外にディレクトリを作った: %v", err)
-	}
-
-	// ディレクトリでないファイルは、エラーにする。
-	if err = os.WriteFile(filepath.Join(root, "file"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = ensureDir(root, "/file", 0o755); err == nil {
-		t.Error("ディレクトリでないファイルでエラーにならなかった")
-	}
+	t.Run("ディレクトリでないファイルはエラーにする", func(t *testing.T) {
+		root := t.TempDir()
+		if err := os.WriteFile(filepath.Join(root, "file"), nil, 0o600); err != nil {
+			t.Fatalf("ファイルの作成に失敗した: %v", err)
+		}
+		if _, err := ensureDir(root, "/file", 0o755); err == nil {
+			t.Error("ディレクトリでないファイルでエラーにならなかった")
+		}
+	})
 }
 
 // TestReplaceFile は、rootfs の中のファイルを消してから作り直し、シンボリックリンクの先に書き込まないことを確かめる。
@@ -819,22 +859,22 @@ func TestReplaceFile(t *testing.T) {
 	outside := t.TempDir()
 	root := t.TempDir()
 	if err := os.Mkdir(filepath.Join(root, "etc"), 0o750); err != nil {
-		t.Fatal(err)
+		t.Fatalf("/etc の作成に失敗した: %v", err)
 	}
 	// /etc/hosts が rootfs の外を指すシンボリックリンクでも、リンクを消して rootfs の中に作る。
 	target := filepath.Join(outside, "hosts")
 	if err := os.WriteFile(target, []byte("outside\n"), 0o600); err != nil {
-		t.Fatal(err)
+		t.Fatalf("rootfs の外のファイルの作成に失敗した: %v", err)
 	}
 	if err := os.Symlink(target, filepath.Join(root, "etc", "hosts")); err != nil {
-		t.Fatal(err)
+		t.Fatalf("シンボリックリンクの作成に失敗した: %v", err)
 	}
 	if err := replaceFile(root, "/etc/hosts", []byte("inside\n"), 0o644); err != nil {
 		t.Fatalf("予期しないエラー: %v", err)
 	}
 	fi, err := os.Lstat(filepath.Join(root, "etc", "hosts"))
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("作ったファイルの情報を取れなかった: %v", err)
 	}
 	if !fi.Mode().IsRegular() || fi.Mode().Perm() != 0o644 {
 		t.Errorf("作ったファイルの種類と権限が %s、0644 の通常のファイルを期待した", fi.Mode())

@@ -26,7 +26,7 @@ const (
 
 // TestSelectRunnerUser は、テストコマンドのユーザーの指定を選ぶ順序を確かめる。
 func TestSelectRunnerUser(t *testing.T) {
-	tests := []struct {
+	cases := []struct {
 		name       string
 		env        string
 		image      string
@@ -40,11 +40,11 @@ func TestSelectRunnerUser(t *testing.T) {
 		{name: "前後の空白を取り除かない", env: " 1000", image: "runner", wantSource: "OCICOMPOSE_USER", wantSpec: " 1000"},
 		{name: "どちらもなければ既定の root になる", wantSource: "default", wantSpec: ""},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			source, userSpec := selectRunnerUser(tt.env, tt.image)
-			if source != tt.wantSource || userSpec != tt.wantSpec {
-				t.Errorf("出所 %q と指定 %q が返った。期待値は %q と %q", source, userSpec, tt.wantSource, tt.wantSpec)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			source, userSpec := selectRunnerUser(tc.env, tc.image)
+			if source != tc.wantSource || userSpec != tc.wantSpec {
+				t.Errorf("出所 %q と指定 %q が返った。期待値は %q と %q", source, userSpec, tc.wantSource, tc.wantSpec)
 			}
 		})
 	}
@@ -52,7 +52,7 @@ func TestSelectRunnerUser(t *testing.T) {
 
 // TestResolveRunnerUser は、指定の解決の結果と、エントリーを加える必要があるかの判定を確かめる。
 func TestResolveRunnerUser(t *testing.T) {
-	tests := []struct {
+	cases := []struct {
 		name      string
 		spec      string
 		passwd    string
@@ -95,19 +95,19 @@ func TestResolveRunnerUser(t *testing.T) {
 			want: spec.RunnerUser{UID: 5000, GID: 5000, Home: "/run/ocicompose/home"}, needEntry: true,
 		},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, needEntry, err := resolveRunnerUser(spec.RunnerSourceEnv, tt.spec, []byte(tt.passwd), []byte(testGroup))
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, needEntry, err := resolveRunnerUser(spec.RunnerSourceEnv, tc.spec, []byte(tc.passwd), []byte(testGroup))
 			if err != nil {
 				t.Fatalf("resolveRunnerUser が失敗した: %v", err)
 			}
 			// 出所と指定は、どのケースでも渡した値がそのまま入る。
-			tt.want.Source, tt.want.Spec = spec.RunnerSourceEnv, tt.spec
-			if !reflect.DeepEqual(got, tt.want) {
-				t.Errorf("解決した結果が %#v、期待値は %#v", got, tt.want)
+			tc.want.Source, tc.want.Spec = spec.RunnerSourceEnv, tc.spec
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("解決した結果が %#v、期待値は %#v", got, tc.want)
 			}
-			if needEntry != tt.needEntry {
-				t.Errorf("エントリーが必要かの判定が %t、期待値は %t", needEntry, tt.needEntry)
+			if needEntry != tc.needEntry {
+				t.Errorf("エントリーが必要かの判定が %t、期待値は %t", needEntry, tc.needEntry)
 			}
 		})
 	}
@@ -116,7 +116,7 @@ func TestResolveRunnerUser(t *testing.T) {
 // TestRunnerUserFailure は、解決できない指定のログの文言と終了コードを、出所ごとに確かめる。
 // OCICOMPOSE_USER の誤りは利用者が渡した値の誤りなので 2、イメージの値の誤りは 1 になる。
 func TestRunnerUserFailure(t *testing.T) {
-	tests := []struct {
+	cases := []struct {
 		name    string
 		spec    string
 		wantErr string
@@ -138,15 +138,15 @@ func TestRunnerUserFailure(t *testing.T) {
 		{source: spec.RunnerSourceEnv, prefix: "OCICOMPOSE_USER: ", code: ExitUsage},
 		{source: spec.RunnerSourceImage, prefix: "runner user: ", code: ExitFailure},
 	}
-	for _, tt := range tests {
+	for _, tc := range cases {
 		for _, s := range sources {
-			t.Run(tt.name+"/"+s.source, func(t *testing.T) {
-				_, _, err := resolveRunnerUser(s.source, tt.spec, []byte(testPasswd+testEntry), []byte(testGroup))
+			t.Run(tc.name+"/"+s.source, func(t *testing.T) {
+				_, _, err := resolveRunnerUser(s.source, tc.spec, []byte(testPasswd+testEntry), []byte(testGroup))
 				if err == nil {
 					t.Fatal("エラーを期待したが、エラーにならなかった")
 				}
 				msg, code := runnerUserFailure(err)
-				if want := s.prefix + tt.wantErr; msg != want {
+				if want := s.prefix + tc.wantErr; msg != want {
 					t.Errorf("ログの文言が %q、期待値は %q", msg, want)
 				}
 				if code != s.code {
@@ -214,7 +214,7 @@ func TestRuntimeEntryExtraFields(t *testing.T) {
 
 // TestLogRunnerUser は、決めたユーザーのログの文言を、出所ごとと privileged の有無で確かめる。
 func TestLogRunnerUser(t *testing.T) {
-	tests := []struct {
+	cases := []struct {
 		name       string
 		user       spec.RunnerUser
 		privileged bool
@@ -238,12 +238,12 @@ func TestLogRunnerUser(t *testing.T) {
 				"[ocicompose] runner user: x-ocicompose.privileged is set; capabilities are not dropped and no_new_privs is not set\n",
 		},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
 			var buf bytes.Buffer
-			logRunnerUser(tt.user, tt.privileged, &logger{w: &buf})
-			if buf.String() != tt.want {
-				t.Errorf("ログが %q、期待値は %q", buf.String(), tt.want)
+			logRunnerUser(tc.user, tc.privileged, &logger{w: &buf})
+			if buf.String() != tc.want {
+				t.Errorf("ログが %q、期待値は %q", buf.String(), tc.want)
 			}
 		})
 	}
@@ -293,7 +293,7 @@ func TestUpdatePasswd(t *testing.T) {
 	const imageUser = "ocicompose:x:2000:2000::/home/ocicompose:/bin/sh\n"
 	const otherEntry = "ocicompose:x:5000:5000:ocicompose runtime user:/run/ocicompose/home:/bin/sh\n"
 	const added = "[ocicompose] runner user: added PATH entry ocicompose for uid 4242 with home /run/ocicompose/home\n"
-	tests := []struct {
+	cases := []struct {
 		name      string
 		passwd    string
 		needEntry bool
@@ -315,24 +315,24 @@ func TestUpdatePasswd(t *testing.T) {
 			wantLog: "[ocicompose] runner user: cannot add uid 4242 to PATH: user name \"ocicompose\" is already used by uid 2000; the test command runs without a user name\n",
 		},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			p := writePasswd(t, tt.passwd, 0o644)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := writePasswd(t, tc.passwd, 0o644)
 			before, err := os.Stat(p)
 			if err != nil {
 				t.Fatalf("passwd の情報を取れなかった: %v", err)
 			}
 			u := spec.RunnerUser{UID: 4242, GID: 4343, Home: spec.RunnerHomePath}
 			var buf bytes.Buffer
-			updatePasswd(p, []byte(tt.passwd), &u, tt.needEntry, &logger{w: &buf})
+			updatePasswd(p, []byte(tc.passwd), &u, tc.needEntry, &logger{w: &buf})
 
-			if got := readPasswd(t, p); got != tt.want {
-				t.Errorf("passwd の内容が %q、期待値は %q", got, tt.want)
+			if got := readPasswd(t, p); got != tc.want {
+				t.Errorf("passwd の内容が %q、期待値は %q", got, tc.want)
 			}
-			if u.Name != tt.wantName {
-				t.Errorf("名前が %q、期待値は %q", u.Name, tt.wantName)
+			if u.Name != tc.wantName {
+				t.Errorf("名前が %q、期待値は %q", u.Name, tc.wantName)
 			}
-			if want := strings.ReplaceAll(tt.wantLog, "PATH", p); buf.String() != want {
+			if want := strings.ReplaceAll(tc.wantLog, "PATH", p); buf.String() != want {
 				t.Errorf("ログが %q、期待値は %q", buf.String(), want)
 			}
 			// 置き換えると別のファイルになるので、内容が変わらない場合に書き換えていないことを、同じファイルかどうかで確かめる。
@@ -340,7 +340,7 @@ func TestUpdatePasswd(t *testing.T) {
 			if err != nil {
 				t.Fatalf("passwd の情報を取れなかった: %v", err)
 			}
-			if tt.passwd == tt.want && !os.SameFile(before, after) {
+			if tc.passwd == tc.want && !os.SameFile(before, after) {
 				t.Error("内容が変わらないのに passwd を置き換えた")
 			}
 		})
@@ -354,7 +354,7 @@ func TestUpdatePasswdSymlink(t *testing.T) {
 	if err := os.Symlink(target, link); err != nil {
 		t.Fatalf("シンボリックリンクを作れなかった: %v", err)
 	}
-	tests := []struct {
+	cases := []struct {
 		name      string
 		needEntry bool
 		wantLog   string
@@ -368,13 +368,13 @@ func TestUpdatePasswdSymlink(t *testing.T) {
 			wantLog: "[ocicompose] runner user: cannot remove the previous ocicompose entry from " + link + ": " + link + " is a symbolic link\n",
 		},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
 			u := spec.RunnerUser{UID: 5000, GID: 5000, Home: spec.RunnerHomePath}
 			var buf bytes.Buffer
-			updatePasswd(link, []byte(testPasswd+testEntry), &u, tt.needEntry, &logger{w: &buf})
-			if buf.String() != tt.wantLog {
-				t.Errorf("ログが %q、期待値は %q", buf.String(), tt.wantLog)
+			updatePasswd(link, []byte(testPasswd+testEntry), &u, tc.needEntry, &logger{w: &buf})
+			if buf.String() != tc.wantLog {
+				t.Errorf("ログが %q、期待値は %q", buf.String(), tc.wantLog)
 			}
 			if u.Name != "" {
 				t.Errorf("名前が %q になった。エントリーを加えられないので空のはずである", u.Name)
