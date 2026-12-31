@@ -28,7 +28,9 @@ const (
 // 行だけを特定できる誤り（env_file のファイルの中身の誤り）では列を省いて <ファイル名>:<行>: <キーの位置>: <理由> とする。
 // どのキーにも属さない誤り（YAML の構文の誤りなど）ではキーの位置を省く。
 type Error struct {
-	// File は、Load に渡したパス、または Parse に渡したファイル名である。
+	// File は、誤りのあるファイルのパスである。
+	// compose ファイルの誤りでは、Load に渡したパスか Parse に渡したファイル名である。
+	// Load が読む .env、--env-file、env_file のファイルの誤りでは、そのファイルを解決したパスである。
 	File string
 	// Line と Column は、誤りのある値やキーがファイルの中で始まる位置である。
 	// どちらも 1 から数え、0 は位置を特定できないことを表す。Line が正で Column が 0 なら、行だけを特定できることを表す。
@@ -48,9 +50,15 @@ func (e *Error) Error() string {
 	return formatLocated(e.File, e.Line, e.Column, e.Path, e.Reason)
 }
 
-// Warning は、compose ファイルのうち ocicompose が無視する箇所を表す。Project.Warnings に入る。
+// Warning は、ビルドを止めないが利用者に知らせる箇所を表す。Project.Warnings に入る。
 //
-// 警告の対象は、ocicompose が対応しないキーと値、および required: false で依存先がファイルにない依存である。
+// 警告の対象は次のとおりである。並ぶ順は Project.Warnings にある。
+//   - ocicompose が対応しないキーと値、required: false で依存先がファイルにない依存、焼き込まずに無視する bind
+//   - --interpolate での未定義の変数と、--interpolate なしで書いた変数の記法
+//   - YAML 1.1 と 1.2 で真偽値の解釈が異なる値
+//   - 読めない .env のファイル
+//
+// File は、compose ファイルのほか、.env、--env-file、env_file のファイルのパスにもなる。
 // String() は Error.Error() と同じ形（<ファイル名>:<行>:<列>: <キーの位置>: <理由>）の 1 行を返す。
 // 各フィールドの意味は Error の同じ名前のフィールドと同じである。
 type Warning struct {
