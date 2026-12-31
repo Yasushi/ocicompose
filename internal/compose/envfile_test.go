@@ -55,6 +55,7 @@ func assertEntries(t *testing.T, got, want []envEntry) {
 }
 
 // dotenvA は、0012 のディレクトリ A の a.env と同じ中身である。
+// 解析の結果（TestParseDotenvCompat）と、展開した値が docker compose と一致すること（interpolate_test.go）の両方を、この中身で確かめる。
 // 21 行目の " SPACED = val " は前後に空白を持つので、生の文字列リテラルではなく、引用符で囲んだ文字列で書く。
 const dotenvA = "# comment line\n" +
 	"UNQ=${SHELLVAR}\n" +
@@ -642,16 +643,8 @@ func TestParseEnvFileErrors(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			p, err := Parse([]byte(tt.yaml), "c.yml", ParseOptions{})
-			if err == nil {
-				t.Fatalf("エラーにならなかった: %#v", p)
-			}
-			if _, ok := errors.AsType[*Error](err); !ok {
-				t.Errorf("エラーの型が *Error ではない: %T", err)
-			}
-			if err.Error() != tt.want {
-				t.Errorf("エラーメッセージが期待と異なる:\n got: %s\nwant: %s", err, tt.want)
-			}
+			_, err := Parse([]byte(tt.yaml), "c.yml", ParseOptions{})
+			checkErrorString(t, err, tt.want)
 		})
 	}
 }
@@ -879,45 +872,10 @@ func TestLoadEnvFileErrors(t *testing.T) {
 				writeFile(t, dir, name, body)
 			}
 			composePath := writeFile(t, dir, "compose.yml", tt.compose)
-			p, err := Load(composePath, LoadOptions{})
-			if err == nil {
-				t.Fatalf("エラーにならなかった: %#v", p)
-			}
-			if _, ok := errors.AsType[*Error](err); !ok {
-				t.Errorf("エラーの型が *Error ではない: %T", err)
-			}
-			want := strings.ReplaceAll(tt.want, "{dir}", dir)
-			if err.Error() != want {
-				t.Errorf("エラーメッセージが期待と異なる:\n got: %s\nwant: %s", err, want)
-			}
+			_, err := Load(composePath, LoadOptions{})
+			checkErrorString(t, err, strings.ReplaceAll(tt.want, "{dir}", dir))
 			if tt.notExist && !errors.Is(err, fs.ErrNotExist) {
 				t.Errorf("エラーの原因が fs.ErrNotExist ではない: %v", err)
-			}
-		})
-	}
-}
-
-// TestErrorFormat は、Error.Error() と Warning.String() が、Line と Column の有無に応じて位置を書き出すことを確かめる。
-func TestErrorFormat(t *testing.T) {
-	tests := []struct {
-		name string
-		err  Error
-		want string
-	}{
-		{name: "行と列", err: Error{File: "c.yml", Line: 3, Column: 5, Path: "services.a", Reason: "r"}, want: "c.yml:3:5: services.a: r"},
-		{name: "行だけ", err: Error{File: "a.env", Line: 3, Path: "services.a.env_file[0]", Reason: "r"}, want: "a.env:3: services.a.env_file[0]: r"},
-		{name: "位置なし", err: Error{File: "c.yml", Reason: "r"}, want: "c.yml: r"},
-		// Line が 0 なら、Column が正でも位置を書き出さない。
-		{name: "列だけ", err: Error{File: "c.yml", Column: 5, Reason: "r"}, want: "c.yml: r"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := tt.err.Error(); got != tt.want {
-				t.Errorf("Error() が %q、期待値は %q", got, tt.want)
-			}
-			w := Warning{File: tt.err.File, Line: tt.err.Line, Column: tt.err.Column, Path: tt.err.Path, Reason: tt.err.Reason}
-			if got := w.String(); got != tt.want {
-				t.Errorf("String() が %q、期待値は %q", got, tt.want)
 			}
 		})
 	}

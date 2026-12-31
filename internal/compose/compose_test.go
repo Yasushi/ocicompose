@@ -63,6 +63,19 @@ func assertWarnings(t *testing.T, got []Warning, want []string) {
 	}
 }
 
+// checkErrorString は、err が *Error であり、文字列が want と一致することを確かめる。
+// err が nil の場合と *Error でない場合は、テストを止める。
+func checkErrorString(t *testing.T, err error, want string) {
+	t.Helper()
+	ce, ok := errors.AsType[*Error](err)
+	if !ok {
+		t.Fatalf("*Error のエラーを期待したが、%v が返った", err)
+	}
+	if ce.Error() != want {
+		t.Errorf("エラーが期待と異なる:\n got: %s\nwant: %s", ce.Error(), want)
+	}
+}
+
 // serviceNames は p のサービス名を並びのまま返す。
 func serviceNames(p *Project) []string {
 	names := make([]string, 0, len(p.Services))
@@ -397,15 +410,9 @@ func TestLoadMerge(t *testing.T) {
 func TestLoadNotExist(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "missing.yml")
 	_, err := Load(path, LoadOptions{})
-	if err == nil {
-		t.Fatal("存在しないファイルでエラーにならなかった")
-	}
+	checkErrorString(t, err, path+": cannot read file: open: no such file or directory")
 	if !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("エラーの原因が fs.ErrNotExist ではない: %v", err)
-	}
-	want := path + ": cannot read file: open: no such file or directory"
-	if err.Error() != want {
-		t.Errorf("エラーメッセージが期待と異なる:\n got: %s\nwant: %s", err, want)
 	}
 }
 
@@ -838,16 +845,8 @@ func TestParseErrors(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			p, err := Parse([]byte(tt.yaml), "c.yml", ParseOptions{})
-			if err == nil {
-				t.Fatalf("エラーにならなかった: %#v", p)
-			}
-			if _, ok := errors.AsType[*Error](err); !ok {
-				t.Errorf("エラーの型が *Error ではない: %T", err)
-			}
-			if err.Error() != tt.want {
-				t.Errorf("エラーメッセージが期待と異なる:\n got: %s\nwant: %s", err, tt.want)
-			}
+			_, err := Parse([]byte(tt.yaml), "c.yml", ParseOptions{})
+			checkErrorString(t, err, tt.want)
 		})
 	}
 }

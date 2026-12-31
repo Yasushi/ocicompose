@@ -115,13 +115,7 @@ func TestInterpolateErrors(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.value, func(t *testing.T) {
 			_, err := parseInterpolated("services:\n  s:\n    image: x\n    environment:\n      V: '"+tt.value+"'\n", vars)
-			var ce *Error
-			if !errors.As(err, &ce) {
-				t.Fatalf("*Error のエラーを期待したが、%v が返った", err)
-			}
-			if ce.Error() != tt.want {
-				t.Errorf("エラーが期待と異なる:\n got: %s\nwant: %s", ce.Error(), tt.want)
-			}
+			checkErrorString(t, err, tt.want)
 		})
 	}
 }
@@ -283,19 +277,13 @@ services:
 
 	t.Run("無視するキーのエラー", func(t *testing.T) {
 		_, err := parseInterpolated("services:\n  s:\n    image: x\n    ports: ['${P:?ports needs P}']\n", vars)
-		want := `c.yml:4:13: services.s.ports[0]: required variable P is missing a value: ports needs P`
-		if err == nil || err.Error() != want {
-			t.Errorf("エラーが期待と異なる:\n got: %v\nwant: %s", err, want)
-		}
+		checkErrorString(t, err, `c.yml:4:13: services.s.ports[0]: required variable P is missing a value: ports needs P`)
 	})
 
 	t.Run("image が空になる", func(t *testing.T) {
 		// 展開した結果が空文字列の image は、書かなかったのと同じく image is required のエラーになる。
 		_, err := parseInterpolated("services:\n  s:\n    image: ${NOIMG:-}\n", vars)
-		want := `c.yml:3:5: services.s.image: image is required`
-		if err == nil || err.Error() != want {
-			t.Errorf("エラーが期待と異なる:\n got: %v\nwant: %s", err, want)
-		}
+		checkErrorString(t, err, `c.yml:3:5: services.s.image: image is required`)
 	})
 }
 
@@ -382,9 +370,7 @@ func TestInterpolateTypes(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			p, err := parseInterpolated(tt.yaml, tt.vars)
 			if tt.err != "" {
-				if err == nil || err.Error() != tt.err {
-					t.Fatalf("エラーが期待と異なる:\n got: %v\nwant: %s", err, tt.err)
-				}
+				checkErrorString(t, err, tt.err)
 				return
 			}
 			if err != nil {
@@ -632,13 +618,7 @@ func TestLoadInterpolateProjectEnvErrors(t *testing.T) {
 				writeFile(t, dir, ".env", tt.dotenv)
 			}
 			_, err := Load(composePath, tt.opts)
-			var ce *Error
-			if !errors.As(err, &ce) {
-				t.Fatalf("*Error のエラーを期待したが、%v が返った", err)
-			}
-			if ce.Error() != tt.want {
-				t.Errorf("エラーが期待と異なる:\n got: %s\nwant: %s", ce.Error(), tt.want)
-			}
+			checkErrorString(t, err, tt.want)
 		})
 	}
 
@@ -715,7 +695,7 @@ func TestLoadInterpolateEnvFileCompat(t *testing.T) {
 	// 出力 A：ディレクトリ A のコンテナの環境変数。
 	t.Run("出力 A", func(t *testing.T) {
 		dir := t.TempDir()
-		writeFile(t, dir, "a.env", envFileA)
+		writeFile(t, dir, "a.env", dotenvA)
 		writeFile(t, dir, "b.env", "INFILE_DUP=b\n")
 		writeFile(t, dir, ".env", "DOTENV_ONLY=dotenv-value\nINH_DOTENV=dotenv-inh\n")
 		cp := writeFile(t, dir, "compose.yml", "services:\n  s:\n    image: debian:13\n    env_file:\n      - a.env\n      - b.env\n"+
@@ -801,50 +781,9 @@ func TestLoadInterpolateEnvFileCompat(t *testing.T) {
 		writeFile(t, dir, "e.env", "A=1\nREQ=${NOPE:?nope is required}\n")
 		cp := writeFile(t, dir, "compose.yml", "services:\n  s:\n    image: debian:13\n    env_file: e.env\n")
 		_, err := Load(cp, LoadOptions{Interpolate: true})
-		want := filepath.Join(dir, "e.env") + `:2: services.s.env_file: required variable NOPE is missing a value: nope is required`
-		if err == nil || err.Error() != want {
-			t.Errorf("エラーが期待と異なる:\n got: %v\nwant: %s", err, want)
-		}
+		checkErrorString(t, err, filepath.Join(dir, "e.env")+`:2: services.s.env_file: required variable NOPE is missing a value: nope is required`)
 	})
 }
-
-// envFileA は、0012 のディレクトリ A の a.env である。
-const envFileA = `# comment line
-UNQ=${SHELLVAR}
-UNQ2=$SHELLVAR
-DQ="${SHELLVAR}"
-SQ='${SHELLVAR}'
-DEF=${UNSET_VAR:-dflt}
-DEFDASH=${EMPTY_SHELL-dflt}
-DEFCOLON=${EMPTY_SHELL:-dflt}
-DOLLAR=a$$b
-DOLLARSQ='a$$b'
-DOTENVREF=${DOTENV_ONLY}
-PREV=first
-REFPREV=${PREV}-x
-REFENV=${OVR}
-INH_SHELL
-INH_UNSET
-INH_DOTENV
-INH_EMPTY_SHELL
-EMPTYV=
-export EXPORTED=yes
- SPACED = val
-INLINE=val # comment
-NOINLINE=val# not
-DQINLINE="val # not" # comment
-DQESC="a\tb\nc"
-SQESC='a\tb'
-UNQESC=a\tb
-SQQUOTE='Let\'s go'
-MULTI="line1
-line2"
-DUP=one
-DUP=two
-INFILE_DUP=a
-OVR=from-env-file
-NULLOVR=from-env-file
-`
 
 // writeEnvFileDirB は、0012 のディレクトリ B を一時ディレクトリに作り、そのパスを返す。
 func writeEnvFileDirB(t *testing.T) string {
@@ -923,9 +862,9 @@ func TestLoadNoInterpolateEnvFileWarnings(t *testing.T) {
 	}
 }
 
-// TestLoadInterpolateDependsOnSpec は、--interpolate で展開した depends_on の値が、spec の条件として読まれることを確かめる。
+// TestInterpolateDependsOnCondition は、--interpolate で展開した depends_on の condition が、spec の条件として読まれることを確かめる。
 // 展開は decoder が値を読む前に行うので、condition の値も展開してから確かめる。
-func TestLoadInterpolateDependsOnSpec(t *testing.T) {
+func TestInterpolateDependsOnCondition(t *testing.T) {
 	p, err := parseInterpolated("services:\n  a:\n    image: x\n    depends_on:\n      b:\n        condition: ${C}\n  b:\n    image: x\n",
 		map[string]string{"C": "service_healthy"})
 	if err != nil {

@@ -142,16 +142,8 @@ func TestParseVolumeErrors(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			p, err := Parse([]byte(tt.yaml), "c.yml", ParseOptions{BakeBinds: tt.bake})
-			if err == nil {
-				t.Fatalf("エラーにならなかった: %#v", p)
-			}
-			if _, ok := errors.AsType[*Error](err); !ok {
-				t.Errorf("エラーの型が *Error ではない: %T", err)
-			}
-			if err.Error() != tt.want {
-				t.Errorf("エラーメッセージが期待と異なる:\n got: %s\nwant: %s", err, tt.want)
-			}
+			_, err := Parse([]byte(tt.yaml), "c.yml", ParseOptions{BakeBinds: tt.bake})
+			checkErrorString(t, err, tt.want)
 		})
 	}
 }
