@@ -19,7 +19,7 @@ func hostItems() []infoItem {
 func sysctlValue(prefix, name string) string {
 	v, err := unix.Sysctl(name)
 	if err != nil {
-		return unavailable("sysctl failed")
+		return unavailable(reasonSysctlFailed)
 	}
 	return prefix + v
 }
@@ -35,7 +35,7 @@ func rosetta() string {
 		// Intel の Mac には、この sysctl がない。
 		return yesNo(false)
 	case err != nil:
-		return unavailable("sysctl failed")
+		return unavailable(reasonSysctlFailed)
 	default:
 		return yesNo(v == 1)
 	}

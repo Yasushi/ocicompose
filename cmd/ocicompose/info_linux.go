@@ -17,7 +17,7 @@ func hostItems() []infoItem {
 
 	var uts unix.Utsname
 	if err := unix.Uname(&uts); err != nil {
-		reason := unavailable("uname failed")
+		reason := unavailable(reasonUnameFailed)
 		return append(items, infoItem{"kernel", reason}, infoItem{"wsl", reason})
 	}
 	release := unix.ByteSliceToString(uts.Release[:])

@@ -3,7 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -37,6 +37,11 @@ const (
 	reasonDockerNotRunnable = "docker command could not be run"
 	reasonDockerUnparsable  = "docker command printed unexpected output"
 	reasonNotReported       = "not reported by docker"
+	// reasonDockerVersionSkipped は、先の docker version が打ち切られたので、docker version を再び呼ばなかったことを表す。
+	reasonDockerVersionSkipped = "skipped because an earlier docker version timed out"
+	// reasonUnameFailed と reasonSysctlFailed は、Linux と macOS のホストの情報を読むシステムコールの失敗を表す。
+	reasonUnameFailed  = "uname failed"
+	reasonSysctlFailed = "sysctl failed"
 )
 
 // infoItem は、出力の 1 つの項目（"- 名前: 値" の行）である。
@@ -171,6 +176,10 @@ func isNameRune(r rune) bool {
 type dockerCLI struct {
 	// notFound は、docker CLI が見つからなかったことを表す。true になったあとは docker CLI を呼ばない。
 	notFound bool
+	// versionTimedOut は、docker version が打ち切られたことを表す。true になったあとは docker version を呼ばない。
+	// info は、Container runtime の節と docker version の節で、docker version を 2 回呼ぶ。
+	// デーモンが応答しない場合に、同じ問い合わせで打ち切りの時間を 2 回待たないようにする。
+	versionTimedOut bool
 }
 
 // run は docker CLI を実行し、標準出力と、失敗した理由を返す。成功した場合、理由は空である。
@@ -181,6 +190,10 @@ func (c *dockerCLI) run(args ...string) (stdout, reason string) {
 	if c.notFound {
 		return "", reasonDockerNotFound
 	}
+	isVersion := len(args) > 0 && args[0] == "version"
+	if isVersion && c.versionTimedOut {
+		return "", reasonDockerVersionSkipped
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), dockerTimeout)
 	defer cancel()
 	var out bytes.Buffer
@@ -189,15 +202,16 @@ func (c *dockerCLI) run(args ...string) (stdout, reason string) {
 	cmd.WaitDelay = dockerWaitDelay
 	err := cmd.Run()
 
-	var exitErr *exec.ExitError
+	exitErr, exited := errors.AsType[*exec.ExitError](err)
 	switch {
 	case err == nil:
 	case errors.Is(err, exec.ErrNotFound):
 		c.notFound = true
 		reason = reasonDockerNotFound
 	case ctx.Err() != nil:
+		c.versionTimedOut = c.versionTimedOut || isVersion
 		reason = fmt.Sprintf("docker command timed out after %s", dockerTimeout)
-	case errors.As(err, &exitErr):
+	case exited:
 		reason = fmt.Sprintf("docker command exited with status %d; "+
 			"its error output is omitted because it may contain paths or host names", exitErr.ExitCode())
 	default:
@@ -206,8 +220,13 @@ func (c *dockerCLI) run(args ...string) (stdout, reason string) {
 	return out.String(), reason
 }
 
-// runJSON は docker CLI を実行し、標準出力の JSON を v に読む。失敗した場合は、その理由を返す。
-func (c *dockerCLI) runJSON(v any, args ...string) (reason string) {
+// runJSON は docker CLI を実行し、標準出力の JSON を v に読む。失敗した場合はその理由を、成功した場合は空を返す。
+//
+// encoding/json/v2 は、encoding/json と異なり、JSON のキーとフィールドの名前を大文字と小文字を区別して対応させる。
+// docker CLI は、書き出す JSON のキーを自身の構造体の json タグで決めており、dockerServer と dockerInfo のフィールドの名前はそのキーと一致する。
+// UTF-8 として不正なバイト列と重複したキーも encoding/json/v2 はエラーにするが、
+// docker CLI は encoding/json で書き出すので、どちらも出力に現れない。
+func (c *dockerCLI) runJSON(v any, args ...string) string {
 	out, reason := c.run(args...)
 	if reason != "" {
 		return reason
