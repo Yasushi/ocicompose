@@ -87,7 +87,7 @@ E2E テストは、公式の mysql と redis を使う統合イメージを手�
 classic の image store は、1 つの参照に複数のプラットフォームのイメージを持てないためである。
 
 `info` を確かめる `TestInfo` は、応答しないデーモンの代わりに、接続を受け付けて何も返さないソケットを使う。
-docker CLI の呼び出しを 10 秒で打ち切ることを 3 回分確かめるので、30 秒ほどかかる。
+docker CLI の呼び出しを 10 秒で打ち切ることを 2 回分確かめるので、20 秒ほどかかる。
 
 API の版が古いデーモンでの取得を確かめる `TestOldDockerAPI` は、`build` に環境変数 `DOCKER_API_VERSION=1.44` を渡し、手元の Docker と古い API で通信させる。
 podman や古い Docker Engine を用意せずに、`docker save --platform` を使えない経路を確かめるためである。

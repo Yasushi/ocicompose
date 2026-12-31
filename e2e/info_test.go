@@ -94,7 +94,8 @@ func TestInfo(t *testing.T) {
 	})
 
 	// 接続を受け付けて何も返さないソケットで、応答しないデーモンの状況を作る。
-	// docker CLI を 3 回打ち切るので、30 秒ほどかかる。
+	// docker CLI の呼び出しを 2 回打ち切るので、20 秒ほどかかる。
+	// 1 回目の docker version が打ち切られると、2 回目の docker version は呼ばない。
 	t.Run("デーモンが応答しない", func(t *testing.T) {
 		// Unix ドメインソケットのパスには長さの上限があるので、t.TempDir より短いパスを使う。
 		dir, err := os.MkdirTemp("/tmp", "ocicompose-e2e")
@@ -118,9 +119,13 @@ func TestInfo(t *testing.T) {
 		if r.code != 0 {
 			t.Fatalf("info が終了コード 0 で終わらない\n%s", r)
 		}
-		const want = "- server version: unavailable (docker command timed out after 10s)\n"
-		if !strings.Contains(r.stdout, want) {
-			t.Errorf("info の出力に %q がない\n%s", want, r)
+		for _, want := range []string{
+			"- server version: unavailable (docker command timed out after 10s)\n",
+			"### docker version\nunavailable (skipped because an earlier docker version timed out)\n",
+		} {
+			if !strings.Contains(r.stdout, want) {
+				t.Errorf("info の出力に %q がない\n%s", want, r)
+			}
 		}
 		checkNoLeak(t, r, "ソケットのパス", socket)
 	})

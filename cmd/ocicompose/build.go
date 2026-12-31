@@ -436,9 +436,7 @@ type serviceInputs struct {
 	workDir string
 }
 
-// servicesOf は、各サービスのイメージを平坦化し、起動設定と統合イメージに入れるサービスの一覧を作る。
-// images は project.Services と同じ順に並べたサービスのイメージである。
-// bakes は、サービス名から、そのサービスに焼き込む bind への対応である（scanBinds の結果）。
+// servicesOf は、in の各サービスのイメージを平坦化し、起動設定と統合イメージに入れるサービスの一覧を作る。
 // 焼き込む bind があるサービスは、平坦化したレイヤーの上に焼き込みのレイヤーを作り、焼き込んだ bind ごとに 1 行を log に書く。
 // 返す Spec の Runner は設定しないので、呼び出し側が設定する。
 func servicesOf(ctx context.Context, in serviceInputs, log io.Writer) (*spec.Spec, []image.AssembledService, error) {

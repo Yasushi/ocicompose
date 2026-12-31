@@ -84,7 +84,7 @@ ocicompose version
 
 - `-f`：compose ファイルのパス。既定は `compose.yml` である。`env_file` などの相対パスは、このファイルのあるディレクトリを起点に解決する。
 - `-t`：統合イメージのタグ。必須である。
-- `--load`：ローカルの Docker に読み込む（`docker load` を使う）。
+- `--load`：ローカルの Docker に読み込む（`docker load` を使う）。docker CLI が見つからなければ、イメージを取得する前にエラーにする。
 - `-o`：`docker load` で読める tar ファイルを書き出す。`--load` と同時に指定できる。どちらか一方は必須である。
 - `--platform`：統合イメージのプラットフォーム。既定は `linux/<ホストの arch>` である。
 - `--pull`：イメージの取得方法。既定は `missing` である。詳細は「イメージの取得」で述べる。
@@ -114,6 +114,7 @@ ocicompose version
 docker CLI がない場合やデーモンに接続できない場合も、集められなかった項目に理由を書いて終了コード 0 で終わる。
 報告したい不具合の状況で、報告の材料を集めるコマンドが失敗しないようにするためである。
 docker CLI の呼び出しは、1 回あたり 10 秒で打ち切る。
+最初の `docker version` が打ち切られたら、デーモンが応答しないとみなし、`docker version` の節を書くための 2 回目の呼び出しは行わない。待ち時間を 10 秒の打ち切りの 2 回分にとどめるためである。
 
 コンテナランタイムの種類は、値を実際に確かめた Docker Engine（rootless を含む）と Podman だけを判別し、ほかは `unknown` と書く。
 macOS の Docker Engine は仮想マシンの中で動いているので、`Docker Engine` とは書かず `unknown` にする。
