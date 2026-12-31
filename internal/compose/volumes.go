@@ -522,14 +522,16 @@ func resolveBindSources(p *Project, composePath string, interpolate bool) error 
 		s := &p.Services[i]
 		for j := range s.Binds {
 			b := &s.Binds[j]
-			bindErr := func(format string, args ...any) error {
-				return &Error{File: composePath, Line: b.Line, Column: b.Column, Path: b.KeyPath, Reason: fmt.Sprintf(format, args...)}
+			// bindErr は、この bind のエラーを作る。cause は原因になった下位のエラーであり、Error.Err に入れる。
+			// 呼び出し側が errors.Is(err, fs.ErrNotExist) のように原因を確かめられるようにするためである。
+			bindErr := func(cause error, format string, args ...any) error {
+				return &Error{File: composePath, Line: b.Line, Column: b.Column, Path: b.KeyPath, Reason: fmt.Sprintf(format, args...), Err: cause}
 			}
 			src := b.Source
 			if strings.HasPrefix(src, "~") {
 				home, err := os.UserHomeDir()
 				if err != nil {
-					return bindErr("cannot expand %q in bind source %q: %v", "~", b.Source, err)
+					return bindErr(err, "cannot expand %q in bind source %q: %v", "~", b.Source, err)
 				}
 				src = filepath.Join(home, src[1:])
 			}
@@ -538,7 +540,7 @@ func resolveBindSources(p *Project, composePath string, interpolate bool) error 
 			}
 			abs, err := filepath.Abs(src)
 			if err != nil {
-				return bindErr("cannot resolve bind source %s: %v", src, err)
+				return bindErr(err, "cannot resolve bind source %s: %v", src, err)
 			}
 			if _, err := os.Stat(abs); err != nil {
 				if errors.Is(err, fs.ErrNotExist) {
@@ -548,9 +550,9 @@ func resolveBindSources(p *Project, composePath string, interpolate bool) error 
 					if !interpolate && strings.Contains(b.Source, "$") {
 						reason += `; the source contains "$" but --interpolate is not set`
 					}
-					return bindErr("%s", reason)
+					return bindErr(err, "%s", reason)
 				}
-				return bindErr("cannot access bind source %s: %s", abs, pathErrorReason(err))
+				return bindErr(err, "cannot access bind source %s: %s", abs, pathErrorReason(err))
 			}
 			b.HostPath = abs
 		}

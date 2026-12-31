@@ -17,6 +17,7 @@ package compose
 
 import (
 	"cmp"
+	"errors"
 	"os"
 	"path"
 	"regexp"
@@ -229,8 +230,10 @@ type ParseOptions struct {
 // 返すエラーは、ファイルを読めない場合も含めてすべて *Error である。
 // どれも利用者が指定した compose ファイルか引数の誤りなので、呼び出し側は終了コード 2 で終える（docs/design.md の「終了コード」）。
 func Load(path string, opts LoadOptions) (*Project, error) {
+	// build が先に --env-file と --interpolate の組み合わせを検査するので、ここに来るのはプログラムの誤りである。
+	// 利用者の誤り（終了コード 2）と区別できるように、*Error ではない error を返す。
 	if !opts.Interpolate && len(opts.EnvFiles) > 0 {
-		return nil, &Error{File: path, Reason: "env files are given, but interpolation is not enabled"}
+		return nil, errors.New("compose: LoadOptions.EnvFiles is set, but LoadOptions.Interpolate is false")
 	}
 	data, err := os.ReadFile(path) //nolint:gosec // G304: 利用者が指定した compose ファイルを読むため。
 	if err != nil {

@@ -2,6 +2,7 @@ package compose
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -420,10 +421,12 @@ func TestLoadBindSourceErrors(t *testing.T) {
 		// home は HOME に設定する値である。
 		home string
 		want string
+		// notExist は、errors.Is(err, fs.ErrNotExist) で原因がソースのないことだと判定できることを期待するかどうかである。
+		notExist bool
 	}{
-		{name: "存在しないソース", volume: "./missing:/a",
+		{name: "存在しないソース", volume: "./missing:/a", notExist: true,
 			want: "compose.yml:4:15: services.s.volumes[0]: bind source " + filepath.Join(root, "missing") + " does not exist"},
-		{name: "存在しない先を指すシンボリックリンク", volume: "./dangle:/a",
+		{name: "存在しない先を指すシンボリックリンク", volume: "./dangle:/a", notExist: true,
 			want: "compose.yml:4:15: services.s.volumes[0]: bind source " + filepath.Join(root, "dangle") + " does not exist"},
 		// ファイルの下のパスは、存在しないのではなく調べられない（ENOTDIR）。
 		{name: "ファイルの下のパス", volume: "./file/x:/a",
@@ -432,7 +435,7 @@ func TestLoadBindSourceErrors(t *testing.T) {
 		{name: "HOME が空", volume: "~/x:/a", home: "",
 			want: `compose.yml:4:15: services.s.volumes[0]: cannot expand "~" in bind source "~/x": $HOME is not defined`},
 		// --interpolate なしの $ を含むソースは、変数を展開していないことを案内する。
-		{name: "$ を含むソース", volume: "{type: bind, source: \"${PWD}/x\", target: /a}",
+		{name: "$ を含むソース", volume: "{type: bind, source: \"${PWD}/x\", target: /a}", notExist: true,
 			want: "compose.yml:4:15: services.s.volumes[0]: bind source " + filepath.Join(root, "${PWD}", "x") +
 				` does not exist; the source contains "$" but --interpolate is not set`},
 	}
@@ -449,6 +452,10 @@ func TestLoadBindSourceErrors(t *testing.T) {
 			}
 			if got := strings.TrimPrefix(err.Error(), root+string(filepath.Separator)); got != tt.want {
 				t.Errorf("エラーメッセージが期待と異なる:\n got: %s\nwant: %s", got, tt.want)
+			}
+			// 原因の os.Stat のエラーを Error.Err に持つので、errors.Is で原因を判定できる。
+			if got := errors.Is(err, fs.ErrNotExist); got != tt.notExist {
+				t.Errorf("errors.Is(err, fs.ErrNotExist) が %t、期待値は %t", got, tt.notExist)
 			}
 		})
 	}
