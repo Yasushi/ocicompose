@@ -2,7 +2,7 @@
 
 - Priority: High
 - Created: 2026-11-16
-- Completed: {YYYY-MM-DD}
+- Completed: 2026-12-31
 - Model: Opus 5.5
 - Branch: feature/add-ci
 - Polished: 2026-12-31
@@ -145,3 +145,30 @@ Pending 解除条件（ある程度形になり、ユーザーが CI を使う�
 - ユーザーが CI を使うと判断したこと：再開の指示に加えて、push や merge で自動で動かさず、手動で開始することを指定した。手動で開始するときだけ利用枠を消費するので、消費を抑えるという保留の理由とも両立する。
 
 ## 解決方法
+
+2 つの PR で実装した。
+
+1 つ目の PR で、手動で開始する CI と Dependabot の設定を加えた。
+
+- `.github/workflows/ci.yml`：`on` は `workflow_dispatch` だけである。`check` のジョブ（`ubuntu-26.04` と `macos-26`）で `make check` と `make build` を、`needs: check` の `e2e` のジョブ（`ubuntu-26.04` と `ubuntu-26.04-arm`）で `docker version` と `make e2e` を実行する。`timeout-minutes` は 15 と 40 である。`actions/checkout`（v7.0.1）と `jdx/mise-action`（v5.8.0）はコミットハッシュで固定し、`permissions` は `contents: read`、`persist-credentials: false` にした。
+- `.github/dependabot.yml`：`gomod` と `github-actions` を週 1 回、`groups` でそれぞれ 1 つの PR にまとめ、`cooldown.default-days` を 7 にした。
+- ユーザーの指定で、ワークフローと `dependabot.yml` の静的解析に arbitre（3.2.0）を、arbitre が `run` のステップを検査するのに使う shellcheck（0.12.0）を、`mise.toml` に固定して加えた。`make lint` が golangci-lint のあとに arbitre を実行する。cooldown は arbitre の `dependabot-cooldown` の指摘に合わせて加えた。
+- docs/design.md の「テストと CI」と「OSS としての付帯ファイル」、CODEBASE.md の「開発ツールの導入」「ビルドとテストのタスク」「CI」「Dependabot」「静的解析と整形」「コードの配置」、CHANGELOG.md の `## develop` の ADD を更新した。
+
+2 つ目の PR で、CI の結果を確かめ、CODEBASE.md の「所要時間と利用枠の消費」を実測の値にした。
+
+### 検証結果
+
+- `main` の 1 つ目の PR のマージコミット（`98310d2`）を指定して開始した CI で、`check`（`ubuntu-26.04` 2 分 51 秒、`macos-26` 1 分 0 秒）と `e2e`（`ubuntu-26.04` 6 分 29 秒、`ubuntu-26.04-arm` 6 分 39 秒）がすべて成功した。GitHub の Ubuntu のランナーで E2E テストを動かしたのはこれが初めてで、amd64 と arm64 の両方で通った。ランナーで AppArmor が有効かどうかは確かめていない。
+- 両方の Ubuntu のランナーの Docker Engine は 29.4.2、containerd は v2.4.3 だった。
+- mise が arbitre と shellcheck を導入し、`make lint` の arbitre に指摘はなかった。
+- lint の違反（`gosec` と `unused`）を入れた一時的なブランチを指定して開始した CI で、両方の `check` が `make lint` で失敗し、`e2e` は skipped になった。
+- Actions の実行の一覧で、CI の実行は `workflow_dispatch` の 2 回だけだった。1 つ目の PR の作成、そのブランチへの push、merge と、一時的なブランチの push では CI が動いていない（event が `push` と `pull_request` の実行は 0 件）。
+- Dependabot が `gomod` の 3 件の更新を 1 つの PR にまとめて作った。
+- CI の開始は、このセッションからはできないので、ユーザーが行った。結果は GitHub の API でジョブの時間とログを読んで確かめた。
+
+### PR とマージコミット
+
+- PR: https://github.com/Yasushi/ocicompose/pull/55
+- マージコミット: `98310d2` (`0001 GitHub Actions で手動で開始する CI を用意する (#55)`)
+- PR: https://github.com/Yasushi/ocicompose/pull/60
