@@ -583,6 +583,24 @@ func TestLoadInterpolateProjectEnv(t *testing.T) {
 	})
 }
 
+// TestLoadEnvFilesWithoutInterpolate は、Interpolate なしで EnvFiles を渡すと、*Error ではないエラーを返すことを確かめる。
+// build が先に --env-file と --interpolate の組み合わせを検査するので、この組み合わせはプログラムの誤りである。
+// *Error は利用者の誤り（終了コード 2）として扱われるので、それと区別できなければならない。
+func TestLoadEnvFilesWithoutInterpolate(t *testing.T) {
+	dir := t.TempDir()
+	composePath := writeFile(t, dir, "compose.yml", "services:\n  s:\n    image: x\n")
+	_, err := Load(composePath, LoadOptions{EnvFiles: []string{filepath.Join(dir, "a.env")}})
+	if err == nil {
+		t.Fatal("Interpolate なしの EnvFiles でエラーにならなかった")
+	}
+	if _, ok := errors.AsType[*Error](err); ok {
+		t.Errorf("プログラムの誤りなのに *Error が返った: %v", err)
+	}
+	if want := "compose: LoadOptions.EnvFiles is set, but LoadOptions.Interpolate is false"; err.Error() != want {
+		t.Errorf("エラーメッセージが期待と異なる:\n got: %s\nwant: %s", err, want)
+	}
+}
+
 // TestLoadInterpolateProjectEnvErrors は、.env と --env-file のファイルのエラーと警告を確かめる。
 func TestLoadInterpolateProjectEnvErrors(t *testing.T) {
 	dir := t.TempDir()
@@ -603,9 +621,6 @@ func TestLoadInterpolateProjectEnvErrors(t *testing.T) {
 			want: filepath.Join(dir, ".env") + `:2: variable name must not contain whitespace: "BAD KEY"`},
 		{name: ".env の必須の変数", dotenv: "A=1\nREQ=${NOPE:?nope is required}\n", opts: LoadOptions{Interpolate: true},
 			want: filepath.Join(dir, ".env") + `:2: required variable NOPE is missing a value: nope is required`},
-		// build が先に検査するので、この組み合わせはプログラムの誤りである。
-		{name: "Interpolate なしの EnvFiles", opts: LoadOptions{EnvFiles: []string{missing}},
-			want: composePath + ": env files are given, but interpolation is not enabled"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
