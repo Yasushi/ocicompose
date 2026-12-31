@@ -534,10 +534,8 @@ func (sv *supervisor) loop(timeout time.Duration) int {
 		case sig := <-sv.sigs:
 			s, _ := sig.(syscall.Signal)
 			if s == syscall.SIGCHLD {
-				for _, r := range sv.procs.reap() {
-					if code, stop := sv.handleExit(r); stop {
-						return sv.shutdown(code)
-					}
+				if code, stop := sv.handleExits(sv.procs.reap()); stop {
+					return sv.shutdown(code)
 				}
 				if code, stop := sv.advance(); stop {
 					return sv.shutdown(code)
@@ -619,6 +617,21 @@ func (sv *supervisor) state(name string) *serviceState {
 		}
 	}
 	panic("unknown service " + name)
+}
+
+// handleExits は、1 回の reap でまとめて回収したプロセスの終了を、回収した順に処理する。
+// 停止の処理に入るべき終了があれば、最初のものの終了コードと true を返す。
+// その後ろに残った終了は、markStopped で状態だけを反映する。
+// reap が回収したプロセスは表から消えているので、反映しないと、停止の処理が終わったサービスを動いているとみなし、
+// 期限まで待ったうえで、回収済みの pgid（別のプロセスが再利用しうる）にシグナルを送るためである。
+func (sv *supervisor) handleExits(rs []reaped) (int, bool) {
+	for i, r := range rs {
+		if code, stop := sv.handleExit(r); stop {
+			sv.markStopped(rs[i+1:])
+			return code, true
+		}
+	}
+	return 0, false
 }
 
 // handleExit は、回収したプロセスの終了を処理する。停止の処理に入るべきなら、終了コードと true を返す。
@@ -922,10 +935,15 @@ func (sv *supervisor) runningServices() map[string]bool {
 	return running
 }
 
-// reapStopped は、停止の処理の中で終わったプロセスを回収し、テストコマンドとサービスの終了をログに出す。
-// ヘルスチェックは停止の処理の最初に SIGKILL を送っているので、回収するだけにする。
+// reapStopped は、停止の処理の中で終わったプロセスを回収し、markStopped で反映する。
 func (sv *supervisor) reapStopped() {
-	for _, r := range sv.procs.reap() {
+	sv.markStopped(sv.procs.reap())
+}
+
+// markStopped は、停止の処理の中で扱う終了を反映し、テストコマンドとサービスの終了をログに出す。
+// ヘルスチェックは、回収済みであることだけを記録する。停止の処理の最初に、回収していないヘルスチェックに SIGKILL を送るためである。
+func (sv *supervisor) markStopped(rs []reaped) {
+	for _, r := range rs {
 		switch r.p.kind {
 		case kindService:
 			r.p.st.exited = true
@@ -934,6 +952,7 @@ func (sv *supervisor) reapStopped() {
 			sv.cmdRunning = false
 			sv.log.Printf("command: stopped (%d)", statusExitCode(r.status))
 		case kindHealth:
+			r.p.st.health.pid = 0
 		}
 	}
 }
