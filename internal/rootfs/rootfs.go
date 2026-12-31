@@ -18,20 +18,24 @@ import (
 	"strings"
 )
 
-// ErrNotFound は、PATH の探索でコマンドが見つからなかったことを表す。
-var ErrNotFound = errors.New("executable file not found in PATH")
+// このパッケージが返すエラーである。呼び出し側は errors.Is で判別する。
+var (
+	// ErrNotFound は、PATH の探索でコマンドが見つからなかったことを表す。
+	ErrNotFound = errors.New("executable file not found in PATH")
+	// ErrTooManyLinks は、解決の途中でたどったシンボリックリンクが maxSymlinks 個を超えたことを表す。
+	// Linux の ELOOP に当たる。
+	ErrTooManyLinks = errors.New("too many levels of symbolic links")
+)
 
-// maxSymlinks は、1 回の解決でたどるシンボリックリンクの最大数である。
-// Linux の MAXSYMLINKS と同じ値にする。
-const maxSymlinks = 40
-
-// defaultPath は、PATH が空のときに探索に使うディレクトリの並びである。
-// Docker がコンテナに設定する既定の PATH と同じ値にする。
-const defaultPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-
-// ErrTooManyLinks は、解決の途中でたどったシンボリックリンクが maxSymlinks 個を超えたことを表す。
-// Linux の ELOOP に当たる。
-var ErrTooManyLinks = errors.New("too many levels of symbolic links")
+// 解決と探索に使う既定の値である。
+const (
+	// maxSymlinks は、1 回の解決でたどるシンボリックリンクの最大数である。
+	// Linux の MAXSYMLINKS と同じ値にする。
+	maxSymlinks = 40
+	// defaultPath は、PATH が空のときに探索に使うディレクトリの並びである。
+	// Docker がコンテナに設定する既定の PATH と同じ値にする。
+	defaultPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+)
 
 // Resolve は、root を / とみなして p のシンボリックリンクをすべて解決し、root の中の絶対パスを返す。
 //
