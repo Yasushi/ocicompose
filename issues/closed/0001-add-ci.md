@@ -159,7 +159,7 @@ Pending 解除条件（ある程度形になり、ユーザーが CI を使う�
 
 ### 検証結果
 
-- `main` の 1 つ目の PR のマージコミット（`98310d2`）を指定して開始した CI で、`check`（`ubuntu-26.04` 2 分 51 秒、`macos-26` 1 分 0 秒）と `e2e`（`ubuntu-26.04` 6 分 29 秒、`ubuntu-26.04-arm` 6 分 39 秒）がすべて成功した。AppArmor が有効な Ubuntu と arm64 でも E2E テストが通った。
+- `main` の 1 つ目の PR のマージコミット（`98310d2`）を指定して開始した CI で、`check`（`ubuntu-26.04` 2 分 51 秒、`macos-26` 1 分 0 秒）と `e2e`（`ubuntu-26.04` 6 分 29 秒、`ubuntu-26.04-arm` 6 分 39 秒）がすべて成功した。GitHub の Ubuntu のランナーで E2E テストを動かしたのはこれが初めてで、amd64 と arm64 の両方で通った。ランナーで AppArmor が有効かどうかは確かめていない。
 - 両方の Ubuntu のランナーの Docker Engine は 29.4.2、containerd は v2.4.3 だった。
 - mise が arbitre と shellcheck を導入し、`make lint` の arbitre に指摘はなかった。
 - lint の違反（`gosec` と `unused`）を入れた一時的なブランチを指定して開始した CI で、両方の `check` が `make lint` で失敗し、`e2e` は skipped になった。
