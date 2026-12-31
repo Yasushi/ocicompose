@@ -339,7 +339,7 @@ func TestFlattenReplacedDirectoryInSameLayer(t *testing.T) {
 
 // TestFlattenHardlinkThroughSymlinkAncestor は、ハードリンクのリンク先の祖先にシンボリックリンクがある場合に、
 // ハードリンクを作る時点のファイルシステムでそのシンボリックリンクを解決してリンク先を決めることを確かめる。
-// docker のレイヤーの適用は、リンク先のパスで link(2) を呼ぶので、カーネルが祖先のシンボリックリンクをたどる。
+// docker のレイヤーの適用はリンク先のパスで link(2) を呼ぶので、カーネルが祖先のシンボリックリンクをたどる。
 func TestFlattenHardlinkThroughSymlinkAncestor(t *testing.T) {
 	cases := []struct {
 		name string
@@ -349,7 +349,7 @@ func TestFlattenHardlinkThroughSymlinkAncestor(t *testing.T) {
 		wantTarget string
 	}{
 		{
-			// 同じレイヤーの、ハードリンクより前のシンボリックリンクが、下のレイヤーのディレクトリ lib を置き換える。
+			// 同じレイヤーでハードリンクより前にあるシンボリックリンクが、下のレイヤーのディレクトリ lib を置き換える。
 			// lib/foo の古い中身ではなく、シンボリックリンクの先の other/foo を指す。
 			name: "同じレイヤーの前にあるシンボリックリンク",
 			layers: [][]item{
