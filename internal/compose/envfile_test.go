@@ -744,6 +744,40 @@ func TestLoadEnvFile(t *testing.T) {
 	}
 }
 
+// TestLoadEnvFileHome は、env_file のパスが ~ で始まる場合に、ホームディレクトリを起点に解決することを確かめる。
+// 解決の規則は bind のソースと同じ resolveHostPath であり、~/x は <ホーム>/x、~foo/x は <ホーム>/foo/x になる。
+// ホームディレクトリが分からなければ、宣言の位置を指すエラーにする。
+func TestLoadEnvFileHome(t *testing.T) {
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	homeEnv := writeFile(t, home, "a.env", "A=1\n")
+	fooEnv := writeFile(t, home, "foo/b.env", "B=2\n")
+	composePath := writeFile(t, root, "proj/compose.yml", "services:\n  s:\n    image: x\n    env_file:\n"+
+		"      - ~/a.env\n"+
+		"      - path: ~foo/b.env\n        required: true\n")
+
+	t.Run("ホームディレクトリを起点にする", func(t *testing.T) {
+		t.Setenv("HOME", home)
+		p, err := Load(composePath, LoadOptions{})
+		if err != nil {
+			t.Fatalf("読み込みに失敗した: %v", err)
+		}
+		want := []EnvFileVar{
+			{Name: "A", Value: str("1"), Expand: true, File: homeEnv, Line: 1},
+			{Name: "B", Value: str("2"), Expand: true, File: fooEnv, Line: 1},
+		}
+		if got := p.Services[0].EnvFileVars; !reflect.DeepEqual(got, want) {
+			t.Errorf("env_file の変数が期待と異なる:\n got: %s\nwant: %s", formatEnvFileVars(got), formatEnvFileVars(want))
+		}
+	})
+
+	t.Run("HOME が空", func(t *testing.T) {
+		t.Setenv("HOME", "")
+		_, err := Load(composePath, LoadOptions{})
+		checkErrorString(t, err, composePath+`:5:9: services.s.env_file[0]: cannot expand "~" in env file path "~/a.env": $HOME is not defined`)
+	})
+}
+
 // formatEnvFileVars は、失敗の報告のために、変数を 1 行に 1 つずつ書き出す。
 func formatEnvFileVars(vs []EnvFileVar) string {
 	lines := make([]string, 0, len(vs))

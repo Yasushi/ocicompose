@@ -31,7 +31,7 @@ const (
 // Parse はこの宣言を記録するだけで、ファイルを読まない。ファイルを読むのは Load である。
 type EnvFile struct {
 	// Path はファイルのパスである。compose ファイルに書いたとおりの値であり、空にはならない。
-	// 相対パスは、Load が compose ファイルのあるディレクトリを起点に解決する。
+	// 相対パスは、Load が compose ファイルのあるディレクトリを起点に解決する。~ で始まるパスは、ホームディレクトリを起点に解決する（resolveHostPath）。
 	Path string
 	// Required は、ファイルが存在しない場合にエラーにするかどうかである。書かなかった場合は true である。
 	Required bool
@@ -294,14 +294,23 @@ func expandEnvFileVar(v *EnvFileVar, keyPath string, lookup func(string) (string
 
 // readEnvFile は、宣言 decl のファイルを読んで解析し、変数を定義の順に返す。
 // base は相対パスの起点のディレクトリ、composePath は宣言を書いた compose ファイルのパスである。
+// パスは resolveHostPath で解決する。compose-go も env_file のパスの ~ を展開する（paths の absPath）。
+// ホームディレクトリが分からなければエラーにする。
 //
 // required: false のファイルが存在しなければ、警告せずに nil を返す。docker compose も警告しない。
 // 存在しないこと以外の理由（権限がないなど）で読めない場合は、required: false でもエラーにする。
 // docker compose も、存在するファイルを読めない場合はエラーにする（compose-go の loadEnvFile）。
 func readEnvFile(decl EnvFile, base, composePath string) ([]EnvFileVar, error) {
-	resolved := decl.Path
-	if !filepath.IsAbs(resolved) {
-		resolved = filepath.Join(base, resolved)
+	resolved, err := resolveHostPath(decl.Path, base)
+	if err != nil {
+		return nil, &Error{
+			File:   composePath,
+			Line:   decl.Line,
+			Column: decl.Column,
+			Path:   decl.KeyPath,
+			Reason: fmt.Sprintf("cannot expand %q in env file path %q: %v", "~", decl.Path, err),
+			Err:    err,
+		}
 	}
 	data, err := os.ReadFile(resolved) //nolint:gosec // G304: 利用者が compose ファイルの env_file に書いたファイルを読むため。
 	if err != nil {

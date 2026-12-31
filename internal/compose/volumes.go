@@ -495,19 +495,41 @@ func isWindowsPath(s string) bool {
 	return strings.HasPrefix(s, `\\`) || hasWindowsDrive(s)
 }
 
+// resolveHostPath は、compose ファイルに書いたホストのパス p を、compose ファイルのあるディレクトリ base を起点に解決する。
+// env_file のファイルのパスと、bind のソースに使う。
+//
+// パスは次の順に決める。
+//  1. ~ で始まれば、os.UserHomeDir() に残りをつなぐ（~/x は <ホーム>/x、~foo/x は <ホーム>/foo/x になる）。
+//     ホームディレクトリが分からなければ、os.UserHomeDir のエラーを返す。
+//     compose-go の paths.ExpandUser は警告して ~ のまま残すが、そのまま進めると compose ファイルのディレクトリの下の ~ というディレクトリを探すことになり、
+//     利用者の意図と異なるためである。
+//     なお、compose-go v2.17.0 の paths.ExpandUser は、~ だけのパスと ~/ で始まるパスだけを展開し、~foo/x はそのまま残す。
+//  2. 絶対パスでなければ、base とつなぐ。
+//
+// 絶対パスにはしない（filepath.Abs を呼ばない）。base が相対パスなら、結果も相対パスである。絶対パスにするかは呼び出し側が決める。
+func resolveHostPath(p, base string) (string, error) {
+	if strings.HasPrefix(p, "~") {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		p = filepath.Join(home, p[1:])
+	}
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(base, p)
+	}
+	return p, nil
+}
+
 // resolveBindSources は、p の各サービスの Binds のソースのホストの絶対パスを決めて HostPath に入れる。
 // composePath は Load に渡した compose ファイルのパスであり、相対パスの起点とエラーの File に使う。
 // interpolate は、変数を展開したかどうかである。存在しないソースのエラーに案内を添えるかを決める。
 //
 // サービスは p.Services の並び（サービス名の昇順）に、各サービスの中では Binds の順に処理する。同じファイルからは、いつも同じエラーが出るようにするためである。
 //
-// パスは次の順に決める。
-//  1. ~ で始まれば、compose-go の paths.ExpandUser と同じく、os.UserHomeDir() に残りをつなぐ（~foo/x は <ホーム>/foo/x になる）。
-//     ホームディレクトリが分からなければエラーにする。compose-go は警告して ~ のまま残すが、
-//     そのまま進めると compose ファイルのディレクトリの下の ~ というディレクトリを探すことになり、利用者の意図と異なるためである。
-//  2. 絶対パスでなければ、compose ファイルのあるディレクトリとつなぐ。
-//  3. filepath.Abs で絶対パスにする。env_file と異なり絶対パスにするのは、ビルドのログに、
-//     焼き込んだソースを作業ディレクトリによらずに特定できる形で出すためである。
+// パスは、resolveHostPath で ~ を展開して compose ファイルのあるディレクトリを起点に解決したあと、filepath.Abs で絶対パスにする。
+// ホームディレクトリが分からなければエラーにする。
+// env_file と異なり絶対パスにするのは、ビルドのログに、焼き込んだソースを作業ディレクトリによらずに特定できる形で出すためである。
 //
 // 決めたパスは os.Stat（シンボリックリンクをたどる）で調べ、存在しなければエラーにする。
 // docker compose は存在しないソースにディレクトリを作るが、焼き込みでは空のディレクトリを作っても意味がなく、パスの書き間違いである可能性が高いためである。
@@ -526,16 +548,9 @@ func resolveBindSources(p *Project, composePath string, interpolate bool) error 
 			bindErr := func(cause error, format string, args ...any) error {
 				return &Error{File: composePath, Line: b.Line, Column: b.Column, Path: b.KeyPath, Reason: fmt.Sprintf(format, args...), Err: cause}
 			}
-			src := b.Source
-			if strings.HasPrefix(src, "~") {
-				home, err := os.UserHomeDir()
-				if err != nil {
-					return bindErr(err, "cannot expand %q in bind source %q: %v", "~", b.Source, err)
-				}
-				src = filepath.Join(home, src[1:])
-			}
-			if !filepath.IsAbs(src) {
-				src = filepath.Join(base, src)
+			src, err := resolveHostPath(b.Source, base)
+			if err != nil {
+				return bindErr(err, "cannot expand %q in bind source %q: %v", "~", b.Source, err)
 			}
 			abs, err := filepath.Abs(src)
 			if err != nil {
