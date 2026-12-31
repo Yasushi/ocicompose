@@ -498,6 +498,16 @@ func (d *decoder) optionalBool(n *yaml.Node, path string) (bool, error) {
 	return false, d.errorf(n, path, "must be a boolean")
 }
 
+// trueByDefault は、compose の仕様で既定値が true の真偽値 n を、read で読む。null なら、書かなかった場合と同じく true を返す。
+// read には optionalBool か interpolatedBool を渡す。どちらも null を false として返すので、read を呼ぶ前に null を除く。
+// 書かなかった場合の true は、呼び出し側が初期値として持つ。
+func (d *decoder) trueByDefault(n *yaml.Node, path string, read func(*yaml.Node, string) (bool, error)) (bool, error) {
+	if isNull(n) {
+		return true, nil
+	}
+	return read(n, path)
+}
+
 // joinKey は、キーの位置 path の下にあるキー key の位置を返す（services と a から services.a）。
 func joinKey(path, key string) string {
 	if path == "" {

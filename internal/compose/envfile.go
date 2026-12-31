@@ -157,11 +157,7 @@ func (d *decoder) envFileEntry(n *yaml.Node, p string) (EnvFile, error) {
 			pathSet = true
 		case "required":
 			// 書かなかった場合と null は、compose の仕様の既定値の true と同じに扱う。
-			// optionalBool は null を false として返すので、null は先に除く。
-			if isNull(e.value) {
-				continue
-			}
-			if f.Required, err = d.optionalBool(e.value, kp); err != nil {
+			if f.Required, err = d.trueByDefault(e.value, kp, d.optionalBool); err != nil {
 				return EnvFile{}, err
 			}
 		case "format":
@@ -193,7 +189,7 @@ func (d *decoder) envFileEntry(n *yaml.Node, p string) (EnvFile, error) {
 // サービスは p.Services の並び（サービス名の昇順）に、各サービスの中では宣言の順に読む。
 // 同じファイルからは、いつも同じエラーが出るようにするためである。
 //
-// penv が nil でなければ（--interpolate）、展開の対象の値を expandEnvFileVars で展開する。
+// penv が nil でなければ（--interpolate）、展開の対象の値を、envFileLookup の探索関数を使って expandEnvFileVar で展開する。
 // nil なら展開せず、展開の対象の値が変数の記法を含めば警告する。
 // discard が true（--no-bake-env）なら、penv によらず、値を展開せず警告もしない。変数の値は build が捨てるためである。
 // ファイルは変数名を得るために読むので、ファイルがない場合や中身の誤りの扱いは変わらない。
@@ -215,6 +211,10 @@ func loadEnvFiles(p *Project, composePath string, penv *projectEnv, discard bool
 		}
 		// prev は、同じサービスの env_file で先に読んだ変数である。同じ名前なら、最後に読んだ値が入る。
 		prev := map[string]string{}
+		var lookup func(string) (string, bool)
+		if penv != nil {
+			lookup = envFileLookup(penv, env, prev, used)
+		}
 		for _, decl := range s.EnvFiles {
 			vars, err := readEnvFile(decl, base, composePath)
 			if err != nil {
@@ -228,9 +228,11 @@ func loadEnvFiles(p *Project, composePath string, penv *projectEnv, discard bool
 				v := &vars[j]
 				switch {
 				case penv != nil:
-					if err := expandEnvFileVar(v, decl, penv, env, prev, used, p); err != nil {
+					warnings, err := expandEnvFileVar(v, decl.KeyPath, lookup)
+					if err != nil {
 						return err
 					}
+					p.Warnings = append(p.Warnings, warnings...)
 				case v.Expand && v.Value != nil:
 					if syn := firstSyntax(*v.Value); syn != "" {
 						p.Warnings = append(p.Warnings, Warning{File: v.File, Line: v.Line, Path: decl.KeyPath, Reason: syntaxWarning(syn)})
@@ -247,8 +249,7 @@ func loadEnvFiles(p *Project, composePath string, penv *projectEnv, discard bool
 	return nil
 }
 
-// expandEnvFileVar は、env_file の宣言 decl のファイルから読んだ変数 v が展開の対象なら、その値を展開して v.Value に入れ、v.Expand を false にする。
-// 展開の対象でない変数（一重引用符、raw の書式、値なし）は変えない。
+// envFileLookup は、1 つのサービスの env_file の値の展開に使う探索関数を返す。
 //
 // 展開に使う値は、次の順で探し、先に見つかったものを使う。
 // compose-go の resolveEnvironment が loadEnvFile に渡す探索関数と、dotenv の expandVariables の順序である（docs/design.md の「変数展開」）。
@@ -256,35 +257,39 @@ func loadEnvFiles(p *Project, composePath string, penv *projectEnv, discard bool
 //  2. 同じサービスの environment で値を持つ変数 env。
 //  3. 同じサービスの env_file で先に読んだ変数 prev。
 //
-// 見つかった変数の名前は used に記録する。未定義の変数の警告は p.Warnings に加える。
-// 警告とエラーの File は env_file のファイルのパス、Line は定義が始まる行、Column は 0、Path は宣言の KeyPath である。
-func expandEnvFileVar(v *EnvFileVar, decl EnvFile, penv *projectEnv, env, prev map[string]string, used map[string]bool, p *Project) error {
-	if !v.Expand || v.Value == nil {
-		return nil
-	}
-	lookup := func(name string) (string, bool) {
-		for _, find := range []func(string) (string, bool){
-			penv.lookup,
-			func(n string) (string, bool) { x, ok := env[n]; return x, ok },
-			func(n string) (string, bool) { x, ok := prev[n]; return x, ok },
-		} {
-			if x, ok := find(name); ok {
-				used[name] = true
-				return x, true
-			}
+// prev は呼び出し側が読み進めながら書き足すので、探索関数は呼ばれた時点の prev を見る。
+// 見つかった変数の名前は used に記録する。
+func envFileLookup(penv *projectEnv, env, prev map[string]string, used map[string]bool) func(string) (string, bool) {
+	return func(name string) (string, bool) {
+		v, ok := penv.lookup(name)
+		if !ok {
+			v, ok = env[name]
 		}
-		return "", false
+		if !ok {
+			v, ok = prev[name]
+		}
+		if ok {
+			used[name] = true
+		}
+		return v, ok
 	}
-	value, unset, err := substitute(*v.Value, lookup)
+}
+
+// expandEnvFileVar は、env_file のファイルから読んだ変数 v が展開の対象なら、lookup で値を探して展開し、v.Value に入れて v.Expand を false にする。
+// 展開の対象でない変数（一重引用符、raw の書式、値なし）は変えない。keyPath は、v を読んだ env_file の宣言の KeyPath である。
+// 戻り値は、未定義の変数の警告である。
+// 警告とエラーの File は env_file のファイルのパス、Line は定義が始まる行、Column は 0、Path は keyPath である。
+func expandEnvFileVar(v *EnvFileVar, keyPath string, lookup func(string) (string, bool)) ([]Warning, error) {
+	if !v.Expand || v.Value == nil {
+		return nil, nil
+	}
+	value, warnings, err := substituteAt(*v.Value, lookup, v.File, v.Line, keyPath)
 	if err != nil {
-		return &Error{File: v.File, Line: v.Line, Path: decl.KeyPath, Reason: substituteReason(err), Err: err}
-	}
-	for _, name := range unset {
-		p.Warnings = append(p.Warnings, Warning{File: v.File, Line: v.Line, Path: decl.KeyPath, Reason: fmt.Sprintf(unsetWarning, name)})
+		return nil, err
 	}
 	v.Value = &value
 	v.Expand = false
-	return nil
+	return warnings, nil
 }
 
 // readEnvFile は、宣言 decl のファイルを読んで解析し、変数を定義の順に返す。
