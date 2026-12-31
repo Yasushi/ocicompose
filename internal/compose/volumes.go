@@ -116,9 +116,9 @@ func (v *volumeElem) key() string {
 // volumes は、サービスの volumes を読み、焼き込む bind を書いた順に返す。p は volumes のキーの位置である。
 //
 // 要素は 2 回読む。
-// 1 回目は全要素の書き方を確かめ、誤りがあれば、捨てる要素の誤りも含めて、ファイルに書いた順で最初の誤りを返す。
+// 1 回目は quietly の中で全要素の書き方を確かめ、誤りがあれば、捨てる要素の誤りも含めて、ファイルに書いた順で最初の誤りを返す。
+// 1 回目は警告を出さず、checkSyntax が確かめたノードも記録しない。
 // そのあと、同じターゲットの要素のうち最後のものだけを残すと決める。docker compose（compose-go の override.EnforceUnicity）と同じである。
-// 1 回目に出た警告と、checkSyntax が記録したノードは、読む前の状態に戻す。
 // 2 回目は残す要素だけを読み直し、警告と焼き込みに固有の検査を行う。
 // 捨てる要素については、未対応のキーの警告を含めて警告を出さない。docker compose は警告せずに捨てるので、捨てる要素の書き方を利用者に直させる理由がないためである。
 // 2 回読むのは、アンカーで共有したノードの変数の記法の警告が、捨てる要素に吸われないようにするためでもある。
@@ -131,20 +131,19 @@ func (d *decoder) volumes(n *yaml.Node, p string) ([]Bind, error) {
 		return nil, err
 	}
 
-	start, markStart := len(d.warnings), len(d.syntaxMarks)
 	elems := make([]volumeElem, 0, len(items))
-	for i, c := range items {
-		v, err := d.volume(c, joinIndex(p, i))
-		if err != nil {
-			return nil, err
+	if err := d.quietly(func() error {
+		for i, c := range items {
+			v, verr := d.volume(c, joinIndex(p, i))
+			if verr != nil {
+				return verr
+			}
+			elems = append(elems, v)
 		}
-		elems = append(elems, v)
+		return nil
+	}); err != nil {
+		return nil, err
 	}
-	d.warnings = d.warnings[:start]
-	for _, m := range d.syntaxMarks[markStart:] {
-		delete(d.syntaxChecked, m)
-	}
-	d.syntaxMarks = d.syntaxMarks[:markStart]
 
 	// last は、ターゲットの鍵から、その鍵を持つ最後の要素の添字への対応である。
 	last := make(map[string]int, len(elems))

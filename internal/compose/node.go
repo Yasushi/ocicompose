@@ -137,9 +137,9 @@ type decoder struct {
 	interpolated map[*yaml.Node]bool
 	// syntaxChecked は、checkSyntax が変数の記法を確かめたノードである。アンカーで共有したノードを 1 回だけ警告するために使う。
 	syntaxChecked map[*yaml.Node]bool
-	// syntaxMarks は、checkSyntax が syntaxChecked に記録したノードを、記録した順に並べたものである。
-	// volumes の要素を読み直すときに、読む前の状態へ syntaxChecked を戻すために使う（volumes のコメントを参照）。
-	syntaxMarks []*yaml.Node
+	// quiet は、quietly が警告を出さずに書き方だけを確かめている間 true である。
+	// true の間は、warnf は警告を加えず、checkSyntax は何もしない。
+	quiet bool
 	// used は、compose ファイルの値の展開に使い、定義されていた変数の名前である。Project.InterpolatedVars を作るために使う。
 	used map[string]bool
 	// bakeBinds は、bind を焼き込むかどうかである（ParseOptions.BakeBinds）。
@@ -174,12 +174,27 @@ func (d *decoder) errorf(n *yaml.Node, path, format string, args ...any) *Error 
 
 // warnf は、ノード n の行と列、キーの位置 path、fmt.Sprintf(format, args...) の内容を持つ警告を d.warnings に加える。
 // n が nil なら、行と列を 0（位置なし）にする。
+// d.quiet の間は何もしない（quietly を参照）。
 func (d *decoder) warnf(n *yaml.Node, path, format string, args ...any) {
+	if d.quiet {
+		return
+	}
 	w := Warning{File: d.file, Path: path, Reason: fmt.Sprintf(format, args...)}
 	if n != nil {
 		w.Line, w.Column = n.Line, n.Column
 	}
 	d.warnings = append(d.warnings, w)
+}
+
+// quietly は、警告を出さずに fn を実行し、fn が返したエラーを返す。
+// 書き方の誤りだけを先に確かめ、警告は改めて読むときに出す処理（volumes）に使う。
+// fn の間は、warnf は警告を加えず、checkSyntax は変数の記法を確かめたノードを記録しない。
+// 記録すると、アンカーで共有したノードを改めて読むときに、1 回だけの警告を出せなくなるためである。
+// fn の中で読んだ結果は、d.expanded の取り込みの結果のほかには decoder に残らない。
+func (d *decoder) quietly(fn func() error) error {
+	d.quiet = true
+	defer func() { d.quiet = false }()
+	return fn()
 }
 
 // loadDocument は、data がちょうど 1 つの YAML 文書であることを確かめ、その文書のトップレベルの値のノードを返す。
