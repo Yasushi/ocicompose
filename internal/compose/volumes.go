@@ -211,7 +211,8 @@ func (d *decoder) volume(c *yaml.Node, p string) (volumeElem, error) {
 // longVolume は、volumes の要素のうち長い書式（マップ）で書いたもの c を読み、v に入れる。p は c のキーの位置である。
 //
 // type と target は必須である。type: bind では source も必須である。docker compose もこれらをエラーにする。
-// read_only は optionalBool で読み、"true" のような文字列はエラーにする（healthcheck.disable などと同じ）。
+// read_only は healthcheck.disable と同じく interpolatedBool で読む。compose-go の loader も、展開した read_only を真偽値に変換する。
+// 変数の記法を含まない "true" のような文字列はエラーにする。
 // consistency と、type: bind の bind のマップ（propagation、create_host_path、selinux、recursive）は、
 // mount のふるまいの指定で焼き込みには意味を持たないので、書き方を確かめて捨てる。
 // type: bind の volume、tmpfs、image のマップは bind では意味がないので、unsupportedKey で警告する。
@@ -257,7 +258,7 @@ func (d *decoder) longVolume(c *yaml.Node, p string, v *volumeElem) error {
 			v.targetNode = e.value
 		case "read_only":
 			var ro bool
-			if ro, err = d.optionalBool(e.value, kp); err != nil {
+			if ro, err = d.interpolatedBool(e.value, kp); err != nil {
 				return err
 			}
 			if ro {
@@ -300,6 +301,7 @@ func (d *decoder) longVolume(c *yaml.Node, p string, v *volumeElem) error {
 
 // bindOptions は、長い書式の type: bind の bind のマップ n を読む。p は n のキーの位置である。
 // propagation、selinux、recursive は文字列、create_host_path は真偽値として書き方を確かめ、値は捨てる。
+// create_host_path は optionalBool で読み、変数の記法で書くと展開しても真偽値の誤りになる。compose-go の loader の変換の対象外だからである。
 // create_host_path が true でも、焼き込みではソースがなければエラーにする（docs/design.md の「bind の焼き込み」）。
 // そのほかのキーは unsupportedKey で警告する。
 func (d *decoder) bindOptions(n *yaml.Node, p string) error {
