@@ -2,10 +2,11 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
+	"encoding/json/v2"
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -101,7 +102,52 @@ func TestDetectRuntime(t *testing.T) {
 	}
 }
 
-// unmarshal は、テストの入力の JSON を v に読む。
+// TestDockerServerJSON は、docker version --format '{{json .Server}}' の形の JSON から、dockerServer の各フィールドを読めることを確かめる。
+// runJSON が使う encoding/json/v2 は、キーとフィールドの名前を大文字と小文字を区別して対応させる。
+// 入力は、docker CLI v29.7.2 の serverVersion 型（cli/command/system/version.go）と、その Components の要素の型の json タグのとおりのキーで書いた。
+// info が使わない ApiVersion などのキーも含め、読まずに捨てることも確かめる。
+func TestDockerServerJSON(t *testing.T) {
+	const input = `{"Platform":{"Name":"Docker Engine - Community"},"Version":"29.10.2","ApiVersion":"1.57","MinAPIVersion":"1.44",` +
+		`"Os":"linux","Arch":"amd64","Components":[{"Name":"Engine","Version":"29.10.2","Details":{"ApiVersion":"1.57"}},` +
+		`{"Name":"containerd","Version":"v2.2.1","Details":{}}]}`
+	var server dockerServer
+	unmarshal(t, input, &server)
+	if server.Platform.Name != "Docker Engine - Community" {
+		t.Errorf("Platform.Name が %q、期待値は %q", server.Platform.Name, "Docker Engine - Community")
+	}
+	if server.Version != "29.10.2" {
+		t.Errorf("Version が %q、期待値は %q", server.Version, "29.10.2")
+	}
+	var names []string
+	for _, c := range server.Components {
+		names = append(names, c.Name)
+	}
+	if want := []string{"Engine", "containerd"}; !slices.Equal(names, want) {
+		t.Errorf("Components の名前が %q、期待値は %q", names, want)
+	}
+}
+
+// TestDockerVersionSkippedAfterTimeout は、先の docker version が打ち切られていれば、
+// docker version の節で docker CLI を呼ばずに、その理由を書くことを確かめる。
+// docker CLI の打ち切りそのものは、応答しないデーモンを使う E2E テストの TestInfo で確かめる。
+// PATH を書き換えるので、並列には実行しない。
+func TestDockerVersionSkippedAfterTimeout(t *testing.T) {
+	// docker CLI を呼べば、見つからないことが理由になる。理由が打ち切りのものなら、呼ばなかったことが分かる。
+	t.Setenv("PATH", t.TempDir())
+	cli := &dockerCLI{versionTimedOut: true}
+	var b strings.Builder
+	writeDockerVersion(&b, cli)
+	checkOutput(t, "docker version の節", b.String(), "### docker version\nunavailable (skipped because an earlier docker version timed out)\n")
+	if cli.notFound {
+		t.Error("docker version を飛ばさずに docker CLI を呼んだ")
+	}
+	// docker version のほかの呼び出しは飛ばさない。
+	if _, reason := cli.run("info"); reason != reasonDockerNotFound {
+		t.Errorf("docker info の失敗の理由が %q、期待値は %q", reason, reasonDockerNotFound)
+	}
+}
+
+// unmarshal は、テストの入力の JSON を、runJSON と同じく encoding/json/v2 で v に読む。
 func unmarshal(t *testing.T, data string, v any) {
 	t.Helper()
 	if err := json.Unmarshal([]byte(data), v); err != nil {
