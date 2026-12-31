@@ -143,7 +143,7 @@ docker exec <コンテナ> /oc run -- <cmd>
 | 状況 | 終了コード |
 |---|---|
 | テストコマンドが終了した | テストコマンドの終了コード（シグナルで終了した場合は 128 + シグナル番号） |
-| サービスが起動に失敗した、準備完了前に異常終了した、準備完了を待つ時間を超えた | 1 |
+| サービスが起動に失敗した、準備完了前に異常終了した、準備完了を待つ時間を超えた、`run` と `wait` が準備完了のファイルの有無を確かめられなかった | 1 |
 | compose ファイルや引数の誤り、`OCICOMPOSE_READY_TIMEOUT`、`OCICOMPOSE_STOP_TIMEOUT`、`OCICOMPOSE_USER` の誤り | 2 |
 | `run` と `exec` が権限を落とす処理やコマンドの探索に失敗した、`run` が `/run/ocicompose/runner.json` を読めなかった、`exec` がサービスの環境変数を決められなかった | 126 |
 | `run` と `exec` に渡したコマンドが見つからない | 127 |
@@ -483,8 +483,8 @@ docker CLI と同じ接続先を使えば、docker 向けに書いた送信先�
 init は、試作と同じ手順でサービスを起動する。
 
 1. `services.json` を読む。
-2. コンテナの `/etc/hosts` と、各サービスの rootfs の `/etc/hosts` に、全サービス名を `127.0.0.1` として書き込む。各サービスの rootfs の `/etc/resolv.conf` には、コンテナのものを複製する。
-3. 各サービスの rootfs に `/proc`、`/dev`、`/sys` を用意する。`CAP_SYS_ADMIN` があれば mount と bind mount で用意する。なければ `/dev` の基本的なデバイスを mknod で作り、`/proc` と `/sys` なしで続ける。
+2. コンテナの `/etc/hosts` と、各サービスの rootfs の `/etc/hosts` に、全サービス名を `127.0.0.1` として書き込む。各サービスの rootfs の `/etc/resolv.conf` には、コンテナのものを複製する。コンテナの `/etc/resolv.conf` がないか読めなければ、サービスのイメージのものを残す。読めない場合は、その旨をログに出す。
+3. 各サービスの rootfs に `/proc`、`/dev`、`/sys` を用意する。`CAP_SYS_ADMIN` があれば mount と bind mount で用意する。なければ `/dev` の基本的なデバイスを mknod で作り、`/proc` と `/sys` なしで続ける。同じ名前で文字デバイス以外のもの（通常のファイル、シンボリックリンク、空のディレクトリ）があれば、消してから作る。
 4. `depends_on` の条件が満たされたサービスから順に、rootfs に chroot して起動する。
 5. 全サービスが準備完了になったら `/run/ocicompose/ready` を作り、テストコマンドを `run` 経由で実行する。
 
@@ -719,8 +719,8 @@ uid 0 のテストコマンドは、ケーパビリティがなくても root �
 `runner.json` がなければ、`run` は終了コード 126 で終わる。
 `services.json` の `runner.user` で代用すると、init が `runner.json` を書く前の `run --no-wait` が、`OCICOMPOSE_USER` と違うユーザーでコマンドを実行するためである。
 
-init は、起動の最初に、前回の実行の `runner.json` と準備完了のファイルを消す。
-コンテナを再起動した場合と、`docker commit` で焼き込んだイメージを起動した場合に、`run` が前回のユーザーでコマンドを実行しないようにするためである。
+init は、起動の最初に、前回の実行の `runner.json`、準備完了のファイル、`/run/ocicompose/env/` を消す。
+コンテナを再起動した場合と、`docker commit` で焼き込んだイメージを起動した場合に、`run` が前回のユーザーでコマンドを実行せず、`exec` が前回の起動時の環境変数でコマンドを実行しないようにするためである。
 
 `docker exec` で `run` を呼んだ場合も、`runner.json` のユーザーに切り替える。
 `docker exec -e OCICOMPOSE_USER=...` のように、init がユーザーを決めるのに使わなかった値が環境変数にあれば、`run` はその値を使わないことを標準エラー出力に警告して続ける。

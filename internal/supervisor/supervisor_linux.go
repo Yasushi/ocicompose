@@ -195,8 +195,9 @@ type supervisor struct {
 // run は init の本体である。
 // readyTimeout は準備完了を待つ時間、stopTimeout は停止の処理を始めてから SIGKILL に切り替えるまでの待ち時間である。
 func run(cmd []string, readyTimeout, stopTimeout time.Duration, stdout io.Writer, log *logger) int {
-	// 前回の実行のファイルは、ほかの処理より先に消す。残っている間は、run が前回のユーザーでコマンドを実行しうるためである。
-	if err := removeStale(spec.RunnerUserPath, spec.ReadyPath); err != nil {
+	// 前回の実行のファイルは、ほかの処理より先に消す。
+	// 残っている間は、run が前回のユーザーでコマンドを実行し、exec が前回の起動時の環境変数でコマンドを実行しうるためである。
+	if err := removeStale(spec.RunnerUserPath, spec.ReadyPath, spec.EnvDir); err != nil {
 		log.Printf("%v", err)
 		return ExitFailure
 	}
@@ -359,8 +360,13 @@ func prepare(services []spec.Service, envs [][]string, user runnerUserState, log
 		return err
 	}
 	hosts := []byte(serviceHosts(names))
+	// コンテナの /etc/resolv.conf がなければ、各サービスの rootfs の /etc/resolv.conf をイメージのまま残す。
+	// ない以外の理由で読めない場合も、同じく残して続ける。ただし、サービスの名前の解決が runner と食い違いうるので、ログに出す。
 	resolv, err := os.ReadFile(containerResolvPath)
 	resolvOK := err == nil
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		log.Printf("cannot read %s: %v; services use the resolv.conf of their images", containerResolvPath, err)
+	}
 	for i := range services {
 		if err := prepareRootfs(&services[i], hosts, resolv, resolvOK, log); err != nil {
 			return fmt.Errorf("%s: %w", services[i].Name, err)
@@ -369,16 +375,14 @@ func prepare(services []spec.Service, envs [][]string, user runnerUserState, log
 	return nil
 }
 
-// writeServiceEnvs は、spec.EnvDir を作り直し、すべてのサービスの環境変数のファイルを書く。
+// writeServiceEnvs は、spec.EnvDir を作り、すべてのサービスの環境変数のファイルを書く。
 //
-// 前回の実行のファイルを消すのは、準備完了のファイルと同じく、docker commit で焼き込んだイメージに残ったファイルを使わないためである。
+// 前回の実行のディレクトリは、run の先頭の removeStale で中のファイルごと消してある。
+// docker commit で焼き込んだイメージに残ったファイルを使わないためである。
 // ディレクトリは 0700、ファイルは 0600 にする。値にパスワードを含みうるためである。init は root で動くので、所有者は root になる。
 // 値なしの変数がないサービスのファイルも書く。exec は、ファイルがあればその値を使うので、どのサービスでも同じ経路になる。
 // すべてのファイルを、どのサービスも起動する前に書く。
 func writeServiceEnvs(services []spec.Service, envs [][]string) error {
-	if err := os.RemoveAll(spec.EnvDir); err != nil {
-		return err
-	}
 	if err := mkdir(spec.EnvDir, 0o700); err != nil {
 		return err
 	}
@@ -474,9 +478,12 @@ func prepareRootfs(svc *spec.Service, hosts, resolv []byte, resolvOK bool, log *
 			mounted = append(mounted, m.target)
 			continue
 		}
+		// devMounted は、コンテナの /dev の bind mount を外せず、dirs.dev がまだコンテナの /dev を指しているかどうかである。
+		devMounted := false
 		for i := len(mounted) - 1; i >= 0; i-- {
 			if uerr := unix.Unmount(mounted[i], unix.MNT_DETACH); uerr != nil {
 				log.Printf("%s: unmount %s: %v", svc.Name, mounted[i], uerr)
+				devMounted = devMounted || mounted[i] == dirs.dev
 			}
 		}
 		msg := fmt.Sprintf("%s: mount %s on %s: %v; falling back to device nodes without /proc and /sys", svc.Name, m.source, m.target, err)
@@ -484,7 +491,7 @@ func prepareRootfs(svc *spec.Service, hosts, resolv []byte, resolvOK bool, log *
 			msg += " (" + hint + ")"
 		}
 		log.Printf("%s", msg)
-		if err = fallbackDev(svc, dirs.dev, log); err != nil {
+		if err = fallbackDev(svc, dirs.dev, !devMounted, log); err != nil {
 			return err
 		}
 		log.Printf("%s: rootfs prepared in fallback mode", svc.Name)
@@ -511,12 +518,30 @@ var fallbackDevices = []device{
 }
 
 // fallbackDev は、代替モードで、ホストのパス dev のディレクトリに基本的なデバイスを用意する。
-// mknod の失敗は、デバイス名と errno をログに出して続ける。
-func fallbackDev(svc *spec.Service, dev string, log *logger) error {
+// dev は、prepareRootfs が ensureDir でサービスの rootfs の中に解決した /dev である。
+//
+// 同じ名前の文字デバイスがすでにあれば、そのまま使う。
+// 文字デバイス以外（通常のファイル、シンボリックリンク、空のディレクトリ）があれば、replace が true のときに消してから作る。
+// サービスのイメージが /dev/null を通常のファイルなどで持っていると、そのままでは mknod が EEXIST で失敗し、デバイスを用意できないためである。
+// シンボリックリンクは、リンク自身を消し、リンク先は変えない。中身のあるディレクトリは消さない。
+// replace が false なのは、コンテナの /dev の bind mount を外せず、dev がコンテナの /dev を指している場合である。
+// この場合は、コンテナの /dev のものを消さないように、消さずにログに出す。
+// 消すことと mknod の失敗は、デバイス名と errno をログに出して続ける。
+func fallbackDev(svc *spec.Service, dev string, replace bool, log *logger) error {
 	for _, d := range fallbackDevices {
 		p := filepath.Join(dev, d.name)
-		if fi, err := os.Lstat(p); err == nil && fi.Mode()&fs.ModeCharDevice != 0 {
-			continue
+		if fi, err := os.Lstat(p); err == nil {
+			if fi.Mode()&fs.ModeCharDevice != 0 {
+				continue
+			}
+			if !replace {
+				log.Printf("%s: /dev/%s exists and is not a character device; not replaced because /dev of the container is still mounted", svc.Name, d.name)
+				continue
+			}
+			if err = os.Remove(p); err != nil {
+				log.Printf("%s: remove /dev/%s: %v", svc.Name, d.name, err)
+				continue
+			}
 		}
 		if err := unix.Mknod(p, unix.S_IFCHR|0o666, int(unix.Mkdev(d.major, d.minor))); err != nil { //nolint:gosec // G115: デバイス番号は 0 から 9 の定数で、int に収まる
 			log.Printf("%s: mknod /dev/%s: %v", svc.Name, d.name, err)
@@ -532,11 +557,15 @@ func fallbackDev(svc *spec.Service, dev string, log *logger) error {
 			return err
 		}
 	}
+	// /dev/fd は、ないときだけ作る。あれば、イメージのものをそのまま使う。
 	fd := filepath.Join(dev, "fd")
-	if _, err := os.Lstat(fd); errors.Is(err, fs.ErrNotExist) {
+	switch _, err := os.Lstat(fd); {
+	case errors.Is(err, fs.ErrNotExist):
 		if err = os.Symlink("/proc/self/fd", fd); err != nil {
 			return err
 		}
+	case err != nil:
+		log.Printf("%s: stat /dev/fd: %v", svc.Name, err)
 	}
 	return nil
 }
@@ -732,7 +761,9 @@ func (sv *supervisor) startService(st *serviceState) error {
 	st.started = true
 	sv.readers.Go(func() {
 		defer func() { _ = r.Close() }()
-		_ = copyLines(sv.out, &sv.outMu, outputPrefix(svc.Name), r, maxLineLength)
+		if err := copyLines(sv.out, &sv.outMu, outputPrefix(svc.Name), r, maxLineLength); err != nil {
+			sv.log.Printf("%s: read output: %v", svc.Name, err)
+		}
 	})
 	sv.log.Printf("%s: started pid %d: %s", svc.Name, pid, strings.Join(svc.Argv, " "))
 	if svc.Health == nil {

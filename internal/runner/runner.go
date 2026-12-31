@@ -38,7 +38,8 @@ import (
 const (
 	// ExitOK は正常終了を示す。
 	ExitOK = 0
-	// ExitFailure は、準備完了を待つ時間を超えたことと、Linux 以外で run か exec を実行したことを示す。
+	// ExitFailure は、準備完了を待つ時間を超えたことと、準備完了のファイルの有無を確かめられなかったことと、
+	// Linux 以外で run か exec を実行したことを示す。
 	ExitFailure = 1
 	// ExitUsage は、引数の誤りと、exec に渡したサービスが存在しないことを示す。
 	ExitUsage = 2
@@ -191,11 +192,17 @@ func parseExecArgs(args []string) (execOptions, error) {
 
 // waitReady は、path のファイルができるまで interval ごとに確かめて待つ。
 // 最初の確認は待たずに行う。timeout を超えてもファイルがなければ、エラーを返す。
+// ない以外の理由でファイルの有無を確かめられなければ（権限がないなど）、待たずにそのエラーを返す。
+// 待ち続けても確かめられるようにはならず、待つ時間を使い切ってから原因の分からないエラーを返すことになるためである。
 func waitReady(path string, timeout, interval time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	for {
-		if _, err := os.Stat(path); err == nil {
+		_, err := os.Stat(path)
+		if err == nil {
 			return nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return err
 		}
 		remaining := time.Until(deadline)
 		if remaining <= 0 {
@@ -361,7 +368,7 @@ func Run(args []string, stderr io.Writer) int {
 }
 
 // Wait は wait サブコマンドを実行する。args はサブコマンド名を除いた引数である。
-// 準備完了なら ExitOK を、待つ時間を超えたら ExitFailure を返す。
+// 準備完了なら ExitOK を、待つ時間を超えたか、準備完了のファイルの有無を確かめられなければ ExitFailure を返す。
 func Wait(args []string, stderr io.Writer) int {
 	opts, err := parseWaitArgs(args)
 	if err != nil {

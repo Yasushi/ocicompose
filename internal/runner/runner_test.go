@@ -221,6 +221,23 @@ func TestWaitReadyTimeout(t *testing.T) {
 	}
 }
 
+// TestWaitReadyStatError は、ない以外の理由でファイルの有無を確かめられなければ、待つ時間を使い切らずにそのエラーを返すことを確かめる。
+// 通常のファイルの下のパスは ENOTDIR になり、root で実行しても確かめられる。
+func TestWaitReadyStatError(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatalf("ファイルの作成に失敗した: %v", err)
+	}
+	start := time.Now()
+	err := waitReady(filepath.Join(file, "ready"), time.Minute, 10*time.Millisecond)
+	if !errors.Is(err, syscall.ENOTDIR) {
+		t.Errorf("エラーが %v、ENOTDIR を期待した", err)
+	}
+	if d := time.Since(start); d > 10*time.Second {
+		t.Errorf("エラーを返すまでに待った: %s", d)
+	}
+}
+
 // TestExitCode は、エラーから終了コードを決める規則を確かめる。
 func TestExitCode(t *testing.T) {
 	tests := []struct {

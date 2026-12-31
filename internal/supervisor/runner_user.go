@@ -136,11 +136,12 @@ func readOptional(path string) ([]byte, error) {
 	return b, err
 }
 
-// removeStale は、前回の実行で作ったファイル paths を順に消す。ないファイルは無視する。
+// removeStale は、前回の実行で作ったファイルとディレクトリ paths を順に消す。ディレクトリは中身ごと消す。ないものは無視する。
 // コンテナを再起動した場合と、初期状態を docker commit で焼き込んだイメージを起動した場合に、ファイルが残っている。
+// os.RemoveAll はシンボリックリンクをたどらず、リンク自身を消す。
 func removeStale(paths ...string) error {
 	for _, p := range paths {
-		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := os.RemoveAll(p); err != nil {
 			return err
 		}
 	}

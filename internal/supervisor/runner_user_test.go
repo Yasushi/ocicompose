@@ -448,19 +448,41 @@ func TestReplacePasswd(t *testing.T) {
 	})
 }
 
-// TestRemoveStale は、前回の実行のファイルを消し、ないファイルを無視することを確かめる。
+// TestRemoveStale は、前回の実行のファイルと、ファイルを含むディレクトリを消し、ないファイルを無視することを確かめる。
+// ディレクトリは、サービスの環境変数のファイルを置く spec.EnvDir にあたる。
+// シンボリックリンクはリンク自身を消し、リンク先を消さないことも確かめる。
 func TestRemoveStale(t *testing.T) {
 	dir := t.TempDir()
 	stale := filepath.Join(dir, "runner.json")
 	if err := os.WriteFile(stale, []byte("old"), 0o600); err != nil {
 		t.Fatalf("前回のファイルを作れなかった: %v", err)
 	}
+	envDir := filepath.Join(dir, "env")
+	if err := os.Mkdir(envDir, 0o700); err != nil {
+		t.Fatalf("前回のディレクトリを作れなかった: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(envDir, "db.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatalf("前回のディレクトリの中のファイルを作れなかった: %v", err)
+	}
+	target := filepath.Join(t.TempDir(), "target")
+	if err := os.WriteFile(target, []byte("keep"), 0o600); err != nil {
+		t.Fatalf("リンク先のファイルを作れなかった: %v", err)
+	}
+	link := filepath.Join(dir, "ready")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatalf("シンボリックリンクを作れなかった: %v", err)
+	}
 	// ないファイルを先に渡し、そこで止まらずに残りを消すことも確かめる。
-	if err := removeStale(filepath.Join(dir, "missing"), stale); err != nil {
+	if err := removeStale(filepath.Join(dir, "missing"), stale, envDir, link); err != nil {
 		t.Fatalf("removeStale が失敗した: %v", err)
 	}
-	if _, err := os.Lstat(stale); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("前回のファイルが残っている（err: %v）", err)
+	for _, p := range []string{stale, envDir, link} {
+		if _, err := os.Lstat(p); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("前回の %s が残っている（err: %v）", p, err)
+		}
+	}
+	if _, err := os.Lstat(target); err != nil {
+		t.Errorf("リンク先のファイルが消えた: %v", err)
 	}
 }
 
