@@ -956,6 +956,7 @@ mknod による代替モードの検証は、`/proc` を使わない小さなイ
 依存ライブラリの更新は Dependabot で追う。
 `go.mod` の依存と GitHub Actions のアクションを週 1 回確かめ、それぞれの更新を 1 つの PR にまとめる。
 Dependabot の PR でも CI は自動で動かないので、PR ごとに手動で開始して確かめる。
+公開された直後の版を取り込まないように、`cooldown` で 7 日待つ。
 
 ## テストと CI
 
@@ -970,7 +971,7 @@ macOS のホストでの E2E テストは CI に含めず、リリース前に�
 GitHub Actions の Apple Silicon の macOS ランナーは入れ子の仮想化に対応しておらず、Docker を動かせないからである。
 macOS 上で確かめる対象は `build` の動作（イメージの取得、平坦化、`--load`）であり、コンテナ内の動作は Linux の E2E テストと変わらない。
 
-静的解析には golangci-lint を使う。
+静的解析には、Go のコードに golangci-lint を、GitHub Actions のワークフローと dependabot.yml に arbitre を使う。
 
 CI は GitHub Actions のワークフロー（`.github/workflows/ci.yml`）で、手動で開始したときだけ動かす。
 push、プルリクエスト、merge では自動で動かさない。

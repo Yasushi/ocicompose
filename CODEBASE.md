@@ -12,7 +12,8 @@
 | ツール | 版の指定 | 用途 |
 |---|---|---|
 | `go` | `1.27`（1.27 系の最新） | ビルドとテスト |
-| `golangci-lint` | `2.16.0` | 静的解析と整形 |
+| `golangci-lint` | `2.16.0` | Go のコードの静的解析と整形 |
+| `arbitre` | `3.2.0` | GitHub Actions のワークフローと dependabot.yml の静的解析 |
 
 初回は次のコマンドで導入する。
 
@@ -47,7 +48,7 @@ mise を有効にしたシェル（`mise activate`）で実行するか、`mise 
 | `make init` | イメージ内用バイナリだけを linux/amd64 と linux/arm64 向けにビルドし、`internal/embedded/bin/` に置く |
 | `make test` | `go test -race ./...` を実行する |
 | `make vet` | `go vet ./...` を実行する |
-| `make lint` | `golangci-lint run` を実行する |
+| `make lint` | `golangci-lint run` と `arbitre` を実行する |
 | `make fmt` | `golangci-lint fmt` でコードを整形する |
 | `make check` | `vet`、`lint`、`test` を順に実行する |
 | `make all` | `check` と `build` を実行する（既定のターゲット） |
@@ -137,9 +138,10 @@ CI の結果は必須のステータスチェックにしていない。
 - `docker version` の出力は、検証した Docker Engine の版をリリースごとに記載するために残している。
 - `e2e` の `timeout-minutes` は、`make e2e` の `go test -timeout 30m` より長くしている。Go のテストが先にタイムアウトし、どのテストで止まったかを出力できるようにするためである。
 - macOS では E2E テストを実行しない。理由は docs/design.md の「テストと CI」のとおりである。
-- go と golangci-lint は `jdx/mise-action` が [mise.toml](mise.toml) の版で導入する。CI 専用には版を書かない。
+- go、golangci-lint、arbitre は `jdx/mise-action` が [mise.toml](mise.toml) の版で導入する。CI 専用には版を書かない。
+- `make check` が `make lint` を通して arbitre を実行するので、`check` のジョブはワークフローと dependabot.yml の検査も行う。
 - ワークフローの `permissions` は `contents: read` だけにし、`actions/checkout` には `persist-credentials: false` を指定している。
-- Go のビルドキャッシュとモジュールのキャッシュは使っていない。`jdx/mise-action` が導入した go と golangci-lint は、そのアクションの既定の設定で GitHub Actions のキャッシュに残し、次の実行で再利用する。
+- Go のビルドキャッシュとモジュールのキャッシュは使っていない。`jdx/mise-action` が導入したツールは、そのアクションの既定の設定で GitHub Actions のキャッシュに残し、次の実行で再利用する。
 
 ### 所要時間と利用枠の消費
 
@@ -172,10 +174,12 @@ amd64 と arm64 の Ubuntu は、同じ版に揃える。
 
 Dependabot の設定は [.github/dependabot.yml](.github/dependabot.yml) に置く。
 `gomod`（`go.mod` の依存）と `github-actions`（`.github/workflows/` のアクション）を週 1 回確かめ、それぞれの更新を `groups` で 1 つの PR にまとめる。
+どちらも `cooldown.default-days` を 7 にし、公開されてから 7 日たった版だけを取り込む。
+乗っ取られた版や壊れた版は、多くが数日で取り下げられるためである。
 Dependabot の PR でも CI は自動で動かないので、PR のブランチを指定して手動で開始して確かめる。
 PR をまとめるのは、開始の回数を抑えるためである。
 `mise.toml` の版は対象にしない。
-golangci-lint の版は、「開発ツールの導入」の手順で上げる。
+golangci-lint と arbitre の版は、「開発ツールの導入」と「静的解析と整形」の手順で上げる。
 
 ## イメージ内用バイナリの埋め込み
 
@@ -213,6 +217,14 @@ standard の linter（`errcheck`、`govet`、`ineffassign`、`staticcheck`、`un
 - `govet` はすべての解析を有効にし、`fieldalignment` だけを外している。フィールドの並べ替えによるメモリの削減より、フィールドの並びの読みやすさを優先するためである。
 - `nolintlint` は、`nolint` ディレクティブに対象の linter 名と理由の両方を求める。
 - 整形は `gofmt` と `goimports` で行う。`goimports` は `github.com/Yasushi/ocicompose` のパッケージを、外部のパッケージと別のグループにまとめる。
+
+GitHub Actions のワークフロー（`.github/workflows/`）と `.github/dependabot.yml` の静的解析には arbitre を使う。
+設定ファイル（`.github/arbitre.yaml`）は置かず、既定のプロファイル（`default`）で検査する。
+既定のプロファイルは、構文、式、権限の指定、アクションのコミットハッシュでの固定、`timeout-minutes`、Dependabot の cooldown などを確かめる。
+ネットワークを使う検査（`--online`）は行わない。
+`run` のステップのシェルスクリプトは、PATH に shellcheck があれば shellcheck でも検査し、なければ検査を飛ばしたことを表示する。
+arbitre は、版によって規則が変わるので、パッチまで版を固定している。
+版を上げるときは、`mise.toml` と「開発ツールの導入」の表の版を変え、`mise exec -- arbitre` を実行して新しい指摘に対応する。
 
 エディターの基本設定（文字コード、改行、インデント）は [.editorconfig](.editorconfig) に置く。
 Go のファイルと Makefile はタブでインデントし、それ以外は空白 2 つでインデントする。

@@ -2,7 +2,8 @@
 #
 # Dependabot の PR でも CI は自動で動かない。確かめるには PR ごとに CI を手動で開始するので、
 # 開始の回数を抑えるために、エコシステムごとに更新を 1 つの PR にまとめる。
-# mise.toml の版（go、golangci-lint）は対象にしない。golangci-lint の版は CODEBASE.md の手順で上げる。
+# 公開された直後の版を取り込まないように、どちらも cooldown で 7 日待つ。乗っ取られた版や壊れた版は、多くが数日で取り下げられるためである。
+# mise.toml の版（go、golangci-lint、arbitre）は対象にしない。golangci-lint の版は CODEBASE.md の手順で上げる。
 version: 2
 updates:
   # go.mod の依存ライブラリ。
@@ -10,6 +11,8 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     groups:
       gomod:
         patterns:
@@ -19,6 +22,8 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     groups:
       github-actions:
         patterns:
