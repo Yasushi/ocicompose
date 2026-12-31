@@ -168,7 +168,7 @@ docker exec <コンテナ> /oc run -- <cmd>
 - `depends_on`（リスト形式と、`condition` が `service_started` または `service_healthy` のマップ形式）
 - `healthcheck`（`test`、`interval`、`timeout`、`start_period`、`disable`）。`test`、`interval`、`timeout`、`start_period` は項目ごとに、省略した場合はイメージの `HEALTHCHECK` の値を使う。Docker Engine と同じ扱いである。`CMD-SHELL` の形の `test`（文字列で書いた `test` を含む）は、Docker Engine と同じく、サービスのイメージの `SHELL` で実行し、`SHELL` がなければ `/bin/sh -c` で実行する。どちらにもない時間は、`interval` を 2 秒、`timeout` を 5 秒、`start_period` を 0 にする。Docker の既定値（30 秒）より短くし、準備完了までの時間を縮めるためである。
 - `volumes` のうち、ホストのファイルやディレクトリを bind するもの（`--bake-binds` を付けたときだけ）。詳細は「bind の焼き込み」で述べる。
-- `env_file`：文字列、文字列のリスト、`path`、`required`、`format` を持つマップのリストを受け付ける。`required: false` のファイルが存在しなければ読み飛ばす。`format` は省略（`.env` の書式）と `raw` だけを受け付ける。ファイルの書式は、compose-spec の仕様書の「Env_file format」と docker compose の挙動に合わせる（引用符、エスケープ、行末のコメント、行頭の `export ` などを含む）。`raw` は `docker run --env-file` と同じく、`=` の後ろを行末までそのまま値にする。同じ名前の変数は、あとに読んだものが優先し、値は `environment` で上書きできる。`environment` に値なしで書いた変数も、`env_file` の値を上書きする。
+- `env_file`：文字列、文字列のリスト、`path`、`required`、`format` を持つマップのリストを受け付ける。`required: false` のファイルが存在しなければ読み飛ばす。パスは bind のソースと同じ規則（「bind の焼き込み」）で解決し、`~` だけか `~/` で始まるパスはホームディレクトリを起点にする。`format` は省略（`.env` の書式）と `raw` だけを受け付ける。ファイルの書式は、compose-spec の仕様書の「Env_file format」と docker compose の挙動に合わせる（引用符、エスケープ、行末のコメント、行頭の `export ` などを含む）。`raw` は `docker run --env-file` と同じく、`=` の後ろを行末までそのまま値にする。同じ名前の変数は、あとに読んだものが優先し、値は `environment` で上書きできる。`environment` に値なしで書いた変数も、`env_file` の値を上書きする。
 - `healthcheck.retries`：`start_period` を過ぎてから連続で失敗した回数がこの値に達したら、そのサービスを unhealthy とみなし、init は準備完了を待たずに終了コード 1 で終わる。値は 0 以上の 10 進数の整数で書く。0 は省略と同じ扱いである。省略した場合は、`interval` などの時間と同じく、イメージの `HEALTHCHECK` の `Retries` を使う。Docker Engine と同じ扱いである。これにより、イメージの作者が `interval` や `start_period` と合わせて決めた回数を、そのまま使える。
 
 `environment` に値なしで書いた変数の意味は「起動時の環境変数」の節で定める。
@@ -258,12 +258,12 @@ docker compose はファイル全体を展開するので、`${VAR:?message}` �
 アンカーで共有した値は、最初に現れた位置で 1 回だけ展開し、警告する。
 
 展開した値は文字列である。
-ただし、`healthcheck.retries`、`healthcheck.disable`、`depends_on` の各依存の `required` に変数の記法を書いた場合は、docker compose と同じく、展開した文字列を整数か真偽値に変換する。
+ただし、`healthcheck.retries`、`healthcheck.disable`、`depends_on` の各依存の `required`、長い書式の `volumes` の `read_only` に変数の記法を書いた場合は、docker compose と同じく、展開した文字列を整数か真偽値に変換する。
 整数は `strconv.Atoi` で読み、真偽値は `true` と `false` を大文字と小文字を区別せずに受け付ける。
 `y`、`yes`、`on`、`n`、`no`、`off` も真偽値として受け付け、YAML 1.2 では真偽値ではないことを警告する。
 変数の記法を含まない値は、展開するかどうかによらず YAML の型で判定する。
 引用符で囲んだ `"3"` は、`--interpolate` を付けても `retries` の誤りである。
-`env_file` の `required` と `x-ocicompose.privileged` は、docker compose でも変換の対象ではないので、変数の記法で書くと真偽値の誤りになる。
+`env_file` の `required`、`x-ocicompose.privileged`、`volumes` の `bind.create_host_path` は、docker compose でも変換の対象ではないので、変数の記法で書くと真偽値の誤りになる。
 `env_file` で読み込むファイルの中身も、docker compose と同じく展開する。
 展開するのは引用符なしの値と二重引用符（`"`）の値であり、一重引用符（`'`）の値と `format: raw` のファイルの値は展開しない。
 `env_file` の値の展開に使う値は、次の順で探す。
@@ -329,7 +329,7 @@ services:
 ソースのパスは次のとおりに解決する。
 
 - 相対パスは、compose ファイルのあるディレクトリを起点にする。
-- `~` で始まるソースは、ビルドを実行したユーザーのホームディレクトリに残りをつなぐ。`~foo/x` は `<ホーム>/foo/x` になる。docker compose（compose-go の `paths.ExpandUser`）と同じ結果である。ホームディレクトリが分からなければエラーにする。
+- `~` だけか `~/` で始まるソースは、ビルドを実行したユーザーのホームディレクトリに残りをつなぐ。`~foo/x` は展開せず、相対パスとして compose ファイルのあるディレクトリを起点にする。docker compose（compose-go の `paths.ExpandUser`）と同じ結果である。ホームディレクトリが分からなければエラーにする。
 - ソースが存在しない場合は、エラーにする。docker compose は存在しないソースにディレクトリを作るが、焼き込みでは空のディレクトリを作っても意味がなく、パスの書き間違いである可能性が高いからである。長い書式の `create_host_path: true` も、この扱いを変えない。存在しない先を指すシンボリックリンクも同じである。
 - ソースがシンボリックリンクなら、リンクの先を焼き込む。bind mount もリンクの先を mount するためである。
 
