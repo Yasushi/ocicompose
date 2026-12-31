@@ -2,6 +2,8 @@ package image
 
 import (
 	"archive/tar"
+	"errors"
+	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
@@ -161,6 +163,41 @@ func TestScanBindSource(t *testing.T) {
 		s := scanSource(t, filepath.Join(src, "a", "x"))
 		if s.Dir || s.Special != "" || s.Size != 3 || s.Entries != nil {
 			t.Errorf("ソースの判定が期待と異なる: Dir=%v Special=%q Size=%d Entries=%v", s.Dir, s.Special, s.Size, s.Entries)
+		}
+	})
+}
+
+// TestScanBindSourceError は、走査の失敗を、失敗したパスを 1 回だけ含む *fs.PathError のまま返すことを確かめる。
+// 呼び出し側の cmd/ocicompose はソースのパスを添えないので、ここでパスを添えると二重に出る。
+func TestScanBindSourceError(t *testing.T) {
+	t.Run("ソースがない", func(t *testing.T) {
+		p := filepath.Join(t.TempDir(), "missing")
+		_, err := ScanBindSource(p)
+		var pe *fs.PathError
+		if !errors.As(err, &pe) || pe.Path != p || !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("%s の *fs.PathError で、fs.ErrNotExist を包むエラーにならなかった: %v", p, err)
+		}
+		if n := strings.Count(err.Error(), p); n != 1 {
+			t.Errorf("エラーにソースのパスが %d 回出る: %v", n, err)
+		}
+	})
+	t.Run("中のディレクトリを読めない", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root は権限によらずディレクトリを読めるので、読み取りの権限がないディレクトリを作れない")
+		}
+		src := t.TempDir()
+		// エラーに出るのは、シンボリックリンクを解決したパスの下の、読めなかったディレクトリのパスである。
+		locked := filepath.Join(realPath(t, src), "locked")
+		hostFile(t, filepath.Join(locked, "x"), "x", 0o644)
+		if err := os.Chmod(locked, 0o000); err != nil {
+			t.Fatalf("ディレクトリの権限を変えられなかった: %v", err)
+		}
+		// t.TempDir の後始末で消せるように、権限を戻す。
+		t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+		_, err := ScanBindSource(src)
+		var pe *fs.PathError
+		if !errors.As(err, &pe) || pe.Path != locked {
+			t.Fatalf("%s の *fs.PathError にならなかった: %v", locked, err)
 		}
 	})
 }

@@ -448,7 +448,7 @@ const bindWhiteoutHint = `names starting with ".wh." are reserved for whiteouts 
 //   - ディレクトリのソースの中の、通常のファイル、ディレクトリ、シンボリックリンクのどれでもない項目。
 //   - ディレクトリのソースの中の、名前が .wh. で始まる項目。ディレクトリなら、その下の項目も焼き込まず、警告はそのディレクトリについて 1 つだけ出す。
 //
-// 走査の失敗は、service <名前>: read bind source <パス>: <原因> のエラーにする。
+// 走査の失敗は、service <名前>: read bind source: <原因> のエラーにする。<原因> は、失敗したパスを含む（image.ScanBindSource を参照）。
 // ソースのパスは compose.Load で確かめ終えており、失敗の原因はホストのファイルの状態にあるので、usageError で包まない（終了コード 1）。
 func scanBinds(project *compose.Project, composePath string) (map[string][]bakeBind, []compose.Warning, error) {
 	bakes := map[string][]bakeBind{}
@@ -458,7 +458,7 @@ func scanBinds(project *compose.Project, composePath string) (map[string][]bakeB
 		for _, b := range svc.Binds {
 			src, err := image.ScanBindSource(b.HostPath)
 			if err != nil {
-				return nil, nil, fmt.Errorf("service %s: read bind source %s: %w", svc.Name, b.HostPath, err)
+				return nil, nil, fmt.Errorf("service %s: read bind source: %w", svc.Name, err)
 			}
 			warn := func(format string, args ...any) {
 				warnings = append(warnings, compose.Warning{

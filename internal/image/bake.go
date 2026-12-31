@@ -83,6 +83,8 @@ type BindSource struct {
 // ソースのパスそのものの名前は判定しない。レイヤーにはターゲットの名前で書くためである。
 //
 // os.Stat、filepath.EvalSymlinks、WalkDir がたどる途中のディレクトリの読み込みと項目の情報の取得の失敗は、そのままエラーとして返す。
+// これらのエラーは、失敗した操作と、失敗したパス（hostPath か、その下の項目のパス）を含む *fs.PathError である。
+// そのため、ここでは hostPath を添えない。添えると、os.Stat の失敗で同じパスが二重に出るためである。
 // 呼び出し側は、ソースのパスを compose.Load で確かめ終えているので、これらを compose ファイルの誤りではなくホストのファイルの状態による失敗として扱う。
 func ScanBindSource(hostPath string) (*BindSource, error) {
 	fi, err := os.Stat(hostPath)
@@ -90,17 +92,17 @@ func ScanBindSource(hostPath string) (*BindSource, error) {
 		return nil, err
 	}
 	src := &BindSource{HostPath: hostPath}
-	switch {
-	case fi.Mode().IsRegular():
+	if fi.Mode().IsRegular() {
 		src.Root = hostPath
 		src.Size = fi.Size()
 		return src, nil
-	case fi.IsDir():
-	default:
+	}
+	if !fi.IsDir() {
 		src.Special = specialKind(fi.Mode())
 		return src, nil
 	}
 
+	// ここからは、ディレクトリのソースの走査である。
 	root, err := filepath.EvalSymlinks(hostPath)
 	if err != nil {
 		return nil, err
@@ -586,6 +588,7 @@ type errReader struct {
 	err error
 }
 
+// Read は、r から読み、エラーがあれば err に記録してから、r の戻り値をそのまま返す。
 func (e *errReader) Read(p []byte) (int, error) {
 	n, err := e.r.Read(p)
 	if err != nil {
