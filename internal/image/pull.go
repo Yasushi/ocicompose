@@ -128,7 +128,7 @@ func (f *Fetcher) fetchUnprefixed(ctx context.Context, ref string) (*Fetched, er
 	dockerNotFound := errors.Is(err, exec.ErrNotFound)
 	switch {
 	case dockerNotFound && f.Pull == PullNever:
-		return nil, fmt.Errorf("docker command not found in PATH: %w; --pull never needs the local Docker", err)
+		return nil, fmt.Errorf("%s: %w; --pull never needs the local Docker", dockerNotFoundText, err)
 	case err != nil && !dockerNotFound:
 		return nil, err
 	case found:
@@ -147,7 +147,7 @@ func (f *Fetcher) fetchUnprefixed(ctx context.Context, ref string) (*Fetched, er
 		// ローカルの Docker を探したかどうかをエラーに含める。
 		// ローカルにしかないイメージを指定した利用者が、参照の書き損じか、docker CLI が見つからないことかを区別できるようにするためである。
 		if dockerNotFound {
-			return nil, fmt.Errorf("docker command not found in PATH, so the local Docker was not searched; %w", err)
+			return nil, fmt.Errorf("%s, so the local Docker was not searched; %w", dockerNotFoundText, err)
 		}
 		return nil, fmt.Errorf("not found in the local Docker; %w", err)
 	}
