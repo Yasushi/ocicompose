@@ -45,6 +45,7 @@
   - 手動で開始する GitHub Actions の CI を追加した。`ubuntu-26.04` と `macos-26` で `make check` と `make build` を、`ubuntu-26.04` と `ubuntu-26.04-arm` で `make e2e` を実行する。push、プルリクエスト、merge では自動で動かさない。あわせて、`go.mod` の依存と GitHub Actions のアクションの更新を週 1 回追う Dependabot の設定を追加し、`make lint` でワークフローと dependabot.yml を arbitre で検査するようにした
 - FIX
   - `services.json` の読み込みで、大文字と小文字だけが違うキー、重複したキー、未知の依存の条件を拒否するようにした。負の時間と未知の依存の条件を書き出さないようにした。読み込みと書き出しで、UTF-8 として不正なバイト列を U+FFFD に置き換えずに拒否するようにした
+  - ユーザーを `user:group` の形で指定したとき（サービスの `user`、`x-ocicompose.user`、`OCICOMPOSE_USER`）、Docker（runc）と同じく `/etc/group` の補助グループを加えないようにした。これまではグループを書かない指定と同じく補助グループを加えていた
   - `build` が、API の版が 1.48 より古いデーモン（podman と Docker Engine 27 以前）で、ローカルのイメージを読めずに失敗しないようにした。podman で、ローカルにないイメージを既定の `--pull missing` でレジストリから取得できるようにした
   - 引数なしや `--help` で表示する使い方の `build` の行に、抜けていた `--pull` と `--no-bake-env` を加えた
   - `build` が、`--bake-binds` で `.wh.` から始まる名前の項目を焼き込み、ファイルが欠けるか起動できない統合イメージを作らないようにした。この名前は、イメージのレイヤーでは下のレイヤーの項目を消す印になる。ソースの中の項目は警告して焼き込まず、ターゲット（シンボリックリンクを解決したものを含む）に含まれる場合はエラーにする
