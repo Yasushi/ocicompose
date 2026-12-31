@@ -1134,6 +1134,16 @@ func TestBuildErrors(t *testing.T) {
 			wantCode: exitFailure, wantStderr: "build ocicompose with `make build`, or set OCICOMPOSE_INIT_BINARY",
 			// イメージ内用バイナリの誤りは、イメージを取得する前に判定する。
 			notStderr: "fetching"},
+		// 終了コード 1：--load で使う docker CLI がない。PATH を空のディレクトリにして、docker CLI が見つからない状態にする。
+		// docker load を起動したときと同じエラーで、イメージを取得する前に止まる。-o も指定し、何も書き出さないことを確かめる。
+		{name: "--load で docker CLI がない", compose: okCompose,
+			setup: func(t *testing.T, e *buildEnv) {
+				writeTestImage(t, e.src, "svc.tar", linuxAmd64, v1.Config{Cmd: []string{"/bin/svc"}})
+				t.Setenv("PATH", t.TempDir())
+			},
+			args:     []string{"-t", "example/it:1", "--load", "-o", "{out}"},
+			wantCode: exitFailure, wantStderr: `build: docker load: exec: "docker": executable file not found in $PATH`,
+			notStderr: "fetching"},
 		// 終了コード 1：書き出しの失敗。書き出し先のディレクトリが存在しない。
 		{name: "-o のディレクトリが存在しない", compose: okCompose,
 			args:     []string{"-t", "example/it:1", "-o", "{out}/../missing/image.tar"},
