@@ -50,6 +50,17 @@ func testFile(name, body string) testItem {
 	return testItem{hdr: tar.Header{Typeflag: tar.TypeReg, Name: name, Mode: 0o644}, body: body}
 }
 
+// testEntry は、中身のない項目を返す。パーミッションは 0755 にする。
+func testEntry(typeflag byte, name, linkname string) testItem {
+	return testItem{hdr: tar.Header{Typeflag: typeflag, Name: name, Linkname: linkname, Mode: 0o755}}
+}
+
+// testDir はディレクトリの項目を返す。
+func testDir(name string) testItem { return testEntry(tar.TypeDir, name, "") }
+
+// testSymlink はシンボリックリンクの項目を返す。
+func testSymlink(name, target string) testItem { return testEntry(tar.TypeSymlink, name, target) }
+
 // testLayer は items を順に書いた非圧縮の tar から、メモリの上で読むレイヤーを作る。
 func testLayer(t *testing.T, items ...testItem) v1.Layer {
 	t.Helper()
@@ -147,6 +158,19 @@ func writeCompose(t *testing.T, dir, body string) string {
 	return p
 }
 
+// writeTestFile は、dir の下の rel（/ 区切りの相対パス）に、中身が body のファイルを書く。親のディレクトリがなければ作る。
+// env_file のファイルや bind のソースなど、compose ファイルから参照する入力を用意するのに使う。
+func writeTestFile(t *testing.T, dir, rel, body string) {
+	t.Helper()
+	p := filepath.Join(dir, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+		t.Fatalf("%s の親のディレクトリを作れなかった: %v", rel, err)
+	}
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatalf("%s を書き出せなかった: %v", rel, err)
+	}
+}
+
 // buildEnv は、1 回のビルドのテストに使うディレクトリである。
 type buildEnv struct {
 	// src は compose ファイルと入力のイメージを置くディレクトリである。
@@ -195,6 +219,19 @@ func (e *buildEnv) mustBuild(t *testing.T, args ...string) string {
 		t.Errorf("標準出力が空であることを期待したが、%q が出力された", stdout)
 	}
 	return stderr
+}
+
+// checkOutDirEmpty は、書き出し先を置くディレクトリ（out）に項目が残っていないことを確かめる。
+// 失敗したビルドが、-o の書き出し先にも、その一時ファイルにも、何も残さないことを確かめるのに使う。
+func (e *buildEnv) checkOutDirEmpty(t *testing.T) {
+	t.Helper()
+	entries, err := os.ReadDir(e.out)
+	if err != nil {
+		t.Fatalf("書き出し先のディレクトリを読めなかった: %v", err)
+	}
+	if len(entries) != 0 {
+		t.Errorf("失敗したのに、書き出し先のディレクトリに %d 個の項目が残っている（先頭は %s）", len(entries), entries[0].Name())
+	}
 }
 
 // layerEntry は、統合イメージのレイヤーから読んだ 1 項目である。
@@ -686,13 +723,7 @@ func TestBuildEnvFile(t *testing.T) {
 		"env/a.env": "A=1\nDUP=one\nDUP=two\nOVR=from-env-file\nNULLOVR=from-env-file\nIMG=from-env-file\nINH\n",
 		"env/b.env": "B=\"b\" # not a comment\n",
 	} {
-		p := filepath.Join(e.src, name)
-		if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
-			t.Fatalf("ディレクトリを作れなかった: %v", err)
-		}
-		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
-			t.Fatalf("env_file のファイルを書き出せなかった: %v", err)
-		}
+		writeTestFile(t, e.src, name, body)
 	}
 	composePath := writeCompose(t, e.src, `services:
   only:
@@ -752,13 +783,7 @@ func TestBuildInterpolate(t *testing.T) {
 			"one.env":   "OCICOMPOSE_TEST_DOT=from-one\n",
 			"two.env":   "OCICOMPOSE_TEST_DOT=from-two\n",
 		} {
-			p := filepath.Join(e.src, name)
-			if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
-				t.Fatalf("ディレクトリを作れなかった: %v", err)
-			}
-			if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
-				t.Fatalf("ファイルを書き出せなかった: %v", err)
-			}
+			writeTestFile(t, e.src, name, body)
 		}
 		t.Setenv("OCICOMPOSE_TEST_SHELL", "shell-secret-value")
 		// 未定義の変数を確かめるので、テストを実行する環境に同じ名前の変数があっても消す。t.Setenv が終了時に元に戻す。
@@ -998,7 +1023,8 @@ func TestBuildErrors(t *testing.T) {
 		compose string
 		// setup は、入力のイメージや環境変数を用意する。nil なら、linux/amd64 の svc.tar だけを用意する。
 		setup func(t *testing.T, e *buildEnv)
-		// args は、-f のあとに続く引数である。{out} は -o の書き出し先のパスに置き換える。
+		// args は、-f のあとに続く引数である。
+		// {out} は -o の書き出し先のパスに、{outdir} はそのパスを置くディレクトリ（buildEnv の out）に置き換える。
 		args       []string
 		wantCode   int
 		wantStderr string
@@ -1146,7 +1172,7 @@ func TestBuildErrors(t *testing.T) {
 			notStderr: "fetching"},
 		// 終了コード 1：書き出しの失敗。書き出し先のディレクトリが存在しない。
 		{name: "-o のディレクトリが存在しない", compose: okCompose,
-			args:     []string{"-t", "example/it:1", "-o", "{out}/../missing/image.tar"},
+			args:     []string{"-t", "example/it:1", "-o", filepath.Join("{outdir}", "missing", "image.tar")},
 			wantCode: exitFailure, wantStderr: "write "},
 	}
 	for _, tc := range cases {
@@ -1163,6 +1189,7 @@ func TestBuildErrors(t *testing.T) {
 			// flag パッケージはあとに指定した値を使うので、tc.args の --platform で上書きできる。
 			args := []string{"-f", composePath, "--platform", "linux/amd64"}
 			for _, a := range tc.args {
+				a = strings.ReplaceAll(a, "{outdir}", e.out)
 				args = append(args, strings.ReplaceAll(a, "{out}", out))
 			}
 
@@ -1178,13 +1205,7 @@ func TestBuildErrors(t *testing.T) {
 				t.Errorf("標準エラー出力に %q が含まれている: %q", tc.notStderr, stderr)
 			}
 			// 失敗したときは、-o の書き出し先にも、その一時ファイルにも、何も残さない。
-			entries, err := os.ReadDir(e.out)
-			if err != nil {
-				t.Fatalf("書き出し先のディレクトリを読めなかった: %v", err)
-			}
-			if len(entries) != 0 {
-				t.Errorf("失敗したのに、書き出し先のディレクトリに %d 個の項目が残っている（先頭は %s）", len(entries), entries[0].Name())
-			}
+			e.checkOutDirEmpty(t)
 		})
 	}
 }
@@ -1279,13 +1300,7 @@ func TestBuildWarnings(t *testing.T) {
 				t.Errorf("標準エラー出力に %q が含まれている: %q", notWant, stderr)
 			}
 		}
-		entries, err := os.ReadDir(e.out)
-		if err != nil {
-			t.Fatalf("書き出し先のディレクトリを読めなかった: %v", err)
-		}
-		if len(entries) != 0 {
-			t.Errorf("失敗したのに、書き出し先のディレクトリに %d 個の項目が残っている（先頭は %s）", len(entries), entries[0].Name())
-		}
+		e.checkOutDirEmpty(t)
 	})
 
 	// --strict ありでも、警告がなければビルドに成功する。
@@ -1322,23 +1337,11 @@ const bakeCompose = `services:
 func writeBakeInputs(t *testing.T, dir string) {
 	t.Helper()
 	writeTestImage(t, dir, "svc.tar", linuxAmd64, v1.Config{Cmd: []string{"/bin/svc"}},
-		testLayer(t, testItem{hdr: tar.Header{Typeflag: tar.TypeDir, Name: "etc/", Mode: 0o755}},
+		testLayer(t, testDir("etc/"),
 			testFile("docker-entrypoint-initdb.d/old.sql", "old")))
-	writeBakeSource(t, dir, "initdb/01.sql", "create table t (x int);")
-	writeBakeSource(t, dir, "initdb/02.sql", "insert into t values (1);")
-	writeBakeSource(t, dir, "my.cnf", "[mysqld]\n")
-}
-
-// writeBakeSource は、dir の下の rel に中身 body の bind のソースのファイルを書く。
-func writeBakeSource(t *testing.T, dir, rel, body string) {
-	t.Helper()
-	p := filepath.Join(dir, filepath.FromSlash(rel))
-	if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
-		t.Fatalf("bind のソースのディレクトリを作れなかった: %v", err)
-	}
-	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
-		t.Fatalf("bind のソース %s を書き出せなかった: %v", rel, err)
-	}
+	writeTestFile(t, dir, "initdb/01.sql", "create table t (x int);")
+	writeTestFile(t, dir, "initdb/02.sql", "insert into t values (1);")
+	writeTestFile(t, dir, "my.cnf", "[mysqld]\n")
 }
 
 // whiteoutNameWarning は、.wh. で始まる名前の項目を焼き込まない警告の、ソースのパスよりあとの部分である。
@@ -1426,8 +1429,8 @@ func TestBuildBakeBinds(t *testing.T) {
 	t.Run(".wh. で始まる名前の項目", func(t *testing.T) {
 		e := newBuildEnv(t)
 		writeBakeInputs(t, e.src)
-		writeBakeSource(t, e.src, "initdb/.wh.01.sql", "x")
-		writeBakeSource(t, e.src, "initdb/.wh.dir/in", "x")
+		writeTestFile(t, e.src, "initdb/.wh.01.sql", "x")
+		writeTestFile(t, e.src, "initdb/.wh.dir/in", "x")
 		composePath := writeCompose(t, e.src, bakeCompose)
 		out := filepath.Join(e.out, "image.tar")
 		log := e.mustBuild(t, "-f", composePath, "-t", "example/it:1", "-o", out, "--platform", "linux/amd64", "--bake-binds")
@@ -1466,7 +1469,7 @@ func TestBuildBakeBinds(t *testing.T) {
 		e := newBuildEnv(t)
 		writeBakeInputs(t, e.src)
 		composePath := writeCompose(t, e.src, bakeCompose)
-		build := func(file string) (v1.Hash, []v1.Hash) {
+		buildDigests := func(file string) (v1.Hash, []v1.Hash) {
 			t.Helper()
 			out := filepath.Join(e.out, file)
 			e.mustBuild(t, "-f", composePath, "-t", "example/it:1", "-o", out, "--platform", "linux/amd64", "--bake-binds")
@@ -1477,14 +1480,14 @@ func TestBuildBakeBinds(t *testing.T) {
 			}
 			return d, layerDigests(t, layers)
 		}
-		first, firstLayers := build("first.tar")
-		second, _ := build("second.tar")
+		first, firstLayers := buildDigests("first.tar")
+		second, _ := buildDigests("second.tar")
 		if first != second {
 			t.Errorf("同じ入力からビルドした統合イメージのダイジェストが一致しない: %s と %s", first, second)
 		}
 
-		writeBakeSource(t, e.src, "initdb/02.sql", "insert into t values (2);")
-		_, changedLayers := build("changed.tar")
+		writeTestFile(t, e.src, "initdb/02.sql", "insert into t values (2);")
+		_, changedLayers := buildDigests("changed.tar")
 		if firstLayers[0] != changedLayers[0] {
 			t.Errorf("ソースを変えたら db の平坦化したレイヤーのダイジェストが変わった: %s と %s", firstLayers[0], changedLayers[0])
 		}
@@ -1546,7 +1549,7 @@ func TestBuildBakeBindsErrors(t *testing.T) {
 	t.Run("--strict で .wh. で始まる名前の項目を含むソース", func(t *testing.T) {
 		e := newBuildEnv(t)
 		writeTestImage(t, e.src, "svc.tar", linuxAmd64, v1.Config{Cmd: []string{"/bin/svc"}})
-		writeBakeSource(t, e.src, "d/.wh.foo", "x")
+		writeTestFile(t, e.src, "d/.wh.foo", "x")
 		composePath := writeCompose(t, e.src, "services:\n  db:\n    image: docker-archive:svc.tar\n    volumes: [./d:/d]\n")
 		code, _, stderr := e.runBuildCmd(t, "-f", composePath, "-t", "example/it:1", "-o", filepath.Join(e.out, "image.tar"),
 			"--platform", "linux/amd64", "--bake-binds", "--strict")
@@ -1564,8 +1567,8 @@ func TestBuildBakeBindsErrors(t *testing.T) {
 	t.Run("イメージとの衝突", func(t *testing.T) {
 		e := newBuildEnv(t)
 		writeTestImage(t, e.src, "svc.tar", linuxAmd64, v1.Config{Cmd: []string{"/bin/svc"}},
-			testLayer(t, testItem{hdr: tar.Header{Typeflag: tar.TypeDir, Name: "etc/", Mode: 0o755}}))
-		writeBakeSource(t, e.src, "my.cnf", "x")
+			testLayer(t, testDir("etc/")))
+		writeTestFile(t, e.src, "my.cnf", "x")
 		composePath := writeCompose(t, e.src, "services:\n  db:\n    image: docker-archive:svc.tar\n    volumes: [./my.cnf:/etc]\n")
 		code, _, stderr := e.runBuildCmd(t, "-f", composePath, "-t", "example/it:1", "-o", filepath.Join(e.out, "image.tar"),
 			"--platform", "linux/amd64", "--bake-binds")
@@ -1573,8 +1576,6 @@ func TestBuildBakeBindsErrors(t *testing.T) {
 			t.Errorf("終了コードが %d、期待値は %d。標準エラー出力: %s", code, exitFailure, stderr)
 		}
 		checkOutput(t, "標準エラー出力", stderr, "build: service db: cannot bake file "+filepath.Join(e.src, "my.cnf")+" into /etc: the target is a directory")
-		if entries, err := os.ReadDir(e.out); err != nil || len(entries) != 0 {
-			t.Errorf("失敗したのに、書き出し先のディレクトリに %d 個の項目が残っている（%v）", len(entries), err)
-		}
+		e.checkOutDirEmpty(t)
 	})
 }

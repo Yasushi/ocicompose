@@ -1,7 +1,6 @@
 package main
 
 import (
-	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -223,9 +222,7 @@ func TestServiceSpecNoBakeEnv(t *testing.T) {
     environment: {VALUE: v, EMPTY: "", NONE: null}
 `,
 	} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
-			t.Fatalf("ファイルを書き出せなかった: %v", err)
-		}
+		writeTestFile(t, dir, name, body)
 	}
 	// load は、比べるために 2 回読む。1 つは serviceSpec に渡し、もう 1 つは書き換えられていないことの確認に使う。
 	load := func() *compose.Project {
