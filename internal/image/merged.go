@@ -7,9 +7,12 @@ import (
 	"io"
 	"io/fs"
 	"path"
+	"slices"
 	"strings"
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
+
+	"github.com/Yasushi/ocicompose/internal/rootfs"
 )
 
 // errNotRegular は、ReadFile に渡したパスの項目が通常のファイルではないことを示す。
@@ -20,7 +23,10 @@ var errNotRegular = errors.New("not a regular file")
 // レイヤーを展開せずに、項目の有無、シンボリックリンクのリンク先、通常のファイルの中身を読むために使う。
 // whiteout の規則は Flatten と同じである。
 //
-// 祖先にシンボリックリンクがある項目（例：下のレイヤーの etc -> usr/etc と、上のレイヤーの etc/passwd）は、名前のまま扱う。
+// 祖先にシンボリックリンクがある項目（例：下のレイヤーの etc -> usr/etc と、上のレイヤーの etc/passwd）は、
+// 祖先のシンボリックリンクを解決した名前（例：usr/etc/passwd）の項目として扱う。
+// Docker がレイヤーを展開するときに、祖先のシンボリックリンクをたどってリンク先に書くのに合わせるためである。
+// 解決した名前にすでに項目があれば、あとから展開する項目（上のレイヤー、同じレイヤーでは tar の中で後ろ）が残る。
 // Flatten と違って、この形の項目をエラーにしない。
 // runner イメージのレイヤーは平坦化せずに統合イメージに置くので、Docker が受け付けるイメージをここで拒否しないためである。
 type MergedFS struct {
@@ -46,14 +52,75 @@ func ReadMergedFS(img v1.Image) (*MergedFS, error) {
 		return nil, err
 	}
 	m := &MergedFS{layers: layers, infos: infos, entries: map[string]*entry{}, parents: map[string]bool{}}
-	for _, e := range finalEntries(infos) {
+	final := finalEntries(infos)
+	for _, e := range final {
 		m.entries[e.name] = e
+	}
+	if err := m.followSymlinkAncestors(final); err != nil {
+		return nil, err
+	}
+	for _, e := range m.entries {
 		// 登録済みの祖先に達したら、それより上の祖先も登録済みなので止める。
 		for a := path.Dir(e.name); a != "." && !m.parents[a]; a = path.Dir(a) {
 			m.parents[a] = true
 		}
 	}
 	return m, nil
+}
+
+// followSymlinkAncestors は、祖先にシンボリックリンクがある項目を、祖先のシンボリックリンクを解決した名前に移す。
+//
+// final は finalEntries の結果で、土台のレイヤーから順に、レイヤーの中では tar の中の順に並んでいる。
+// この順に移すので、移した先にある項目より後に展開する項目が、移した先に残る。
+// 移した項目の name は、移した先の名前に書き換える。ReadFile の読み直しは、レイヤーと順番で項目を探すので影響しない。
+func (m *MergedFS) followSymlinkAncestors(final []*entry) error {
+	for _, e := range final {
+		dir := path.Dir(e.name)
+		links := m.symlinkAncestors(dir)
+		if len(links) == 0 {
+			continue
+		}
+		if m.entries[e.name] == e {
+			delete(m.entries, e.name)
+		}
+		// 祖先のシンボリックリンクが e より後に書かれるなら、展開ではその時点で祖先のディレクトリごと e が消える。
+		if slices.ContainsFunc(links, func(l *entry) bool { return extractedAfter(l, e) }) {
+			continue
+		}
+		// 存在しない要素は、tar の展開で暗黙に作られるディレクトリとして扱う。
+		resolved, err := rootfs.ResolveFunc("/"+dir, m.Readlink, true)
+		if err != nil {
+			return fmt.Errorf("resolve parent of %q: %w", e.name, err)
+		}
+		name := strings.TrimPrefix(path.Join(resolved, path.Base(e.name)), "/")
+		if prev, ok := m.entries[name]; ok && extractedAfter(prev, e) {
+			continue
+		}
+		moved := *e
+		moved.name = name
+		m.entries[name] = &moved
+	}
+	return nil
+}
+
+// symlinkAncestors は、dir と dir の祖先のうち、シンボリックリンクの項目を返す。
+func (m *MergedFS) symlinkAncestors(dir string) []*entry {
+	var links []*entry
+	for a := dir; a != "."; a = path.Dir(a) {
+		if e, ok := m.entries[a]; ok && e.hdr.Typeflag == tar.TypeSymlink {
+			links = append(links, e)
+		}
+	}
+	return links
+}
+
+// extractedAfter は、レイヤーの展開で a が b より後に書かれるかを返す。
+// 上のレイヤーの項目が後であり、同じレイヤーでは tar の中で後ろの項目が後である。
+func extractedAfter(a, b *entry) bool {
+	if a.layer != b.layer {
+		return a.layer > b.layer
+	}
+	return a.index > b.index
 }
 
 // Occupied は、名前 name の項目がディレクトリ以外の項目か、name の下に項目があるかを返す。

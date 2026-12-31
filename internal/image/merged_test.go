@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
+
+	"github.com/Yasushi/ocicompose/internal/rootfs"
 )
 
 // このファイルは、レイヤーを重ねた結果を読む MergedFS のテストである。
@@ -140,6 +142,97 @@ func TestMergedFSReadFile(t *testing.T) {
 		if want := "read " + p + ": not a regular file"; err == nil || err.Error() != want {
 			t.Errorf("ReadFile(%q) のエラーが %v、期待値は %q", p, err, want)
 		}
+	}
+}
+
+// TestMergedFSSymlinkAncestor は、祖先にシンボリックリンクがある項目を、祖先のシンボリックリンクを解決した名前の項目として扱うことを確かめる。
+// Docker はレイヤーの展開で祖先のシンボリックリンクをたどり、リンク先に書く。
+// 名前のまま扱うと、/etc/passwd をシンボリックリンクを解決して読んだときに、下のレイヤーの古い中身が見える。
+func TestMergedFSSymlinkAncestor(t *testing.T) {
+	cases := []struct {
+		name string
+		// layers は、土台から順に並べたレイヤーの項目である。
+		layers [][]item
+		// path は、シンボリックリンクを解決して読むパスである。
+		path string
+		// want は読める中身である。missing なら、存在しないことを期待する。
+		want    string
+		missing bool
+	}{
+		{
+			// 上のレイヤーの etc/passwd は、下のレイヤーの etc -> usr/etc をたどって usr/etc/passwd を置き換える。
+			name:   "下のレイヤーのシンボリックリンクをたどって置き換える",
+			layers: [][]item{{symlink("etc", "usr/etc"), file("usr/etc/passwd", "old")}, {file("etc/passwd", "new")}},
+			path:   "/etc/passwd",
+			want:   "new",
+		},
+		{
+			// 絶対パスのリンク先も、イメージの / を起点にたどる。
+			name:   "絶対パスのリンク先",
+			layers: [][]item{{symlink("etc", "/usr/etc"), file("usr/etc/passwd", "old")}, {file("etc/passwd", "new")}},
+			path:   "/usr/etc/passwd",
+			want:   "new",
+		},
+		{
+			// リンク先がまだない場合も、展開と同じくリンク先に書く。
+			name:   "リンク先のディレクトリがない",
+			layers: [][]item{{symlink("etc", "usr/etc")}, {file("etc/passwd", "new")}},
+			path:   "/usr/etc/passwd",
+			want:   "new",
+		},
+		{
+			// 同じレイヤーの中でも、シンボリックリンクのあとに書いた項目はリンク先に書く。
+			// リンク先のあとに書いた項目なら、そちらが残る。
+			name:   "同じレイヤーの中では後ろの項目が残る",
+			layers: [][]item{{symlink("etc", "usr/etc"), file("etc/passwd", "first"), file("usr/etc/passwd", "second")}},
+			path:   "/etc/passwd",
+			want:   "second",
+		},
+		{
+			// 下のレイヤーのリンク先は、上のレイヤーのシンボリックリンクの下の項目で置き換わる。
+			// その後ろの上のレイヤーの項目も、さらに上のレイヤーの項目で置き換わる。
+			name: "3 つのレイヤー",
+			layers: [][]item{
+				{symlink("etc", "usr/etc"), file("usr/etc/passwd", "1")},
+				{file("etc/passwd", "2")},
+				{file("usr/etc/passwd", "3")},
+			},
+			path: "/etc/passwd",
+			want: "3",
+		},
+		{
+			// 同じレイヤーで、ディレクトリの下の項目のあとに同じ名前のシンボリックリンクを書くと、展開でディレクトリごと項目が消える。
+			name:    "あとから祖先をシンボリックリンクに置き換える",
+			layers:  [][]item{{file("etc/passwd", "gone"), symlink("etc", "usr/etc")}},
+			path:    "/etc/passwd",
+			missing: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			layers := make([]v1.Layer, 0, len(tc.layers))
+			for _, items := range tc.layers {
+				layers = append(layers, makeLayer(t, items...))
+			}
+			m := readMerged(t, layers...)
+			resolved, err := rootfs.ResolveFunc(tc.path, m.Readlink, false)
+			var b []byte
+			if err == nil {
+				b, err = m.ReadFile(resolved)
+			}
+			if tc.missing {
+				if !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("%s を読んだ結果が (%q, %v)、期待値は fs.ErrNotExist", tc.path, b, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("%s を読めなかった: %v", tc.path, err)
+			}
+			if string(b) != tc.want {
+				t.Errorf("%s の中身が %q、期待値は %q", tc.path, b, tc.want)
+			}
+		})
 	}
 }
 
