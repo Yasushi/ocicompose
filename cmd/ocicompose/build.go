@@ -98,37 +98,37 @@ var errHelp = errors.New("help requested")
 // parseBuildArgs は build サブコマンドの引数を解析する。
 // 引数の誤りは usageError で包んで返す。-h と --help は errHelp を返す。
 func parseBuildArgs(args []string) (*buildOptions, error) {
-	fs := flag.NewFlagSet("build", flag.ContinueOnError)
+	flags := flag.NewFlagSet("build", flag.ContinueOnError)
 	// flag パッケージが書く使い方とエラーは捨て、呼び出し側が書く。
 	// 使い方は -h では標準出力に、引数の誤りでは標準エラー出力に書くためである。
-	fs.SetOutput(io.Discard)
-	file := fs.String("f", "compose.yml", "")
-	tag := fs.String("t", "", "")
-	load := fs.Bool("load", false, "")
-	output := fs.String("o", "", "")
-	platform := fs.String("platform", "linux/"+runtime.GOARCH, "")
-	pull := fs.String("pull", image.PullMissing.String(), "")
-	strict := fs.Bool("strict", false, "")
-	interpolate := fs.Bool("interpolate", false, "")
-	bakeBinds := fs.Bool("bake-binds", false, "")
-	noBakeEnv := fs.Bool("no-bake-env", false, "")
+	flags.SetOutput(io.Discard)
+	file := flags.String("f", "compose.yml", "")
+	tag := flags.String("t", "", "")
+	load := flags.Bool("load", false, "")
+	output := flags.String("o", "", "")
+	platform := flags.String("platform", "linux/"+runtime.GOARCH, "")
+	pull := flags.String("pull", image.PullMissing.String(), "")
+	strict := flags.Bool("strict", false, "")
+	interpolate := flags.Bool("interpolate", false, "")
+	bakeBinds := flags.Bool("bake-binds", false, "")
+	noBakeEnv := flags.Bool("no-bake-env", false, "")
 	// --env-file は複数回指定でき、指定した順に読む。
 	var envFiles []string
-	fs.Func("env-file", "", func(v string) error {
+	flags.Func("env-file", "", func(v string) error {
 		if v == "" {
 			return errors.New("path must not be empty")
 		}
 		envFiles = append(envFiles, v)
 		return nil
 	})
-	if err := fs.Parse(args); err != nil {
+	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil, errHelp
 		}
 		return nil, usageError{err}
 	}
-	if fs.NArg() > 0 {
-		return nil, usageError{fmt.Errorf("unexpected arguments: %q", fs.Args())}
+	if flags.NArg() > 0 {
+		return nil, usageError{fmt.Errorf("unexpected arguments: %q", flags.Args())}
 	}
 	if *tag == "" {
 		return nil, usageError{errors.New("-t is required")}
@@ -292,16 +292,66 @@ func build(ctx context.Context, opts *buildOptions, log io.Writer) (err error) {
 		BaseDir:  filepath.Dir(opts.file),
 		Pull:     opts.pull,
 	}
+	fetched, err := fetchImages(ctx, project, fetcher, log)
+	if err != nil {
+		return err
+	}
 
+	s, assembled, err := servicesOf(ctx, serviceInputs{
+		project: project, images: fetched.services, bakes: bakes, noBakeEnv: opts.noBakeEnv, workDir: workDir,
+	}, log)
+	if err != nil {
+		return err
+	}
+	reportRuntimeEnv(s.Services, log)
+	s.Runner = spec.Runner{
+		User:       fetched.runnerUser,
+		Privileged: project.X.Privileged,
+	}
+	specJSON, err := spec.Marshal(s)
+	if err != nil {
+		return err
+	}
+
+	img, err := image.Assemble(&image.Assembly{
+		Runner:     fetched.runner,
+		Services:   assembled,
+		InitBinary: initBinary,
+		Spec:       specJSON,
+		Platform:   opts.platform,
+		Version:    version.String(),
+	})
+	if err != nil {
+		return err
+	}
+	return writeImage(ctx, opts, img, log)
+}
+
+// fetchedImages は、fetchImages が取得したイメージである。
+type fetchedImages struct {
+	// runner は runner イメージである。x-ocicompose.base がなければ empty.Image である。
+	runner v1.Image
+	// runnerUser は、services.json に書くテストコマンドのユーザーである。
+	// x-ocicompose.user があればその値、なければ runner イメージの USER である。
+	runnerUser string
+	// services は、project.Services と同じ順（サービス名の昇順）に並べたサービスのイメージである。
+	services []v1.Image
+}
+
+// fetchImages は、runner イメージを取得して検査し、各サービスのイメージを取得する。取得の開始と取得元を log に書く。
+//
+// runner イメージは、サービスのイメージを取得する前に検査する。
+// 使えない runner イメージのために、サービスのイメージの取得と平坦化の時間を無駄にしないためである。
+func fetchImages(ctx context.Context, project *compose.Project, fetcher *image.Fetcher, log io.Writer) (*fetchedImages, error) {
 	// fetch は、参照 ref のイメージを取得し、取得の開始と取得元を log に書く。what は、ログに書くイメージの説明である。
 	// レジストリからの取得は時間がかかるので、取得元が決まる前に、取得を始めたことを書く。
 	// docker CLI が見つからずにローカルの Docker を探さなかったことは、すべての参照に共通するので、初めの 1 回だけ書く。
 	dockerNotFoundLogged := false
 	fetch := func(what, ref string) (v1.Image, error) {
 		fmt.Fprintf(log, "fetching %s\n", what)
-		fetched, ferr := fetcher.Fetch(ctx, ref)
-		if ferr != nil {
-			return nil, ferr
+		fetched, err := fetcher.Fetch(ctx, ref)
+		if err != nil {
+			return nil, err
 		}
 		if fetched.DockerNotFound && !dockerNotFoundLogged {
 			fmt.Fprintln(log, "docker command not found in PATH; pulling images without a prefix from the registry")
@@ -313,60 +363,39 @@ func build(ctx context.Context, opts *buildOptions, log io.Writer) (err error) {
 
 	// 取得するのは runner イメージと、サービス名の昇順の各サービスのイメージである。
 	// compose.Load は Services をサービス名の昇順に並べて返す。
-	runner := empty.Image
+	out := &fetchedImages{runner: empty.Image}
 	if project.X.Base != "" {
-		if runner, err = fetch("runner image "+project.X.Base, project.X.Base); err != nil {
-			return err
+		runner, err := fetch("runner image "+project.X.Base, project.X.Base)
+		if err != nil {
+			return nil, err
 		}
+		out.runner = runner
 	}
-	runnerCfg, err := runner.ConfigFile()
+	runnerCfg, err := out.runner.ConfigFile()
 	if err != nil {
-		return fmt.Errorf("read runner image config: %w", err)
+		return nil, fmt.Errorf("read runner image config: %w", err)
 	}
-	runnerUser := cmp.Or(project.X.User, runnerCfg.Config.User)
-	// runner イメージは、サービスのイメージを取得する前に検査する。
-	// 使えない runner イメージのために、サービスのイメージの取得と平坦化の時間を無駄にしないためである。
-	if err = checkRunner(project.X, runner, &runnerCfg.Config, runnerUser, log); err != nil {
-		return err
+	out.runnerUser = cmp.Or(project.X.User, runnerCfg.Config.User)
+	if err := checkRunner(project.X, out.runner, &runnerCfg.Config, out.runnerUser, log); err != nil {
+		return nil, err
 	}
 	// checkRunner は ctx を受け取らないので、ここで中断を確かめる。
-	if err = ctx.Err(); err != nil {
-		return err
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	images := make([]v1.Image, len(project.Services))
+	out.services = make([]v1.Image, len(project.Services))
 	for i := range project.Services {
 		svc := &project.Services[i]
-		if images[i], err = fetch("image "+svc.Image+" for service "+svc.Name, svc.Image); err != nil {
-			return fmt.Errorf("service %s: %w", svc.Name, err)
+		if out.services[i], err = fetch("image "+svc.Image+" for service "+svc.Name, svc.Image); err != nil {
+			return nil, fmt.Errorf("service %s: %w", svc.Name, err)
 		}
 	}
+	return out, nil
+}
 
-	s, assembled, err := servicesOf(ctx, project, images, bakes, opts.noBakeEnv, workDir, log)
-	if err != nil {
-		return err
-	}
-	reportRuntimeEnv(s.Services, log)
-	s.Runner = spec.Runner{
-		User:       runnerUser,
-		Privileged: project.X.Privileged,
-	}
-	specJSON, err := spec.Marshal(s)
-	if err != nil {
-		return err
-	}
-
-	img, err := image.Assemble(&image.Assembly{
-		Runner:     runner,
-		Services:   assembled,
-		InitBinary: initBinary,
-		Spec:       specJSON,
-		Platform:   opts.platform,
-		Version:    version.String(),
-	})
-	if err != nil {
-		return err
-	}
-
+// writeImage は、統合イメージ img を、-o の指定があれば tar ファイルに書き出し、--load の指定があれば docker load で読み込む。
+// 両方を指定した場合は、この順に行う。それぞれ、終えたら 1 行を log に書く。
+func writeImage(ctx context.Context, opts *buildOptions, img v1.Image, log io.Writer) error {
 	if opts.output != "" {
 		if err := writeOutput(ctx, opts.output, opts.tag, img); err != nil {
 			return err
@@ -382,21 +411,37 @@ func build(ctx context.Context, opts *buildOptions, log io.Writer) (err error) {
 	return nil
 }
 
+// serviceInputs は、servicesOf の入力のうち、ctx と log を除いたものである。
+type serviceInputs struct {
+	// project は読み込んだ compose ファイルである。
+	project *compose.Project
+	// images は、project.Services と同じ順に並べたサービスのイメージである。
+	images []v1.Image
+	// bakes は、サービス名から、そのサービスに焼き込む bind への対応である（scanBinds の結果）。
+	bakes map[string][]bakeBind
+	// noBakeEnv は --no-bake-env の指定である。
+	noBakeEnv bool
+	// workDir は、平坦化したレイヤーと焼き込みのレイヤーを置く作業ディレクトリである。
+	workDir string
+}
+
 // servicesOf は、各サービスのイメージを平坦化し、起動設定と統合イメージに入れるサービスの一覧を作る。
 // images は project.Services と同じ順に並べたサービスのイメージである。
 // bakes は、サービス名から、そのサービスに焼き込む bind への対応である（scanBinds の結果）。
 // 焼き込む bind があるサービスは、平坦化したレイヤーの上に焼き込みのレイヤーを作り、焼き込んだ bind ごとに 1 行を log に書く。
 // 返す Spec の Runner は設定しないので、呼び出し側が設定する。
-func servicesOf(ctx context.Context, project *compose.Project, images []v1.Image, bakes map[string][]bakeBind, noBakeEnv bool, workDir string, log io.Writer) (*spec.Spec, []image.AssembledService, error) {
+func servicesOf(ctx context.Context, in serviceInputs, log io.Writer) (*spec.Spec, []image.AssembledService, error) {
+	project := in.project
 	s := &spec.Spec{SchemaVersion: spec.SchemaVersion, Services: make([]spec.Service, 0, len(project.Services))}
 	assembled := make([]image.AssembledService, 0, len(project.Services))
 	for i := range project.Services {
 		svc := &project.Services[i]
-		cf, err := images[i].ConfigFile()
+		img := in.images[i]
+		cf, err := img.ConfigFile()
 		if err != nil {
 			return nil, nil, fmt.Errorf("service %s: read image config: %w", svc.Name, err)
 		}
-		ss, err := serviceSpec(svc, &cf.Config, noBakeEnv)
+		ss, err := serviceSpec(svc, &cf.Config, in.noBakeEnv)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -405,19 +450,24 @@ func servicesOf(ctx context.Context, project *compose.Project, images []v1.Image
 			return nil, nil, err
 		}
 		prefix := strings.TrimPrefix(ss.Root, "/")
-		layer, err := image.Flatten(images[i], prefix, workDir)
+		layer, err := image.Flatten(img, prefix, in.workDir)
 		if err != nil {
 			return nil, nil, fmt.Errorf("service %s: %w", svc.Name, err)
 		}
-		as := image.AssembledService{Name: svc.Name, Image: images[i], Layer: layer, RuntimeEnv: ss.RuntimeEnv}
-		if bs := bakes[svc.Name]; len(bs) > 0 {
-			in := make([]image.Bake, 0, len(bs))
+		as := image.AssembledService{Name: svc.Name, Image: img, Layer: layer, RuntimeEnv: ss.RuntimeEnv}
+		if bs := in.bakes[svc.Name]; len(bs) > 0 {
+			bakeIn := make([]image.Bake, 0, len(bs))
 			for _, b := range bs {
-				in = append(in, image.Bake{Target: b.bind.Target, Source: b.source})
+				bakeIn = append(bakeIn, image.Bake{Target: b.bind.Target, Source: b.source})
 			}
 			var resolved []string
-			if as.Bake, resolved, err = image.BakeLayer(layer, prefix, in, workDir); err != nil {
+			if as.Bake, resolved, err = image.BakeLayer(layer, prefix, bakeIn, in.workDir); err != nil {
 				return nil, nil, fmt.Errorf("service %s: %w", svc.Name, err)
+			}
+			// reportBaked は resolved を bs と同じ添字で読む。
+			// image.BakeLayer は渡した bind ごとに 1 つを返すが、その前提が崩れたときに範囲外の参照で panic しないように確かめる。
+			if len(resolved) != len(bs) {
+				return nil, nil, fmt.Errorf("service %s: baking returned %d resolved targets for %d binds", svc.Name, len(resolved), len(bs))
 			}
 			reportBaked(svc.Name, bs, resolved, log)
 		}
@@ -481,14 +531,14 @@ func scanBinds(project *compose.Project, composePath string) (map[string][]bakeB
 	return bakes, warnings, nil
 }
 
-// reportBaked は、サービス name に焼き込んだ bind ごとに 1 行を log に書く。
+// reportBaked は、サービス svcName に焼き込んだ bind ごとに 1 行を log に書く。
 // ホストの認証情報なども焼き込まれうるので、何を焼き込んだかを利用者が確かめられるようにするためである（docs/design.md の「bind の焼き込み」）。
 //
 // ターゲットは compose ファイルに書いたもの（path.Clean したもの）であり、シンボリックリンクを解決したパスが異なる場合だけ -> <解決したパス> を添える。
 // ディレクトリの項目の数（ソースのディレクトリそのものを除く）と大きさの合計は、走査した結果から、焼き込まない項目を除いて数える。
 // あとの bind に一部を置き換えられた場合も、ソースの値のまま書く。
 // resolved は bs と同じ順に並べた解決したターゲットである。
-func reportBaked(name string, bs []bakeBind, resolved []string, log io.Writer) {
+func reportBaked(svcName string, bs []bakeBind, resolved []string, log io.Writer) {
 	for i, b := range bs {
 		target := b.bind.Target
 		if resolved[i] != target {
@@ -496,20 +546,16 @@ func reportBaked(name string, bs []bakeBind, resolved []string, log io.Writer) {
 		}
 		if b.source.Dir {
 			fmt.Fprintf(log, "service %s: baked directory %s into %s (%s, %s)\n",
-				name, b.bind.HostPath, target, plural(len(b.source.Entries), "entry", "entries"), plural64(b.source.Size, "byte", "bytes"))
+				svcName, b.bind.HostPath, target, plural(len(b.source.Entries), "entry", "entries"), plural(b.source.Size, "byte", "bytes"))
 			continue
 		}
-		fmt.Fprintf(log, "service %s: baked file %s into %s (%s)\n", name, b.bind.HostPath, target, plural64(b.source.Size, "byte", "bytes"))
+		fmt.Fprintf(log, "service %s: baked file %s into %s (%s)\n", svcName, b.bind.HostPath, target, plural(b.source.Size, "byte", "bytes"))
 	}
 }
 
 // plural は、n と、n が 1 なら one を、それ以外なら many をつないだ文字列を返す。
-func plural(n int, one, many string) string {
-	return plural64(int64(n), one, many)
-}
-
-// plural64 は、plural の int64 版である。
-func plural64(n int64, one, many string) string {
+// 項目の数（int）と大きさの合計（int64）の両方に使うので、型引数で受ける。
+func plural[T int | int64](n T, one, many string) string {
 	if n == 1 {
 		return "1 " + one
 	}
@@ -612,15 +658,20 @@ func writeOutput(ctx context.Context, path string, tag name.Tag, img v1.Image) (
 	return nil
 }
 
+// createSiblingAttempts は、createSibling が一時ファイルの名前を選び直す回数の上限である。
+// 乱数は 8 バイトなので、重なりが続くのは、同じ名前のファイルを作り続ける別のプロセスがある場合くらいである。
+// その場合に止まらなくならないように、上限を置く。
+const createSiblingAttempts = 10
+
 // createSibling は、path と同じディレクトリに、.<path のファイル名>.<乱数>.tmp という名前の空のファイルを作って開く。
 // パーミッションは 0666 を指定し、umask に従わせる。
 // 名前が既存のファイルと重なった場合は、乱数を変えて作り直す。
 func createSibling(path string) (*os.File, error) {
 	dir, base := filepath.Split(path)
-	for range 10 {
+	for range createSiblingAttempts {
 		var r [8]byte
 		if _, err := rand.Read(r[:]); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("create temporary file next to %s: generate random name: %w", path, err)
 		}
 		p := filepath.Join(dir, "."+base+"."+hex.EncodeToString(r[:])+".tmp")
 		f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666) //nolint:gosec // G302,G304: 利用者が -o で指定した書き出し先の隣に、docker load で読む tar を作るため。
