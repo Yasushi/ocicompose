@@ -6,6 +6,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -22,6 +23,19 @@ const (
 	// exitUsage は compose ファイルや引数の誤りを示す。
 	exitUsage = 2
 )
+
+// usageError は、compose ファイルか引数の誤りを示すエラーである。build は終了コード 2 で終える。
+// 引数の解析（build.go）、サービスの起動設定の合成（service.go）、runner イメージの検査（runner.go）が返すので、ここに置く。
+type usageError struct{ err error }
+
+func (e usageError) Error() string { return e.err.Error() }
+func (e usageError) Unwrap() error { return e.err }
+
+// isUsageError は、err が usageError を含むかどうかを返す。
+func isUsageError(err error) bool {
+	_, ok := errors.AsType[usageError](err)
+	return ok
+}
 
 // usage は引数の誤りやヘルプの要求に対して表示する使い方である。
 const usage = `Usage:

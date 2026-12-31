@@ -159,13 +159,17 @@ func parseBuildArgs(args []string) (*buildOptions, error) {
 	}, nil
 }
 
+// warningPrefix は、build がビルドを続ける警告の行の接頭辞である。
+// compose ファイルの警告（reportWarnings）と、runner イメージの ENTRYPOINT の警告（warnEntrypoint）で同じものを使う。
+const warningPrefix = "build: warning: "
+
 // reportWarnings は、compose ファイルの警告 warnings を 1 行ずつ log に書く。
 //
 // strict が false なら、各警告を build: warning: <警告> の形で書き、nil を返す。
 // strict が true で警告が 1 つでもあれば、すべての警告を build: <警告> の形で書き、警告の数を示すエラーを返す。
 // 最初の 1 つで止めずにすべてを書くのは、利用者が 1 回の実行で直すべき箇所をすべて把握できるようにするためである。
 func reportWarnings(warnings []compose.Warning, strict bool, log io.Writer) error {
-	prefix := "build: warning: "
+	prefix := warningPrefix
 	if strict {
 		prefix = "build: "
 	}

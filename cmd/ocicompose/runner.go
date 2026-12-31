@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -37,9 +38,7 @@ func checkRunner(x compose.XOcicompose, img v1.Image, cfg *v1.Config, user strin
 		// 全レイヤーを読むので、大きなイメージでは時間がかかる。止まって見えないように、始める前に書く。
 		fmt.Fprintf(log, "checking runner image %s\n", x.Base)
 	}
-	if err := warnEntrypoint(x.Base, cfg.Entrypoint, log); err != nil {
-		return err
-	}
+	warnEntrypoint(x.Base, cfg.Entrypoint, log)
 	merged, err := image.ReadMergedFS(img)
 	if err != nil {
 		return fmt.Errorf("read runner image %q: %w", x.Base, err)
@@ -56,18 +55,17 @@ func checkRunner(x compose.XOcicompose, img v1.Image, cfg *v1.Config, user strin
 // 公式イメージの多くが、既定のコマンドとして CMD にシェルや REPL を設定しているためである。
 // --strict でもエラーにしない。--strict の対象は compose ファイルの警告であり、
 // この警告の原因は runner イメージにあって、compose ファイルでは消せないためである。
-func warnEntrypoint(base string, entrypoint []string, log io.Writer) error {
+// 接頭辞は、compose ファイルの警告と同じ warningPrefix である。
+func warnEntrypoint(base string, entrypoint []string, log io.Writer) {
 	if len(entrypoint) == 0 {
-		return nil
+		return
 	}
 	// Dockerfile の exec 形式と同じ、JSON の配列で書く。
-	v, err := json.Marshal(entrypoint)
-	if err != nil {
-		return fmt.Errorf("format ENTRYPOINT of runner image %q: %w", base, err)
-	}
-	fmt.Fprintf(log, "build: warning: runner image %q sets ENTRYPOINT %s, which the integrated image does not run; "+
+	// 文字列のスライスの書き出しが失敗するのは、UTF-8 として不正なバイト列を含む場合だけである。
+	// AllowInvalidUTF8 でそれを U+FFFD に置き換えさせるので、エラーは起きず、捨ててよい。
+	v, _ := json.Marshal(entrypoint, jsontext.AllowInvalidUTF8(true))
+	fmt.Fprintf(log, warningPrefix+"runner image %q sets ENTRYPOINT %s, which the integrated image does not run; "+
 		"the test command runs without it\n", base, v)
-	return nil
 }
 
 // checkReservedPaths は、runner イメージが reservedPaths を空のディレクトリ以外の形で持てばエラーを返す。

@@ -2,7 +2,6 @@ package main
 
 import (
 	"cmp"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -226,16 +225,4 @@ func firstPositive[T time.Duration | int](a, b T) T {
 		return a
 	}
 	return b
-}
-
-// usageError は、compose ファイルか引数の誤りを示すエラーである。build は終了コード 2 で終える。
-type usageError struct{ err error }
-
-func (e usageError) Error() string { return e.err.Error() }
-func (e usageError) Unwrap() error { return e.err }
-
-// isUsageError は、err が usageError を含むかどうかを返す。
-func isUsageError(err error) bool {
-	_, ok := errors.AsType[usageError](err)
-	return ok
 }
