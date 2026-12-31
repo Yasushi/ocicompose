@@ -342,3 +342,13 @@ func TestBuildRunnerPlatform(t *testing.T) {
 	in.mustFail(t, exitFailure, `build: fetch image "`+testRunnerRef+`": image platform is linux/arm64, but the target platform is linux/amd64; `+
 		"pull the image for the target platform with `docker pull --platform linux/amd64`")
 }
+
+// TestWarnEntrypointInvalidUTF8 は、UTF-8 として不正なバイト列を含む ENTRYPOINT も、U+FFFD に置き換えて警告に書くことを確かめる。
+// warnEntrypoint は JSON への書き出しのエラーを捨てるので、書き出しが失敗しうる唯一の入力でも、警告が欠けないことを確かめておく。
+func TestWarnEntrypointInvalidUTF8(t *testing.T) {
+	var log strings.Builder
+	warnEntrypoint("example/runner", []string{"/entry\xff.sh"}, &log)
+	want := `build: warning: runner image "example/runner" sets ENTRYPOINT ["/entry` + "\uFFFD" + `.sh"], ` +
+		"which the integrated image does not run; the test command runs without it\n"
+	checkOutput(t, "警告", log.String(), want)
+}
