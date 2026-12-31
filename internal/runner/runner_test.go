@@ -24,15 +24,15 @@ func TestParseRunArgs(t *testing.T) {
 		want runOptions
 	}{
 		// フラグがなければ、準備完了を待ち、待つ時間は既定の 3 分になる。
-		{name: "フラグなし", args: []string{"--", "ls", "-la"}, want: runOptions{timeout: DefaultTimeout, cmd: []string{"ls", "-la"}}},
+		{name: "フラグなし", args: []string{"--", "ls", "-la"}, want: runOptions{timeout: spec.DefaultReadyTimeout, cmd: []string{"ls", "-la"}}},
 		// -- がなくても、最初のフラグでない引数からをコマンドとする。コマンドのフラグ -la は run のフラグとして扱わない。
-		{name: "-- なし", args: []string{"ls", "-la"}, want: runOptions{timeout: DefaultTimeout, cmd: []string{"ls", "-la"}}},
-		{name: "--no-wait", args: []string{"--no-wait", "--", "true"}, want: runOptions{noWait: true, timeout: DefaultTimeout, cmd: []string{"true"}}},
+		{name: "-- なし", args: []string{"ls", "-la"}, want: runOptions{timeout: spec.DefaultReadyTimeout, cmd: []string{"ls", "-la"}}},
+		{name: "--no-wait", args: []string{"--no-wait", "--", "true"}, want: runOptions{noWait: true, timeout: spec.DefaultReadyTimeout, cmd: []string{"true"}}},
 		// --timeout と -timeout のどちらも受け付ける。
 		{name: "--timeout", args: []string{"--timeout", "1m", "--", "true"}, want: runOptions{timeout: time.Minute, cmd: []string{"true"}}},
 		{name: "-timeout", args: []string{"-timeout", "1m", "--", "true"}, want: runOptions{timeout: time.Minute, cmd: []string{"true"}}},
 		// -- の後のフラグの形の引数は、コマンドの一部になる。
-		{name: "-- の後のフラグ", args: []string{"--", "--no-wait"}, want: runOptions{timeout: DefaultTimeout, cmd: []string{"--no-wait"}}},
+		{name: "-- の後のフラグ", args: []string{"--", "--no-wait"}, want: runOptions{timeout: spec.DefaultReadyTimeout, cmd: []string{"--no-wait"}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -77,8 +77,8 @@ func TestParseWaitArgs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("引数なしの解析に失敗した: %v", err)
 	}
-	if got.timeout != DefaultTimeout {
-		t.Errorf("既定の待つ時間が期待と異なる: got %s, want %s", got.timeout, DefaultTimeout)
+	if got.timeout != spec.DefaultReadyTimeout {
+		t.Errorf("既定の待つ時間が期待と異なる: got %s, want %s", got.timeout, spec.DefaultReadyTimeout)
 	}
 	got, err = parseWaitArgs([]string{"--timeout", "5s"})
 	if err != nil {
@@ -100,6 +100,51 @@ func TestParseWaitArgs(t *testing.T) {
 		if _, err := parseWaitArgs(args); !errors.Is(err, errUsage) {
 			t.Errorf("%q: errUsage を期待したが、%v が返った", args, err)
 		}
+	}
+}
+
+// TestShortDuration は、使い方に書く待つ時間から、末尾の 0 の分と 0 の秒だけを除くことを確かめる。
+// 除いた結果を time.ParseDuration で解析すると、元の値に戻ることも確かめる。
+func TestShortDuration(t *testing.T) {
+	tests := []struct {
+		name string
+		d    time.Duration
+		want string
+	}{
+		{name: "分だけ", d: 3 * time.Minute, want: "3m"},
+		// 10m の 0 を、0 の分と取り違えて除かない。
+		{name: "10 分", d: 10 * time.Minute, want: "10m"},
+		{name: "時間だけ", d: time.Hour, want: "1h"},
+		{name: "時間と分", d: 90 * time.Minute, want: "1h30m"},
+		// 秒が 0 でなければ、何も除かない。
+		{name: "分と秒", d: 90 * time.Second, want: "1m30s"},
+		{name: "秒だけ", d: 30 * time.Second, want: "30s"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := shortDuration(tt.d)
+			if got != tt.want {
+				t.Errorf("表記が %q、期待値は %q", got, tt.want)
+			}
+			back, err := time.ParseDuration(got)
+			if err != nil {
+				t.Fatalf("%q の解析に失敗した: %v", got, err)
+			}
+			if back != tt.d {
+				t.Errorf("%q を解析した値が %s、期待値は %s", got, back, tt.d)
+			}
+		})
+	}
+}
+
+// TestUsage は、run と wait の使い方に、--timeout の既定値が利用者の書く形で入ることを確かめる。
+// 既定値は spec.DefaultReadyTimeout から組み立てるので、docs/design.md のサブコマンドの一覧に書いた 3m と一致することを確かめる。
+func TestUsage(t *testing.T) {
+	if want := "usage: ocicompose run [--no-wait] [--timeout 3m] -- cmd..."; runUsage != want {
+		t.Errorf("run の使い方が %q、期待値は %q", runUsage, want)
+	}
+	if want := "usage: ocicompose wait [--timeout 3m]"; waitUsage != want {
+		t.Errorf("wait の使い方が %q、期待値は %q", waitUsage, want)
 	}
 }
 
@@ -236,17 +281,6 @@ func TestReplaceHome(t *testing.T) {
 				t.Errorf("引数の環境変数が書き換わった: got %q, want %q", tt.env, orig)
 			}
 		})
-	}
-}
-
-// TestLookupEnv は、同じ名前の環境変数が複数あれば最初のものを返すことを確かめる。
-func TestLookupEnv(t *testing.T) {
-	env := []string{"PATHX=/x", "PATH=/first", "PATH=/second"}
-	if got := lookupEnv(env, "PATH"); got != "/first" {
-		t.Errorf("PATH の値が期待と異なる: got %q, want %q", got, "/first")
-	}
-	if got := lookupEnv(env, "NONE"); got != "" {
-		t.Errorf("存在しない変数の値が空でない: %q", got)
 	}
 }
 

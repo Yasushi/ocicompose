@@ -664,7 +664,7 @@ func TestApplyRuntimeEnv(t *testing.T) {
 			wantSet:    []string{"PW"},
 		},
 		{
-			// コンテナの環境変数に同じ名前が複数あれば、lookupEnv と同じく最初のものを使う。
+			// コンテナの環境変数に同じ名前が複数あれば、spec.LookupEnv と同じく最初のものを使う。
 			name:       "コンテナの環境変数の名前の重複",
 			runtimeEnv: []string{"PW"},
 			container:  []string{"PW=first", "PW=second"},

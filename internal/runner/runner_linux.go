@@ -55,7 +55,8 @@ func runCommand(u spec.RunnerUser, privileged bool, cmd []string) error {
 	}
 
 	env := replaceHome(os.Environ(), u.UID, u.Home)
-	path, err := rootfs.LookPath("/", cmd[0], lookupEnv(env, "PATH"))
+	pathEnv, _ := spec.LookupEnv(env, "PATH")
+	path, err := rootfs.LookPath("/", cmd[0], pathEnv)
 	if err != nil {
 		return err
 	}
@@ -72,7 +73,8 @@ func runCommand(u spec.RunnerUser, privileged bool, cmd []string) error {
 // exec に成功すればプロセスが置き換わるので、返るのは失敗したときだけである。
 func execInService(svc *spec.Service, env, cmd []string) error {
 	// chroot の前に探索する。rootfs.LookPath は、chroot する前のプロセスから rootfs のパスを起点に探すためである。
-	path, err := rootfs.LookPath(svc.Root, cmd[0], lookupEnv(env, "PATH"))
+	pathEnv, _ := spec.LookupEnv(env, "PATH")
+	path, err := rootfs.LookPath(svc.Root, cmd[0], pathEnv)
 	if err != nil {
 		return err
 	}

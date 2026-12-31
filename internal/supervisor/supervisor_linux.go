@@ -696,7 +696,7 @@ func (sv *supervisor) startService(st *serviceState) error {
 	if len(svc.Argv) == 0 {
 		return errors.New("empty command")
 	}
-	pathEnv, _ := lookupEnv(st.baseEnv, "PATH")
+	pathEnv, _ := spec.LookupEnv(st.baseEnv, "PATH")
 	path, err := rootfs.LookPath(svc.Root, svc.Argv[0], pathEnv)
 	if err != nil {
 		return err
@@ -776,7 +776,7 @@ func (sv *supervisor) startHealth(st *serviceState) (int, error) {
 	if len(test) == 0 {
 		return 0, errors.New("empty command")
 	}
-	pathEnv, _ := lookupEnv(st.env, "PATH")
+	pathEnv, _ := spec.LookupEnv(st.env, "PATH")
 	path, err := rootfs.LookPath(st.svc.Root, test[0], pathEnv)
 	if err != nil {
 		return 0, err

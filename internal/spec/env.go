@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"os"
+	"strings"
 )
 
 // ServiceEnv は、init が決めたサービスの環境変数のファイル（ServiceEnvPath）の中身である。
@@ -66,4 +67,18 @@ func LoadServiceEnv(path string) ([]string, error) {
 		v.Env = []string{}
 	}
 	return v.Env, nil
+}
+
+// LookupEnv は、KEY=VALUE の形の環境変数の並び env の中で、最初に現れる key の値を返す。
+// glibc の getenv と同じく、同じ名前が複数あれば最初のものを使う。
+// key がなければ、空文字列と false を返す。値が空文字列の変数は、定義されている変数として空文字列と true を返す。
+// init と run、exec が、サービスやテストコマンドに渡す環境変数から PATH などを読むのに使う。
+func LookupEnv(env []string, key string) (string, bool) {
+	prefix := key + "="
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, prefix); ok {
+			return v, true
+		}
+	}
+	return "", false
 }

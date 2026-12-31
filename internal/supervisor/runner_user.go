@@ -93,6 +93,9 @@ func runnerUserFailure(source string, err error) (msg string, code int) {
 func logRunnerUser(u spec.RunnerUser, privileged bool, log *logger) {
 	name, from := fmt.Sprintf("%q", u.Spec), u.Source
 	switch u.Source {
+	case spec.RunnerSourceEnv:
+		// 出所の値は環境変数の名前と同じ文字列だが、ログに書くのは環境変数の名前であることを明示する。
+		from = spec.RunnerUserEnv
 	case spec.RunnerSourceImage:
 		from = "the image"
 	case spec.RunnerSourceDefault:
