@@ -622,8 +622,8 @@ func (sv *supervisor) state(name string) *serviceState {
 // handleExits は、1 回の reap でまとめて回収したプロセスの終了を、回収した順に処理する。
 // 停止の処理に入るべき終了があれば、最初のものの終了コードと true を返す。
 // その後ろに残った終了は、markStopped で状態だけを反映する。
-// reap が回収したプロセスは表から消えているので、反映しないと、停止の処理が終わったサービスを動いているとみなし、
-// 期限まで待ったうえで、回収済みの pgid（別のプロセスが再利用しうる）にシグナルを送るためである。
+// reap が回収したプロセスは表から消えている。状態に反映しないと、停止の処理は終わったサービスを動いているとみなし、
+// 期限まで待ったうえで回収済みの pgid（別のプロセスが再利用しうる）にシグナルを送る。
 func (sv *supervisor) handleExits(rs []reaped) (int, bool) {
 	for i, r := range rs {
 		if code, stop := sv.handleExit(r); stop {
@@ -941,7 +941,7 @@ func (sv *supervisor) reapStopped() {
 }
 
 // markStopped は、停止の処理の中で扱う終了を反映し、テストコマンドとサービスの終了をログに出す。
-// ヘルスチェックは、回収済みであることだけを記録する。停止の処理の最初に、回収していないヘルスチェックに SIGKILL を送るためである。
+// ヘルスチェックは回収済みであることだけを記録する。停止の処理は最初に、回収していないヘルスチェックへ SIGKILL を送るためである。
 func (sv *supervisor) markStopped(rs []reaped) {
 	for _, r := range rs {
 		switch r.p.kind {

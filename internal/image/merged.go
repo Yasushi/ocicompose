@@ -25,7 +25,7 @@ var errNotRegular = errors.New("not a regular file")
 //
 // 祖先にシンボリックリンクがある項目（例：下のレイヤーの etc -> usr/etc と、上のレイヤーの etc/passwd）は、
 // 祖先のシンボリックリンクを解決した名前（例：usr/etc/passwd）の項目として扱う。
-// Docker がレイヤーを展開するときに、祖先のシンボリックリンクをたどってリンク先に書くのに合わせるためである。
+// Docker がレイヤーの展開で祖先のシンボリックリンクをたどり、リンク先に書くのに合わせるためである。
 // 解決した名前にすでに項目があれば、あとから展開する項目（上のレイヤー、同じレイヤーでは tar の中で後ろ）が残る。
 // Flatten と違って、この形の項目をエラーにしない。
 // runner イメージのレイヤーは平坦化せずに統合イメージに置くので、Docker が受け付けるイメージをここで拒否しないためである。
@@ -71,8 +71,8 @@ func ReadMergedFS(img v1.Image) (*MergedFS, error) {
 // followSymlinkAncestors は、祖先にシンボリックリンクがある項目を、祖先のシンボリックリンクを解決した名前に移す。
 //
 // final は finalEntries の結果で、土台のレイヤーから順に、レイヤーの中では tar の中の順に並んでいる。
-// この順に移すので、移した先にある項目より後に展開する項目が、移した先に残る。
-// 移した項目の name は、移した先の名前に書き換える。ReadFile の読み直しは、レイヤーと順番で項目を探すので影響しない。
+// この順に移すので、移した先には展開の順で後ろの項目が残る。
+// 移した項目の name は移した先の名前に書き換える。ReadFile はレイヤーと順番で項目を読み直すので、書き換えの影響を受けない。
 func (m *MergedFS) followSymlinkAncestors(final []*entry) error {
 	for _, e := range final {
 		dir := path.Dir(e.name)

@@ -70,18 +70,18 @@ type layerInfo struct {
 // 次のいずれかに当たれば隠す。
 //   - .wh.<名前> が、n か n の祖先を指す。
 //   - .wh..wh..opq が、n の祖先のディレクトリにある。
-//   - n の祖先と同じ名前の、ディレクトリではない項目がある。
-//     tar の展開では、ディレクトリではない項目が、同じ名前の既存のディレクトリを中身ごと置き換えるためである。
+//   - n の祖先と同じ名前で、ディレクトリではない項目がある。
+//     tar の展開では、ディレクトリではない項目が同じ名前の既存のディレクトリを中身ごと置き換えるためである。
 //     その後ろに同じ名前のディレクトリの項目があっても、置き換えで消えた下のレイヤーの項目は戻らない。
 func (li *layerInfo) hides(n string, before int) bool {
-	// counted は、tar の中の順番 index の whiteout か項目を、before の条件で数えるかを返す。
+	// counted は、tar の中の順番が index の whiteout か項目を before の条件で数えるかを返す。
 	counted := func(index int) bool { return before < 0 || index < before }
 	// applies は、m の鍵 k の whiteout があり、before の条件で数える whiteout であるかを返す。
 	applies := func(m map[string]int, k string) bool {
 		index, ok := m[k]
 		return ok && counted(index)
 	}
-	// replaces は、名前 a の、before の条件で数えるディレクトリではない項目があるかを返す。
+	// replaces は、before の条件で数える項目のうち、名前が a でディレクトリではないものがあるかを返す。
 	replaces := func(a string) bool {
 		return slices.ContainsFunc(li.byName[a], func(e *entry) bool {
 			return counted(e.index) && e.hdr.Typeflag != tar.TypeDir
@@ -405,7 +405,7 @@ func linkSource(infos []*layerInfo, e *entry) (*entry, error) {
 // linkTarget は、ハードリンクの項目 l を作る時点で、リンク先の名前にある項目を返す。
 //
 // リンク先の祖先にシンボリックリンクがあれば、その時点のファイルシステムで解決してから探す。
-// docker のレイヤーの適用は、リンク先のパスで link(2) を呼ぶので、カーネルが祖先のシンボリックリンクをたどるためである。
+// docker のレイヤーの適用はリンク先のパスで link(2) を呼ぶので、カーネルが祖先のシンボリックリンクをたどるためである。
 // リンク先そのものがシンボリックリンクの場合はたどらない。link(2) も最後の要素はたどらない。
 //
 // どこにもなければ、tar の展開でハードリンクを作れないのでエラーにする。
@@ -438,8 +438,8 @@ func linkTarget(infos []*layerInfo, l *entry) (*entry, error) {
 // 次の順に探す。
 //  1. l と同じレイヤーで、l より前にある同じ名前の項目のうち、最後のもの。
 //  2. l より下のレイヤーで、その時点で見えている項目。
-//     l と同じレイヤーの、l より前にある whiteout とディレクトリではない項目と、
-//     途中のレイヤーの whiteout とディレクトリではない項目は、下のレイヤーの項目を隠す。
+//     下のレイヤーの項目を隠すのは、l と同じレイヤーで l より前にある whiteout とディレクトリではない項目と、
+//     途中のレイヤーの whiteout とディレクトリではない項目である。
 func entryAt(infos []*layerInfo, l *entry, n string) *entry {
 	same := infos[l.layer].byName[n]
 	for i := len(same) - 1; i >= 0; i-- {

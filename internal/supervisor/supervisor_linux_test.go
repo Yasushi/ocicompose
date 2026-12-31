@@ -15,7 +15,7 @@ import (
 // TestHandleExitsSimultaneous は、テストコマンドとサービスが同時に終わり、1 回の reap でまとめて回収したときの処理を確かめる。
 // 停止の処理に入る理由になった終了のあとに残った終了も、状態に反映しなければならない。
 // 反映しないと、停止の処理が終わったサービスを動いているとみなし、期限まで待ったうえで回収済みの pgid にシグナルを送る。
-// 本物の子プロセスを 2 つ起動し、両方が終わってから reap を 1 回だけ呼ぶことで、この状況を作る。
+// 本物の子プロセスを 2 つ起動し、両方が終わってから reap を 1 回だけ呼んで、この状況を作る。
 func TestHandleExitsSimultaneous(t *testing.T) {
 	var log bytes.Buffer
 	st := &serviceState{svc: &spec.Service{Name: "db"}, started: true}
@@ -84,7 +84,7 @@ func waitZombie(t *testing.T, pid int) {
 	path := "/proc/" + strconv.Itoa(pid) + "/stat"
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
-		b, err := os.ReadFile(path) //nolint:gosec // G304: 読むのは、テストが起動した子プロセスの /proc の stat である。
+		b, err := os.ReadFile(path) //nolint:gosec // G304: テストが起動した子プロセスの /proc の stat を読む。
 		if err != nil {
 			t.Fatalf("%s の読み取りに失敗した: %v", path, err)
 		}
