@@ -14,6 +14,7 @@
 | `go` | `1.27`（1.27 系の最新） | ビルドとテスト |
 | `golangci-lint` | `2.16.0` | Go のコードの静的解析と整形 |
 | `arbitre` | `3.2.0` | GitHub Actions のワークフローと dependabot.yml の静的解析 |
+| `shellcheck` | `0.12.0` | arbitre が `run` のステップのシェルスクリプトを検査するのに使う |
 
 初回は次のコマンドで導入する。
 
@@ -138,7 +139,7 @@ CI の結果は必須のステータスチェックにしていない。
 - `docker version` の出力は、検証した Docker Engine の版をリリースごとに記載するために残している。
 - `e2e` の `timeout-minutes` は、`make e2e` の `go test -timeout 30m` より長くしている。Go のテストが先にタイムアウトし、どのテストで止まったかを出力できるようにするためである。
 - macOS では E2E テストを実行しない。理由は docs/design.md の「テストと CI」のとおりである。
-- go、golangci-lint、arbitre は `jdx/mise-action` が [mise.toml](mise.toml) の版で導入する。CI 専用には版を書かない。
+- go、golangci-lint、arbitre、shellcheck は `jdx/mise-action` が [mise.toml](mise.toml) の版で導入する。CI 専用には版を書かない。
 - `make check` が `make lint` を通して arbitre を実行するので、`check` のジョブはワークフローと dependabot.yml の検査も行う。
 - ワークフローの `permissions` は `contents: read` だけにし、`actions/checkout` には `persist-credentials: false` を指定している。
 - Go のビルドキャッシュとモジュールのキャッシュは使っていない。`jdx/mise-action` が導入したツールは、そのアクションの既定の設定で GitHub Actions のキャッシュに残し、次の実行で再利用する。
@@ -179,7 +180,7 @@ Dependabot の設定は [.github/dependabot.yml](.github/dependabot.yml) に置�
 Dependabot の PR でも CI は自動で動かないので、PR のブランチを指定して手動で開始して確かめる。
 PR をまとめるのは、開始の回数を抑えるためである。
 `mise.toml` の版は対象にしない。
-golangci-lint と arbitre の版は、「開発ツールの導入」と「静的解析と整形」の手順で上げる。
+golangci-lint、arbitre、shellcheck の版は、「開発ツールの導入」と「静的解析と整形」の手順で上げる。
 
 ## イメージ内用バイナリの埋め込み
 
@@ -222,8 +223,10 @@ GitHub Actions のワークフロー（`.github/workflows/`）と `.github/depen
 設定ファイル（`.github/arbitre.yaml`）は置かず、既定のプロファイル（`default`）で検査する。
 既定のプロファイルは、構文、式、権限の指定、アクションのコミットハッシュでの固定、`timeout-minutes`、Dependabot の cooldown などを確かめる。
 ネットワークを使う検査（`--online`）は行わない。
-`run` のステップのシェルスクリプトは、PATH に shellcheck があれば shellcheck でも検査し、なければ検査を飛ばしたことを表示する。
-arbitre は、版によって規則が変わるので、パッチまで版を固定している。
+`run` のステップのシェルスクリプトは、arbitre が PATH の shellcheck で検査する。
+PATH に shellcheck がなければ、arbitre は検査を飛ばしたことを表示するだけで失敗しない。
+GitHub の Ubuntu のランナーには shellcheck が入っていて macOS のランナーには入っていないので、OS で検査が変わらないように shellcheck も mise で版を固定している。
+arbitre と shellcheck は、版によって指摘が変わるので、パッチまで版を固定している。
 版を上げるときは、`mise.toml` と「開発ツールの導入」の表の版を変え、`mise exec -- arbitre` を実行して新しい指摘に対応する。
 
 エディターの基本設定（文字コード、改行、インデント）は [.editorconfig](.editorconfig) に置く。

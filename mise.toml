@@ -6,3 +6,5 @@ go = "1.27"
 golangci-lint = "2.16.0"
 # GitHub Actions のワークフローと dependabot.yml の静的解析に使う。規則が版ごとに変わるので、パッチまで固定する。
 arbitre = "3.2.0"
+# arbitre が run のステップのシェルスクリプトを検査するのに使う。PATH になければ arbitre は検査を飛ばすので、どの環境でも同じ検査になるように固定する。
+shellcheck = "0.12.0"

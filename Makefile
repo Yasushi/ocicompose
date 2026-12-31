@@ -1,6 +1,6 @@
 # ocicompose のビルドタスク。
 #
-# ツール（go、golangci-lint、arbitre）は mise.toml で版を固定している。
+# ツール（go、golangci-lint、arbitre、shellcheck）は mise.toml で版を固定している。
 # mise を有効にしたシェル（mise activate）か、`mise exec -- make <target>` で実行する。
 #
 # ビルドの順序は docs/design.md の「リリース成果物」に従う。
