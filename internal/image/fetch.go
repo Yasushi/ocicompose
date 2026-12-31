@@ -42,6 +42,10 @@ const (
 	ArchivePrefix = "docker-archive:"
 )
 
+// dockerNotFoundText は、docker CLI が PATH に見つからない場合のエラーメッセージの文言である。
+// 取得元によって続く説明が異なるので、文言だけを共有する。
+const dockerNotFoundText = "docker command not found in PATH"
+
 // Docker Hub の接続先のホスト名である。
 const (
 	// hubIndexHost は、go-containerregistry が Docker Hub の参照に使うホスト名である。
@@ -77,6 +81,10 @@ type Fetcher struct {
 //
 // docker-daemon: と接頭辞なしの参照から取得したイメージは、読み出すたびに WorkDir の下の tar を開く。
 // そのため、WorkDir は統合イメージを書き出し終えるまで消してはならない。
+//
+// プラットフォームは、取得元ごとの処理（dockerSave、fetchArchive、fetchRemote）が checkPlatform で 1 回だけ確かめ、ここでは確かめない。
+// レジストリからはレイヤーを取得する前に確かめる必要があり、docker save では API の版が古い場合の説明をエラーに加えるので、
+// 確かめる時点とエラーの中身が取得元ごとに異なるためである。
 func (f *Fetcher) Fetch(ctx context.Context, ref string) (*Fetched, error) {
 	var (
 		fetched *Fetched
@@ -91,9 +99,6 @@ func (f *Fetcher) Fetch(ctx context.Context, ref string) (*Fetched, error) {
 		fetched, err = f.fetchUnprefixed(ctx, ref)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("fetch image %q: %w", ref, err)
-	}
-	if err = f.checkPlatform(fetched.Image); err != nil {
 		return nil, fmt.Errorf("fetch image %q: %w", ref, err)
 	}
 	return fetched, nil
@@ -115,6 +120,7 @@ func (f *Fetcher) fetchDaemon(ctx context.Context, ref string) (*Fetched, error)
 //
 // docker save に参照を 1 つだけ渡すので、tar にはイメージが 1 つだけ入る。
 // そのため、タグを指定せずに読む。タグで選ぶと、ダイジェストの参照（mysql@sha256:...）を扱えない。
+// 読んだイメージのプラットフォームが f.Platform と一致することも確かめる。一致しなければ、書き出した tar を消してエラーを返す。
 func (f *Fetcher) dockerSave(ctx context.Context, ref string) (v1.Image, error) {
 	tmpPath, err := f.createTemp("docker-save-*.tar")
 	if err != nil {
@@ -138,7 +144,7 @@ func (f *Fetcher) dockerSave(ctx context.Context, ref string) (v1.Image, error) 
 		// 作りかけの tar を消す。削除の失敗は返さない。呼び出し側が知るべきなのは、docker save が失敗した理由のほうだからである。
 		_ = os.Remove(tmpPath)
 		if errors.Is(err, exec.ErrNotFound) {
-			return nil, fmt.Errorf("docker command not found in PATH: %w", err)
+			return nil, fmt.Errorf("%s: %w", dockerNotFoundText, err)
 		}
 		msg := strings.TrimSpace(stderr.String())
 		if msg == "" {
@@ -152,14 +158,15 @@ func (f *Fetcher) dockerSave(ctx context.Context, ref string) (v1.Image, error) 
 		_ = os.Remove(tmpPath)
 		return nil, fmt.Errorf("read output of docker save: %w", err)
 	}
-	if tooOld {
-		// 対象のプラットフォームのイメージがローカルにあっても、古い API では選べない。
-		// docker pull で取り直しても解決しない場合があるので、API の版が原因でありうることをエラーに加える。
-		if err = f.checkPlatform(img); err != nil {
-			_ = os.Remove(tmpPath)
+	if err = f.checkPlatform(img); err != nil {
+		_ = os.Remove(tmpPath)
+		if tooOld {
+			// 対象のプラットフォームのイメージがローカルにあっても、古い API では選べない。
+			// docker pull で取り直しても解決しない場合があるので、API の版が原因でありうることをエラーに加える。
 			return nil, fmt.Errorf("%w (docker save cannot select a platform because the Docker API version is %s; "+
 				"--platform needs %d.%d or later)", err, apiVersion, savePlatformAPIMajor, savePlatformAPIMinor)
 		}
+		return nil, err
 	}
 	return img, nil
 }
@@ -226,6 +233,7 @@ func (f *Fetcher) createTemp(pattern string) (string, error) {
 // 相対パスは BaseDir を起点に解決する。
 // docs/design.md の -f の説明にある、compose ファイルに書いた相対パスの起点に揃えるためである。
 // tar に複数のイメージが入っている場合は、tarball.ImageFromPath がエラーを返す。
+// 読んだイメージのプラットフォームが f.Platform と一致することも確かめる。
 func (f *Fetcher) fetchArchive(p string) (*Fetched, error) {
 	if p == "" {
 		return nil, errors.New("empty docker-archive path")
@@ -237,6 +245,9 @@ func (f *Fetcher) fetchArchive(p string) (*Fetched, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read docker archive %s: %w", p, err)
 	}
+	if err = f.checkPlatform(img); err != nil {
+		return nil, err
+	}
 	return &Fetched{Image: img, Source: SourceArchive}, nil
 }
 
@@ -245,6 +256,7 @@ func (f *Fetcher) fetchArchive(p string) (*Fetched, error) {
 // マルチプラットフォームのイメージからは f.Platform に該当するものを選ぶ。
 // 単一プラットフォームのイメージは、f.Platform と一致しなくてもそのまま返る。
 // そのため、レイヤーを取得する前にプラットフォームを確かめ、一致しないイメージのレイヤーを取得しない。
+// tar から読み直したイメージは、確かめたイメージと同じ設定ファイルを持つので、確かめ直さない。
 //
 // tar に書き出すのは、次の 2 つのためである。
 //   - レイヤーの取得を 1 回にする。remote.Image が返すイメージは、レイヤーを読み出すたびにレジストリから取得し直す。
