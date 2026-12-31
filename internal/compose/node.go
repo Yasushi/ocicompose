@@ -22,7 +22,7 @@ const (
 	tagMerge = "!!merge"
 )
 
-// Error は compose ファイルの誤りを表す。Load と Parse が返すエラーは、すべてこの型である。
+// Error は compose ファイルの誤りを表す。Parse が返すエラーと、Load が返すプログラムの誤り以外のエラーは、すべてこの型である。
 //
 // Error() は、たとえば c.yml:5:17: services.a.healthcheck.interval: invalid duration "10" のような 1 行を返す。
 // 形は <ファイル名>:<行>:<列>: <キーの位置>: <理由> である。

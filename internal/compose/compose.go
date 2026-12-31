@@ -220,15 +220,15 @@ type ParseOptions struct {
 // opts.DiscardEnvValues なら、environment と env_file の値は展開しない。
 //
 // env_file のファイルは、Parse が成功したあとに、サービス名の昇順、各サービスの中では宣言の順に読み、Service.EnvFileVars に入れる。
-// 相対パスは filepath.Dir(path) を起点に解決し、絶対パスはそのまま使う。
+// パスは resolveHostPath で解決する。~ で始まるパスはホームディレクトリの下、相対パスは filepath.Dir(path) を起点とし、絶対パスはそのまま使う。
 // env_file のファイルを読めない場合のエラーの File は path であり、位置はその宣言である。
 // env_file のファイルの中身の誤りと展開のエラーの File は解決した env_file のパスであり、Line はその定義が始まる行、Column は 0 である。
 //
 // opts.BakeBinds なら、env_file のファイルを読んだあとに、resolveBindSources で各サービスの Binds のソースのパスを解決する。
 // ソースが存在しない場合などのエラーの File は path であり、位置は volumes の要素である。
 //
-// 返すエラーは、ファイルを読めない場合も含めてすべて *Error である。
-// どれも利用者が指定した compose ファイルか引数の誤りなので、呼び出し側は終了コード 2 で終える（docs/design.md の「終了コード」）。
+// 返すエラーは、opts の組み合わせのプログラムの誤りを除き、ファイルを読めない場合も含めてすべて *Error である。
+// *Error は利用者が指定した compose ファイルか引数の誤りなので、呼び出し側は終了コード 2 で終える（docs/design.md の「終了コード」）。
 func Load(path string, opts LoadOptions) (*Project, error) {
 	// build が先に --env-file と --interpolate の組み合わせを検査するので、ここに来るのはプログラムの誤りである。
 	// 利用者の誤り（終了コード 2）と区別できるように、*Error ではない error を返す。

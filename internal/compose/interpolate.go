@@ -352,7 +352,7 @@ func (d *decoder) checkSyntax(n *yaml.Node, p string) {
 	}
 }
 
-// interpolatedBool は、healthcheck.disable と depends_on の各依存の required を真偽値として読む。null なら false を返す。
+// interpolatedBool は、healthcheck.disable、depends_on の各依存の required、長い書式の volumes の read_only を真偽値として読む。null なら false を返す。
 //
 // 展開した値（展開する前に $ を含んでいた文字列）は、compose-go の loader と同じ規則で真偽値に変換する。
 //   - true と false は、大文字と小文字を区別せずに受け付ける。
@@ -360,7 +360,7 @@ func (d *decoder) checkSyntax(n *yaml.Node, p string) {
 //   - それ以外はエラーにする。
 //
 // 展開していない値は、optionalBool と同じくタグで判定する。引用符で囲んだ "true" は、--interpolate を付けてもエラーのままである。
-// env_file の required と x-ocicompose.privileged はこの関数を使わない。compose-go の変換の対象外だからである。
+// env_file の required、x-ocicompose.privileged、volumes の bind.create_host_path はこの関数を使わない。compose-go の変換の対象外だからである。
 func (d *decoder) interpolatedBool(n *yaml.Node, p string) (bool, error) {
 	r := resolve(n)
 	if r.Kind != yaml.ScalarNode || r.Tag != tagStr || !d.interpolated[r] {
