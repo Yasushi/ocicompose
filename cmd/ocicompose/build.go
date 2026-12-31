@@ -280,7 +280,7 @@ func build(ctx context.Context, opts *buildOptions, log io.Writer) (err error) {
 	// --load で使う docker CLI も、同じ理由でイメージを取得する前に探す。
 	// エラーは、探さずに docker load を起動した場合と同じ docker load: <原因> の形にする。
 	if opts.load {
-		if _, err := exec.LookPath("docker"); err != nil {
+		if _, err = exec.LookPath("docker"); err != nil {
 			return fmt.Errorf("docker load: %w", err)
 		}
 	}
@@ -387,11 +387,11 @@ func fetchImages(ctx context.Context, project *compose.Project, fetcher *image.F
 		return nil, fmt.Errorf("read runner image config: %w", err)
 	}
 	out.runnerUser = cmp.Or(project.X.User, runnerCfg.Config.User)
-	if err := checkRunner(project.X, out.runner, &runnerCfg.Config, out.runnerUser, log); err != nil {
+	if err = checkRunner(project.X, out.runner, &runnerCfg.Config, out.runnerUser, log); err != nil {
 		return nil, err
 	}
 	// checkRunner は ctx を受け取らないので、ここで中断を確かめる。
-	if err := ctx.Err(); err != nil {
+	if err = ctx.Err(); err != nil {
 		return nil, err
 	}
 	out.services = make([]v1.Image, len(project.Services))
