@@ -149,7 +149,7 @@ type plan struct {
 // 平坦化に失敗したときは、作りかけた tar ファイルを消す。
 func Flatten(img v1.Image, prefix, workDir string) (v1.Layer, error) {
 	if err := validatePrefix(prefix); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("flatten: %w", err)
 	}
 	layers, err := img.Layers()
 	if err != nil {
@@ -185,16 +185,17 @@ func Flatten(img v1.Image, prefix, workDir string) (v1.Layer, error) {
 }
 
 // validatePrefix は、prefix が空でない、正規化済みの相対パスで、上の階層を指さないことを確かめる。
+// Flatten と BakeLayer の両方から呼ぶので、エラーのメッセージには処理の名前を含めない。呼び出し側が添える。
 func validatePrefix(prefix string) error {
 	switch {
 	case prefix == "":
-		return errors.New("flatten: empty prefix")
+		return errors.New("empty prefix")
 	case path.IsAbs(prefix):
-		return fmt.Errorf("flatten: prefix %q is absolute", prefix)
+		return fmt.Errorf("prefix %q is absolute", prefix)
 	case path.Clean(prefix) != prefix:
-		return fmt.Errorf("flatten: prefix %q is not clean", prefix)
+		return fmt.Errorf("prefix %q is not clean", prefix)
 	case prefix == "." || prefix == ".." || strings.HasPrefix(prefix, "../"):
-		return fmt.Errorf("flatten: prefix %q points outside the layer root", prefix)
+		return fmt.Errorf("prefix %q points outside the layer root", prefix)
 	}
 	return nil
 }
