@@ -52,7 +52,7 @@ func (e *Error) Error() string {
 
 // Warning は、ビルドを止めないが利用者に知らせる箇所を表す。Project.Warnings に入る。
 //
-// 警告の対象は次のとおりである。並ぶ順は Project.Warnings にある。
+// 警告の対象は次のとおりである。並ぶ順は Project.Warnings のコメントに書いてある。
 //   - ocicompose が対応しないキーと値、required: false で依存先がファイルにない依存、焼き込まずに無視する bind
 //   - --interpolate での未定義の変数と、--interpolate なしで書いた変数の記法
 //   - YAML 1.1 と 1.2 で真偽値の解釈が異なる値

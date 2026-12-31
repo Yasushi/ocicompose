@@ -162,11 +162,11 @@ type event struct {
 // supervisor は init の実行時の状態である。
 //
 // 次のフィールドは、イベントループ以外のゴルーチンからも使う。
-//   - procs は、spawn と reap が内部のロックで排他する。
-//   - out と outMu は、サービスの出力を読むゴルーチンが使う。outMu で 1 行ずつ排他して out に書く。
-//   - readers は、サービスの出力を読むゴルーチンの数を数える。
-//   - events と done は、after が作るタイマーのゴルーチンが使う。events にイベントを送り、done が閉じたら送るのをやめる。
-//   - sigs は、os/signal のゴルーチンがシグナルを送る。
+//   - procs は spawn と reap が内部のロックで排他する。
+//   - out と outMu はサービスの出力を読むゴルーチンが使う。outMu で 1 行ずつ排他して out に書く。
+//   - readers はサービスの出力を読むゴルーチンの数を数える。
+//   - events と done は after が作るタイマーのゴルーチンが使う。events にイベントを送り、done が閉じたら送るのをやめる。
+//   - sigs には os/signal のゴルーチンがシグナルを送る。
 //
 // それ以外のフィールドは、イベントループのゴルーチンだけが読み書きする。
 type supervisor struct {
