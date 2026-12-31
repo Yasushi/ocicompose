@@ -103,7 +103,7 @@ func serviceArgv(svc *compose.Service, cfg *v1.Config) []string {
 // env_file の値は、compose.Load が返した値をそのまま使う。--interpolate なら compose.Load が展開済みであり、なしなら書いたとおりの値である。
 // 値なしの変数は、--interpolate の有無によらず runtimeEnv に入れる（docs/design.md の「起動時の環境変数」）。
 // イメージの ENV のうち = を含まない要素は、要素全体を変数名とみなす。
-func serviceEnv(image []string, envFile []compose.EnvFileVar, environment []compose.EnvVar) (env, runtimeEnv []string) {
+func serviceEnv(imageEnv []string, envFile []compose.EnvFileVar, environment []compose.EnvVar) (env, runtimeEnv []string) {
 	composed := make([]compose.EnvVar, 0, len(envFile)+len(environment))
 	for _, v := range envFile {
 		composed = append(composed, compose.EnvVar{Name: v.Name, Value: v.Value})
@@ -122,7 +122,7 @@ func serviceEnv(image []string, envFile []compose.EnvFileVar, environment []comp
 		merged = append(merged, v)
 	}
 
-	out := slices.Clone(image)
+	out := slices.Clone(imageEnv)
 	// index は、変数名から out の中の位置への対応である。
 	// イメージの ENV に同じ名前が複数ある場合は、最後のものを置き換える。Docker が最後の値を使うためである。
 	index := make(map[string]int, len(out)+len(merged))
