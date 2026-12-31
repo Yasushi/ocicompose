@@ -849,6 +849,79 @@ func TestReplaceFile(t *testing.T) {
 	}
 }
 
+// TestWriteAndClose は、書き込みと後続の操作が成功すれば閉じたときの結果を返し、失敗すれば残りの操作をせずに閉じることを確かめる。
+func TestWriteAndClose(t *testing.T) {
+	errStep := errors.New("後続の操作の失敗")
+	cases := []struct {
+		name string
+		// fail は、2 つの後続の操作のうち、失敗させるものの番号（1 始まり）である。0 ならどれも失敗させない。
+		fail int
+		// wantSteps は、行われるはずの後続の操作の数である。
+		wantSteps int
+		wantErr   error
+	}{
+		{name: "すべて成功", fail: 0, wantSteps: 2},
+		{name: "1 つ目の操作が失敗", fail: 1, wantSteps: 1, wantErr: errStep},
+		{name: "2 つ目の操作が失敗", fail: 2, wantSteps: 2, wantErr: errStep},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := filepath.Join(t.TempDir(), "file")
+			f, err := os.Create(p) //nolint:gosec // G304: p は t.TempDir() の下のパスである。
+			if err != nil {
+				t.Fatalf("ファイルの作成に失敗した: %v", err)
+			}
+			steps := 0
+			step := func(n int) func() error {
+				return func() error {
+					steps++
+					if n == tc.fail {
+						return errStep
+					}
+					return nil
+				}
+			}
+			if err = writeAndClose(f, []byte("data"), step(1), step(2)); !errors.Is(err, tc.wantErr) {
+				t.Errorf("エラーが %v、期待値は %v", err, tc.wantErr)
+			}
+			if steps != tc.wantSteps {
+				t.Errorf("行った後続の操作が %d 個、期待値は %d 個", steps, tc.wantSteps)
+			}
+			// 失敗した場合も含め、f は閉じている。
+			if err = f.Close(); !errors.Is(err, os.ErrClosed) {
+				t.Errorf("もう一度閉じたときのエラーが %v、os.ErrClosed を期待した", err)
+			}
+			data, err := os.ReadFile(p) //nolint:gosec // G304: p は t.TempDir() の下のパスである。
+			if err != nil || string(data) != "data" {
+				t.Errorf("書いた内容が %q（%v）、期待値は %q", data, err, "data")
+			}
+		})
+	}
+}
+
+// TestWriteAndCloseWriteError は、書き込みが失敗したら後続の操作をせずに閉じ、書き込みのエラーを返すことを確かめる。
+// 読み込み専用で開いたファイルへの書き込みは失敗する。
+func TestWriteAndCloseWriteError(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(p, nil, 0o600); err != nil {
+		t.Fatalf("ファイルの作成に失敗した: %v", err)
+	}
+	f, err := os.Open(p) //nolint:gosec // G304: p は t.TempDir() の下のパスである。
+	if err != nil {
+		t.Fatalf("ファイルを開けなかった: %v", err)
+	}
+	called := false
+	if err = writeAndClose(f, []byte("data"), func() error { called = true; return nil }); err == nil {
+		t.Error("読み込み専用のファイルへの書き込みがエラーにならなかった")
+	}
+	if called {
+		t.Error("書き込みが失敗したのに、後続の操作を行った")
+	}
+	if err = f.Close(); !errors.Is(err, os.ErrClosed) {
+		t.Errorf("もう一度閉じたときのエラーが %v、os.ErrClosed を期待した", err)
+	}
+}
+
 // TestHealthFailures は、ヘルスチェックの失敗の数え方と、unhealthy に達したかどうかの判定を確かめる。
 // 各ケースでは、ヘルスチェックを起動した時刻をサービスの起動からの経過時間で与え、どのヘルスチェックも失敗したものとして fail を順に呼ぶ。
 func TestHealthFailures(t *testing.T) {

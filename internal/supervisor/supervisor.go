@@ -558,13 +558,24 @@ func replaceFile(root, p string, data []byte, perm fs.FileMode) error {
 	if err != nil {
 		return err
 	}
-	if _, err = f.Write(data); err != nil {
+	// 作るときの権限は umask で狭まるので、設定し直す。
+	return writeAndClose(f, data, func() error { return f.Chmod(perm) })
+}
+
+// writeAndClose は、f に data を書き、続けて steps を順に行ってから f を閉じる。
+// 書き込みか steps のどれかが失敗したら、残りを行わずに f を閉じ、そのエラーを返す。
+// このとき閉じたときのエラーは捨てる。先に失敗した操作のエラーのほうが原因を表すためである。
+// すべて成功したら、閉じたときのエラーを返す。書き込みの失敗が、閉じるときに初めて分かることがあるためである。
+func writeAndClose(f *os.File, data []byte, steps ...func() error) error {
+	if _, err := f.Write(data); err != nil {
 		_ = f.Close()
 		return err
 	}
-	if err = f.Chmod(perm); err != nil {
-		_ = f.Close()
-		return err
+	for _, step := range steps {
+		if err := step(); err != nil {
+			_ = f.Close()
+			return err
+		}
 	}
 	return f.Close()
 }

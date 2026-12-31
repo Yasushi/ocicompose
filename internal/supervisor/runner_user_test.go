@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -144,7 +145,7 @@ func TestRunnerUserFailure(t *testing.T) {
 				if err == nil {
 					t.Fatal("エラーを期待したが、エラーにならなかった")
 				}
-				msg, code := runnerUserFailure(s.source, err)
+				msg, code := runnerUserFailure(err)
 				if want := s.prefix + tt.wantErr; msg != want {
 					t.Errorf("ログの文言が %q、期待値は %q", msg, want)
 				}
@@ -153,6 +154,61 @@ func TestRunnerUserFailure(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestRunnerUserFailureRead は、/etc/passwd か /etc/group を読めないなど、指定の解決より前の失敗を、出所によらず 1 にすることを確かめる。
+// OCICOMPOSE_USER を指定した起動でも、読めないのは利用者が渡した値の誤りではないためである。
+func TestRunnerUserFailureRead(t *testing.T) {
+	err := &fs.PathError{Op: "open", Path: "/etc/passwd", Err: syscall.EACCES}
+	msg, code := runnerUserFailure(err)
+	if want := "runner user: open /etc/passwd: permission denied"; msg != want {
+		t.Errorf("ログの文言が %q、期待値は %q", msg, want)
+	}
+	if code != ExitFailure {
+		t.Errorf("終了コードが %d、期待値は %d", code, ExitFailure)
+	}
+}
+
+// TestSplitPasswdLine は、/etc/passwd の行をエントリーとして扱うかどうかの判定を確かめる。
+// 判定は、ユーザーの解決に使う rootfs.ParseUser に合わせ、フィールドが 7 個以上の行をエントリーとする。
+func TestSplitPasswdLine(t *testing.T) {
+	cases := []struct {
+		name   string
+		line   string
+		want   []string
+		wantOK bool
+	}{
+		{name: "7 個", line: "runner:x:1000:1000::/home/runner:/bin/sh\n", want: []string{"runner", "x", "1000", "1000", "", "/home/runner", "/bin/sh"}, wantOK: true},
+		// CRLF の改行も除く。
+		{name: "CRLF", line: "runner:x:1000:1000::/home/runner:/bin/sh\r\n", want: []string{"runner", "x", "1000", "1000", "", "/home/runner", "/bin/sh"}, wantOK: true},
+		{name: "改行なし", line: "runner:x:1000:1000::/home/runner:/bin/sh", want: []string{"runner", "x", "1000", "1000", "", "/home/runner", "/bin/sh"}, wantOK: true},
+		// 余分な : を含む行も、rootfs.ParseUser はエントリーとして読む。
+		{name: "8 個", line: "runner:x:1000:1000::/home/runner:/bin/sh:extra\n", want: []string{"runner", "x", "1000", "1000", "", "/home/runner", "/bin/sh", "extra"}, wantOK: true},
+		{name: "6 個", line: "runner:x:1000:1000::/home/runner\n", want: []string{"runner", "x", "1000", "1000", "", "/home/runner"}, wantOK: false},
+		{name: "空行", line: "\n", want: []string{""}, wantOK: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := splitPasswdLine([]byte(tc.line))
+			if !slices.Equal(got, tc.want) || ok != tc.wantOK {
+				t.Errorf("フィールドが %q（エントリーかどうかが %t）、期待値は %q（%t）", got, ok, tc.want, tc.wantOK)
+			}
+		})
+	}
+}
+
+// TestRuntimeEntryExtraFields は、余分な : を含む行も、init が加えたエントリーの除去と、名前の重複の検査で同じくエントリーとして扱うことを確かめる。
+// rootfs.ParseUser はこの行を ocicompose のユーザーとして読むので、除かずに残すと、名前の重複の検査と食い違うためである。
+func TestRuntimeEntryExtraFields(t *testing.T) {
+	const extra = "ocicompose:x:5000:5000:ocicompose runtime user:/run/ocicompose/home:/bin/sh:extra\n"
+	if got := string(removeRuntimeEntry([]byte(testPasswd + extra))); got != testPasswd {
+		t.Errorf("除いた結果が %q、期待値は %q", got, testPasswd)
+	}
+	// 目印のない行は除かないので、名前の重複になる。
+	const imageUser = "ocicompose:x:2000:2000::/home/ocicompose:/bin/sh:extra\n"
+	if _, err := addRuntimeEntry([]byte(testPasswd+imageUser), 4242, 4343); err == nil {
+		t.Error("同じ名前のユーザーがいるのに、エラーにならなかった")
 	}
 }
 
