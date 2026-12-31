@@ -86,6 +86,8 @@ build: warning: runner image "my-runner" sets ENTRYPOINT ["/bin/sh","-c"], which
 一般ユーザー（uid 0 以外）を指定することを勧める。
 テストコマンドはケーパビリティを持たないが、uid が 0 のままだと、サービスの実行ファイルのような root 所有のファイルを書き換えられるためである。
 
+補助グループは Docker と同じく、名前か uid だけで指定したときは `/etc/group` でそのユーザーをメンバーに持つグループになり、`uid:gid` のようにグループも指定したときは持たない。
+
 どのユーザーに決まったかは init のログの最初に出る。
 
 ```text
