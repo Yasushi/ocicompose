@@ -12,10 +12,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
-	"github.com/google/go-containerregistry/pkg/v1/tarball"
 
 	"github.com/Yasushi/ocicompose/internal/rootfs"
 )
@@ -304,24 +302,12 @@ func BakeLayer(flattened v1.Layer, prefix string, binds []Bake, workDir string) 
 		}
 	}
 
-	out, err := os.CreateTemp(workDir, "bake-*.tar")
+	// 作りかけた tar ファイルは writeLayerFile が消す。
+	layer, err := writeLayerFile(workDir, "bake-*.tar", "bake layer file", func(w io.Writer) error {
+		return f.write(w, prefix)
+	})
 	if err != nil {
-		return nil, nil, fmt.Errorf("create bake layer file: %w", err)
-	}
-	p := out.Name()
-	werr := f.write(out, prefix)
-	if cerr := out.Close(); werr == nil && cerr != nil {
-		werr = fmt.Errorf("close bake layer file: %w", cerr)
-	}
-	if werr != nil {
-		// 作りかけた tar ファイルを消す。削除の失敗は返さない。呼び出し側が知るべきなのは、焼き込みに失敗した理由のほうだからである。
-		_ = os.Remove(p)
-		return nil, nil, werr
-	}
-	layer, err := tarball.LayerFromFile(p)
-	if err != nil {
-		_ = os.Remove(p)
-		return nil, nil, fmt.Errorf("open bake layer file: %w", err)
+		return nil, nil, err
 	}
 	return layer, resolved, nil
 }
@@ -469,9 +455,6 @@ func comparePaths(a, b string) int {
 	return cmp.Compare(len(as), len(bs))
 }
 
-// bakeEpoch は、焼き込む項目の更新時刻である。
-var bakeEpoch = time.Unix(0, 0)
-
 // write は、f.baked の項目を prefix の下に移して、w に PAX 形式の tar として書く。順序は comparePaths の順である。
 func (f *bakeFS) write(w io.Writer, prefix string) error {
 	paths := make([]string, 0, len(f.baked))
@@ -492,7 +475,7 @@ func (f *bakeFS) write(w io.Writer, prefix string) error {
 				Typeflag: tar.TypeReg,
 				Name:     path.Join(name, opaqueWhiteout),
 				Mode:     0o644,
-				ModTime:  bakeEpoch,
+				ModTime:  epoch,
 				Format:   tar.FormatPAX,
 			}
 			if err := tw.WriteHeader(hdr); err != nil {
@@ -509,7 +492,7 @@ func (f *bakeFS) write(w io.Writer, prefix string) error {
 // writeBakedNode は、焼き込む項目 n を name の名前で tw に書く。
 // 属性と中身はホストから読み直す。走査のあとに種類が変わった場合、消えた場合、読んだ大きさが足りない場合は、ソースが変わったとしてエラーにする。
 func writeBakedNode(tw *tar.Writer, name string, n *fsNode) error {
-	hdr := &tar.Header{Name: name, ModTime: bakeEpoch, Format: tar.FormatPAX}
+	hdr := &tar.Header{Name: name, ModTime: epoch, Format: tar.FormatPAX}
 	changed := func(format string, args ...any) error {
 		return fmt.Errorf("bind source %s changed during the build: %s", n.origin, fmt.Sprintf(format, args...))
 	}

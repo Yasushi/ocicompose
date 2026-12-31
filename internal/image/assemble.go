@@ -8,7 +8,6 @@ import (
 	"io"
 	"maps"
 	"strings"
-	"time"
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/mutate"
@@ -178,7 +177,6 @@ func exposedPorts(runner map[string]struct{}, services []AssembledService) (map[
 // 所有者は 0:0、更新時刻は Unix 時刻 0 にして、同じ入力からは同じ tar ができるようにする。
 // tar はメモリの上に作る。作業ディレクトリに置かないので、呼び出し側は削除を気にしなくてよい。
 func controlLayer(initBinary, specJSON []byte) (v1.Layer, error) {
-	epoch := time.Unix(0, 0)
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
 	dir := &tar.Header{
