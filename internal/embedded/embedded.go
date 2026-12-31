@@ -41,8 +41,9 @@ var elfMachines = map[string]elf.Machine{
 // ELFMachine は、指定したアーキテクチャ（GOARCH の値）向けのバイナリの ELF のマシンの種類を返す。
 // SupportedArchs にないアーキテクチャは ErrUnsupportedArch を返す。
 func ELFMachine(arch string) (elf.Machine, error) {
+	// elfMachines のキーが SupportedArchs の要素と一致することはテストで確かめているので、elfMachines を引くだけで判定する。
 	m, ok := elfMachines[arch]
-	if !ok || !slices.Contains(SupportedArchs, arch) {
+	if !ok {
 		return 0, fmt.Errorf("%w: %s", ErrUnsupportedArch, arch)
 	}
 	return m, nil
