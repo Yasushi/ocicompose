@@ -119,14 +119,14 @@ func captureUnset(fn func()) []string {
 // 2 つ目の戻り値は、未定義だったので空文字列にした変数の名前である。重複を除き、最初に現れた順に並べる。
 // 3 つ目の戻り値は、compose-go の template パッケージが返したエラーである。理由の文字列は substituteReason で作る。
 //
-// 展開には template.SubstituteWithOptions を既定のパターン（template.DefaultPattern）で使う。$$ は $ になる。
+// 展開には template.SubstituteWithOptions を使う。パターンは指定せず、既定の template.DefaultPattern のままにする。$$ は $ になる。
 // template.WithoutLogging は渡さない。渡すと最上位の参照だけが警告されなくなり、入れ子の参照と条件がそろわないためである。
 // docker compose（compose-go の loader）も template.Substitute で展開するので、すべての参照を警告する。
 func substitute(value string, lookup func(string) (string, bool)) (string, []string, error) {
 	var out string
 	var err error
 	names := captureUnset(func() {
-		out, err = template.SubstituteWithOptions(value, lookup, template.WithPattern(template.DefaultPattern))
+		out, err = template.SubstituteWithOptions(value, lookup)
 	})
 	if err != nil {
 		return "", nil, err
