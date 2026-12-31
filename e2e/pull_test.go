@@ -39,7 +39,7 @@ func TestPull(t *testing.T) {
 		})
 
 		t.Run("never", func(t *testing.T) {
-			checkBuildLog(t, buildTar(t, nil, composeFile, "--pull", "never"), wantLog...)
+			checkBuildLog(t, succeedBuild(t, nil, composeFile, "--pull", "never"), wantLog...)
 		})
 
 		// デーモンに接続できないときは、missing でもレジストリに切り替えない。
@@ -61,7 +61,7 @@ func TestPull(t *testing.T) {
 
 		// デーモンに接続できなくても成功することで、always がローカルの Docker を調べないことを確かめる。
 		t.Run("always はデーモンに接続しない", func(t *testing.T) {
-			checkBuildLog(t, buildTar(t, []string{unreachableDocker}, composeFile, "--pull", "always"), wantLog)
+			checkBuildLog(t, succeedBuild(t, []string{unreachableDocker}, composeFile, "--pull", "always"), wantLog)
 		})
 
 		// ホスト用 CLI は絶対パスで起動するので、PATH を空のディレクトリにしても起動できる。
@@ -70,7 +70,7 @@ func TestPull(t *testing.T) {
 		// 公開のイメージでも認証情報の取得のエラーで失敗するためである。
 		t.Run("missing で docker CLI がない", func(t *testing.T) {
 			empty := t.TempDir()
-			r := buildTar(t, []string{"PATH=" + empty, "DOCKER_CONFIG=" + empty}, composeFile, "--pull", "missing")
+			r := succeedBuild(t, []string{"PATH=" + empty, "DOCKER_CONFIG=" + empty}, composeFile, "--pull", "missing")
 			checkBuildLog(t, r, wantLog)
 			const notice = "docker command not found in PATH; pulling images without a prefix from the registry"
 			if got := strings.Count(r.stderr, notice); got != 1 {
@@ -94,11 +94,7 @@ func TestPull(t *testing.T) {
 		})
 	})
 
-	hostPlatform := "linux/" + runtime.GOARCH
-	otherPlatform := "linux/arm64"
-	if runtime.GOARCH == "arm64" {
-		otherPlatform = "linux/amd64"
-	}
+	hostPlatform, otherPlatform := hostLinuxPlatform(), otherLinuxPlatform()
 
 	t.Run("ほかのプラットフォームのイメージ", func(t *testing.T) {
 		tag := buildArchImage(t, "pull-arch", otherPlatform)
@@ -120,7 +116,7 @@ func TestPull(t *testing.T) {
 		})
 		// ローカルのイメージのプラットフォームと --platform が一致するので、ホストと異なっていても読める。
 		t.Run("--platform との一致", func(t *testing.T) {
-			r := buildTar(t, nil, composeFile, "--platform", otherPlatform)
+			r := succeedBuild(t, nil, composeFile, "--platform", otherPlatform)
 			checkBuildLog(t, r, "fetched image "+tag+" for service app from the local Docker")
 		})
 	})
@@ -136,7 +132,7 @@ func TestPull(t *testing.T) {
 			t.Skip("classic の image store は、複数のプラットフォームのイメージを 1 つの参照に持てない")
 		}
 		tag := buildArchImage(t, "pull-multi", "linux/amd64,linux/arm64")
-		r := buildTar(t, nil, writeServiceCompose(t, tag), "--platform", otherPlatform)
+		r := succeedBuild(t, nil, writeServiceCompose(t, tag), "--platform", otherPlatform)
 		checkBuildLog(t, r, "fetched image "+tag+" for service app from the local Docker")
 	})
 }
@@ -149,7 +145,7 @@ const oldDockerAPI = "DOCKER_API_VERSION=1.44"
 // busybox は、テストの準備でホストのプラットフォームのものを取得してある。
 func TestOldDockerAPI(t *testing.T) {
 	// 前提の確認である。docker CLI が 1.44 で --platform を拒まなくなると、以下のテストは古い API の経路を確かめない。
-	r := commandEnv(t, []string{oldDockerAPI}, "docker", "save", "--platform", "linux/"+runtime.GOARCH, "-o", filepath.Join(t.TempDir(), "image.tar"), "busybox")
+	r := commandEnv(t, []string{oldDockerAPI}, "docker", "save", "--platform", hostLinuxPlatform(), "-o", filepath.Join(t.TempDir(), "image.tar"), "busybox")
 	if r.code == 0 || !strings.Contains(r.stderr, "requires API version") {
 		t.Fatalf("古い API で docker save --platform が拒まれない\n%s", r)
 	}
@@ -157,7 +153,7 @@ func TestOldDockerAPI(t *testing.T) {
 	// どちらの参照も docker save で読む。
 	for _, ref := range []string{"docker-daemon:busybox", "busybox"} {
 		t.Run(ref, func(t *testing.T) {
-			r := buildTar(t, []string{oldDockerAPI}, writeServiceCompose(t, ref))
+			r := succeedBuild(t, []string{oldDockerAPI}, writeServiceCompose(t, ref))
 			checkBuildLog(t, r, "fetched image "+ref+" for service app from the local Docker")
 		})
 	}
@@ -165,13 +161,25 @@ func TestOldDockerAPI(t *testing.T) {
 	// プラットフォームを選べないので、ホストのプラットフォームのイメージが返る。それを使わずにエラーにする。
 	// デーモンの API が 1.44 より古ければ docker CLI がさらに版を下げるので、メッセージの版の値は確かめない。
 	t.Run("ほかのプラットフォーム", func(t *testing.T) {
-		otherPlatform := "linux/arm64"
-		if runtime.GOARCH == "arm64" {
-			otherPlatform = "linux/amd64"
-		}
+		otherPlatform := otherLinuxPlatform()
 		r := failBuild(t, []string{oldDockerAPI}, writeServiceCompose(t, "docker-daemon:busybox"), "--platform", otherPlatform)
 		checkBuildError(t, r, "but the target platform is "+otherPlatform, "docker save cannot select a platform because the Docker API version is ")
 	})
+}
+
+// hostLinuxPlatform は、ホストのアーキテクチャの linux のプラットフォーム（linux/amd64 など）を返す。
+func hostLinuxPlatform() string {
+	return "linux/" + runtime.GOARCH
+}
+
+// otherLinuxPlatform は、ホストと異なるアーキテクチャの linux のプラットフォームを返す。
+// ホストのアーキテクチャは amd64 か arm64 である（internal/embedded の SupportedArchs）ので、もう一方を返す。
+// プラットフォームの不一致を起こすイメージを作るのに使う。RUN のない Dockerfile から作るので、エミュレーションは要らない。
+func otherLinuxPlatform() string {
+	if runtime.GOARCH == "arm64" {
+		return "linux/amd64"
+	}
+	return "linux/arm64"
 }
 
 // buildArchImage は、e2e/testdata/pull/arch から platforms（カンマ区切り）のイメージを作り、そのタグを返す。
@@ -184,7 +192,7 @@ func buildArchImage(t *testing.T, name, platforms string) string {
 		t.Fatalf("%s のイメージ %s を作れなかった\n%s", platforms, tag, r)
 	}
 	t.Cleanup(func() {
-		if out, err := cleanupDocker("image", "rm", "-f", tag); err != nil {
+		if out, err := dockerOutput("image", "rm", "-f", tag); err != nil {
 			t.Logf("イメージ %s を消せなかった: %v\n%s", tag, err, out)
 		}
 	})
@@ -202,18 +210,19 @@ func writeServiceCompose(t *testing.T, image string) string {
 	return p
 }
 
-// tarBuild は、環境変数 env を加え、-o を指定した build を実行し、実行結果と -o の書き出し先を返す。
-func tarBuild(t *testing.T, env []string, composeFile string, extraArgs ...string) (r result, out string) {
+// runTarBuild は、環境変数 env を加え、-o で統合イメージを tar に書き出す build を実行し、実行結果と -o の書き出し先を返す。
+// 終了コードは確かめない。成功を確かめるなら succeedBuild、失敗を確かめるなら failBuild を使う。
+func runTarBuild(t *testing.T, env []string, composeFile string, extraArgs ...string) (r result, out string) {
 	t.Helper()
 	out = filepath.Join(t.TempDir(), "image.tar")
 	args := append([]string{"build", "-f", composeFile, "-t", "ocicompose-e2e/pull:" + nameSuffix, "-o", out}, extraArgs...)
 	return commandEnv(t, env, ocicomposeBin, args...), out
 }
 
-// buildTar は、tarBuild の build が成功し、統合イメージを書き出したことを確かめ、実行結果を返す。
-func buildTar(t *testing.T, env []string, composeFile string, extraArgs ...string) result {
+// succeedBuild は、runTarBuild の build が成功し、統合イメージを書き出したことを確かめ、実行結果を返す。
+func succeedBuild(t *testing.T, env []string, composeFile string, extraArgs ...string) result {
 	t.Helper()
-	r, out := tarBuild(t, env, composeFile, extraArgs...)
+	r, out := runTarBuild(t, env, composeFile, extraArgs...)
 	if r.code != 0 {
 		t.Fatalf("ビルドが終了コード 0 で終わらなかった\n%s", r)
 	}
@@ -223,10 +232,10 @@ func buildTar(t *testing.T, env []string, composeFile string, extraArgs ...strin
 	return r
 }
 
-// failBuild は、tarBuild の build が終了コード 1 で失敗したことを確かめ、実行結果を返す。
+// failBuild は、runTarBuild の build が終了コード 1 で失敗したことを確かめ、実行結果を返す。
 func failBuild(t *testing.T, env []string, composeFile string, extraArgs ...string) result {
 	t.Helper()
-	r, _ := tarBuild(t, env, composeFile, extraArgs...)
+	r, _ := runTarBuild(t, env, composeFile, extraArgs...)
 	if r.code != 1 {
 		t.Fatalf("ビルドが終了コード 1 で終わらなかった\n%s", r)
 	}

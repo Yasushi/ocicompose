@@ -49,6 +49,8 @@ var (
 	// nameSuffix は、作るイメージとコンテナの名前の末尾に付ける文字列である。
 	// 同時に複数の make e2e を実行しても、名前が衝突しないようにする。
 	nameSuffix = fmt.Sprintf("%d", os.Getpid())
+	// containerSeq は、containerName が使う通し番号である。テストは並行に実行しないので、排他制御は要らない。
+	containerSeq int
 )
 
 // TestMain は、E2E テストの前提を確かめ、runner イメージと公式のイメージを用意してからテストを実行する。
@@ -85,22 +87,19 @@ func setup() error {
 	if _, err = exec.LookPath("docker"); err != nil {
 		return fmt.Errorf("docker CLI が見つからない: %w", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
-	defer cancel()
-	if out, err := exec.CommandContext(ctx, "docker", "info").CombinedOutput(); err != nil {
+	if out, err := dockerOutput("info"); err != nil {
 		return fmt.Errorf("docker info が失敗した（Docker が起動していない）: %w\n%s", err, out)
 	}
 	// runner イメージは次の実行で再利用するために、テストの終了時に消さない。
 	// --load は、ビルドの結果をローカルのイメージとして必ず読み込ませるために付ける。
 	// 接続先が podman のときの buildx は docker-container ドライバーを使い、--load がなければ結果をビルドキャッシュにだけ残す。
-	cmd := exec.CommandContext(ctx, "docker", "build", "--load", "-t", runnerImage, filepath.Join(repoRoot, "examples", "runner-debian")) //nolint:gosec // G204: リポジトリの中の決まったディレクトリをビルドする。
-	if out, err := cmd.CombinedOutput(); err != nil {
+	if out, err := dockerOutput("build", "--load", "-t", runnerImage, filepath.Join(repoRoot, "examples", "runner-debian")); err != nil {
 		return fmt.Errorf("runner イメージ %s を作れない: %w\n%s", runnerImage, err, out)
 	}
 	// 既定の --pull missing のビルドが、ホストの状態によらずローカルの Docker から読む経路を通るように、公式のイメージを取得しておく。
 	// runner イメージと同じく、次の実行で再利用するために消さない。
 	for _, image := range officialImages {
-		if out, err := exec.CommandContext(ctx, "docker", "pull", image).CombinedOutput(); err != nil { //nolint:gosec // G204: officialImages の決まったイメージを取得する。
+		if out, err := dockerOutput("pull", image); err != nil {
 			return fmt.Errorf("公式のイメージ %s を取得できない: %w\n%s", image, err, out)
 		}
 	}
@@ -171,7 +170,7 @@ func buildImageWithLog(t *testing.T, composeFile, name string, extraArgs ...stri
 	r := command(t, ocicomposeBin, args...)
 	t.Cleanup(func() {
 		// テストの成否によらず消す。失敗しても後続のテストには影響しないので、ログに残すだけにする。
-		if out, err := cleanupDocker("image", "rm", "-f", tag); err != nil {
+		if out, err := dockerOutput("image", "rm", "-f", tag); err != nil {
 			t.Logf("統合イメージ %s を消せなかった: %v\n%s", tag, err, out)
 		}
 	})
@@ -206,21 +205,20 @@ func containerName(t *testing.T) string {
 	name := fmt.Sprintf("ocicompose-e2e-%s-%d", nameSuffix, containerSeq)
 	t.Cleanup(func() {
 		// --rm で消えたあとは、存在しないコンテナの削除になり失敗する。これは正常なので、結果を見ない。
-		_, _ = cleanupDocker("rm", "-f", name)
+		_, _ = dockerOutput("rm", "-f", name)
 	})
 	return name
 }
 
-// cleanupDocker は、t.Cleanup の中で docker を実行し、標準出力と標準エラー出力をまとめて返す。
-// t.Context は t.Cleanup の呼び出しの前に取り消されるので、取り消されないコンテキストを使う。
-func cleanupDocker(args ...string) ([]byte, error) {
+// dockerOutput は、docker を commandTimeout を上限に実行し、標準出力と標準エラー出力をまとめて返す。
+// *testing.T を使えない場面（TestMain の準備と、t.Cleanup の中の後始末）で使う。
+// t.Context は、TestMain にはなく、t.Cleanup の呼び出しの前に取り消されるので、取り消されないコンテキストを起点にする。
+// 上限はコマンドごとに数える。準備で続けて実行する docker build と docker pull が、前のコマンドの時間を分け合わないようにするためである。
+func dockerOutput(args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
-	return exec.CommandContext(ctx, "docker", args...).CombinedOutput() //nolint:gosec // G204: 引数は、テストが作ったイメージとコンテナの名前である。
+	return exec.CommandContext(ctx, "docker", args...).CombinedOutput() //nolint:gosec // G204: 引数は、テストの中で組み立てたものである。
 }
-
-// containerSeq は、containerName が使う通し番号である。テストは並行に実行しないので、排他制御は要らない。
-var containerSeq int
 
 // TestMySQLRedis は、examples/mysql-redis の統合イメージを作って起動し、init と run の動作を確かめる。
 func TestMySQLRedis(t *testing.T) {

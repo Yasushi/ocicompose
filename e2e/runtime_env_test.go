@@ -36,15 +36,15 @@ func TestRuntimeEnv(t *testing.T) {
 	runArgs := append([]string{"-e", "E2E_SECRET=from-run", "-e", "E2E_EMPTY="}, privilegedRunArgs...)
 	container := startReady(t, image, runArgs)
 
-	// exec は、コンテナの中で ocicompose exec を実行した結果を返す。
-	exec := func(t *testing.T, args ...string) result {
+	// execIn は、コンテナの中で ocicompose exec を実行した結果を返す。
+	execIn := func(t *testing.T, args ...string) result {
 		t.Helper()
 		return command(t, "docker", append([]string{"exec", container, "/.ocicompose/ocicompose", "exec"}, args...)...)
 	}
 
 	// サービスのプロセスが受け取った環境変数は、サービスのコマンドが /tmp/service.env に書いたものを exec で読んで確かめる。
 	t.Run("サービスのプロセス", func(t *testing.T) {
-		r := exec(t, "app", "cat", "/tmp/service.env")
+		r := execIn(t, "app", "cat", "/tmp/service.env")
 		if r.code != 0 {
 			t.Fatalf("サービスが書いた環境変数を読めなかった\n%s", r)
 		}
@@ -68,12 +68,12 @@ func TestRuntimeEnv(t *testing.T) {
 
 	// exec は、init が書いたファイルから、サービスと同じ起動時の値を使う。
 	t.Run("exec", func(t *testing.T) {
-		r := exec(t, "app", "printenv", "E2E_SECRET")
+		r := execIn(t, "app", "printenv", "E2E_SECRET")
 		if r.code != 0 || strings.TrimSpace(r.stdout) != "from-run" {
 			t.Errorf("exec で E2E_SECRET が from-run にならなかった\n%s", r)
 		}
 		// printenv は、定義されていない変数で終了コード 1 を返す。
-		if r := exec(t, "app", "printenv", "E2E_UNSET"); r.code != 1 {
+		if r := execIn(t, "app", "printenv", "E2E_UNSET"); r.code != 1 {
 			t.Errorf("exec で定義しなかった E2E_UNSET が定義されている\n%s", r)
 		}
 	})

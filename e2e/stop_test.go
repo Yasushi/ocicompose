@@ -144,11 +144,15 @@ func TestStop(t *testing.T) {
 		r := startAndStop(t, killImage, privilegedRunArgs)
 		// テストコマンドを指定せずに SIGTERM で止めたので 0 になる。Docker が強制終了した場合は 137 になる。
 		if r.code != 0 {
-			t.Errorf("コンテナの終了コードが 0 でない（%d なら Docker が強制終了した）\n%s", dockerKilledExitCode, r)
+			t.Errorf("コンテナの終了コードが %d で、0 でない（%d なら Docker が強制終了した）\n%s", r.code, dockerKilledExitCode, r)
 		}
 		if lineIndex(r.logs.stderr, "stubborn: SIGKILL") < 0 {
 			t.Errorf("init のログに stubborn: SIGKILL がない\n%s", r)
 		}
+		// 下限は、init が既定の待ち時間だけ待ってから SIGKILL を送ることを確かめる。
+		// 上限は docker stop の猶予である。猶予が過ぎると Docker が SIGKILL でコンテナを強制終了するので、
+		// 上限に達したなら、init の既定の待ち時間が Docker Engine の既定の猶予の中に収まっていない。
+		// 2 つの差の 2 秒は、init が SIGKILL を送ってからサービスを回収して終わり、docker stop が戻るまでの時間に充てる。
 		if r.elapsed < defaultStopTimeout || r.elapsed >= dockerStopGrace {
 			t.Errorf("docker stop の所要時間が %s 以上 %s 未満でない\n%s", defaultStopTimeout, dockerStopGrace, r)
 		}

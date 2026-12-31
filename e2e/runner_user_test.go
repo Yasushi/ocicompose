@@ -84,10 +84,10 @@ grep '^ocicompose:' /etc/passwd
 			"CapEff": noCaps, "NoNewPrivs": "1",
 			"stat": "4242 4343 700", "touch": "ok",
 		})
-		if want := "ocicompose:x:4242:4343:ocicompose runtime user:/run/ocicompose/home:/bin/sh"; !hasLine(r.stdout, want) {
+		if want := "ocicompose:x:4242:4343:ocicompose runtime user:" + runnerHome + ":/bin/sh"; !hasLine(r.stdout, want) {
 			t.Errorf("/etc/passwd に %q の行がない\n%s", want, r)
 		}
-		checkLog(t, r, "runner user: added /etc/passwd entry ocicompose for uid 4242 with home /run/ocicompose/home")
+		checkLog(t, r, "runner user: added /etc/passwd entry ocicompose for uid 4242 with home "+runnerHome)
 	})
 
 	t.Run("名前", func(t *testing.T) {
@@ -246,7 +246,7 @@ func TestRunnerUserHome(t *testing.T) {
 	t.Run("読み込み専用のホーム", func(t *testing.T) {
 		r := runContainer(t, image, withUser("4242:4343", "-v", t.TempDir()+":"+runnerHome+":ro"), "", "sh", "-c", userScript)
 		checkItems(t, r, map[string]string{"uid": "4242", "name": "ocicompose", "home": runnerHome})
-		checkLog(t, r, "runner user: cannot change the owner of files in /run/ocicompose/home to 4242:4343")
+		checkLog(t, r, "runner user: cannot change the owner of files in "+runnerHome+" to 4242:4343")
 	})
 
 	// uid 4242 のコンテナを docker commit し、別の uid で起動する。前回のホームディレクトリの中身も使える。
@@ -258,7 +258,7 @@ func TestRunnerUserHome(t *testing.T) {
 		}
 		committed := fmt.Sprintf("ocicompose-e2e/runner-user-committed:%s", nameSuffix)
 		t.Cleanup(func() {
-			if out, err := cleanupDocker("image", "rm", "-f", committed); err != nil {
+			if out, err := dockerOutput("image", "rm", "-f", committed); err != nil {
 				t.Logf("イメージ %s を消せなかった: %v\n%s", committed, err, out)
 			}
 		})
