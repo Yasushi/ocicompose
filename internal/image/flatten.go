@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"slices"
@@ -13,6 +14,8 @@ import (
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
+
+	"github.com/Yasushi/ocicompose/internal/rootfs"
 )
 
 // whiteout の名前の接頭辞である（OCI image-spec の「Whiteouts」）。
@@ -60,32 +63,36 @@ type layerInfo struct {
 
 // hides は、このレイヤーが、より下のレイヤーにある名前 n の項目を隠すかを返す。
 //
-// before が 0 以上なら、tar の中の順番が before より前の whiteout だけを見て、項目は見ない。
-// ハードリンクを作る時点で、そのハードリンクより前に適用された whiteout だけを数えるためである。
+// before が 0 以上なら、tar の中の順番が before より前の whiteout と項目だけを見る。
+// ハードリンクを作る時点で、そのハードリンクより前に適用された whiteout と項目だけを数えるためである。
 // before が負なら、すべての whiteout と項目を見る。
 //
 // 次のいずれかに当たれば隠す。
 //   - .wh.<名前> が、n か n の祖先を指す。
 //   - .wh..wh..opq が、n の祖先のディレクトリにある。
-//   - n の祖先と同じ名前の、ディレクトリではない項目がある（before が負のときだけ）。
-//     tar の展開では、ディレクトリではない項目が、同じ名前の既存のディレクトリを置き換えるためである。
+//   - n の祖先と同じ名前の、ディレクトリではない項目がある。
+//     tar の展開では、ディレクトリではない項目が、同じ名前の既存のディレクトリを中身ごと置き換えるためである。
+//     その後ろに同じ名前のディレクトリの項目があっても、置き換えで消えた下のレイヤーの項目は戻らない。
 func (li *layerInfo) hides(n string, before int) bool {
+	// counted は、tar の中の順番 index の whiteout か項目を、before の条件で数えるかを返す。
+	counted := func(index int) bool { return before < 0 || index < before }
 	// applies は、m の鍵 k の whiteout があり、before の条件で数える whiteout であるかを返す。
 	applies := func(m map[string]int, k string) bool {
 		index, ok := m[k]
-		return ok && (before < 0 || index < before)
+		return ok && counted(index)
+	}
+	// replaces は、名前 a の、before の条件で数えるディレクトリではない項目があるかを返す。
+	replaces := func(a string) bool {
+		return slices.ContainsFunc(li.byName[a], func(e *entry) bool {
+			return counted(e.index) && e.hdr.Typeflag != tar.TypeDir
+		})
 	}
 	if applies(li.whTree, n) {
 		return true
 	}
 	for a := path.Dir(n); ; a = path.Dir(a) {
-		if applies(li.whTree, a) || applies(li.whBelow, a) {
+		if applies(li.whTree, a) || applies(li.whBelow, a) || replaces(a) {
 			return true
-		}
-		if before < 0 {
-			if es := li.byName[a]; len(es) > 0 && es[len(es)-1].hdr.Typeflag != tar.TypeDir {
-				return true
-			}
 		}
 		if a == "." {
 			return false
@@ -397,31 +404,61 @@ func linkSource(infos []*layerInfo, e *entry) (*entry, error) {
 
 // linkTarget は、ハードリンクの項目 l を作る時点で、リンク先の名前にある項目を返す。
 //
+// リンク先の祖先にシンボリックリンクがあれば、その時点のファイルシステムで解決してから探す。
+// docker のレイヤーの適用は、リンク先のパスで link(2) を呼ぶので、カーネルが祖先のシンボリックリンクをたどるためである。
+// リンク先そのものがシンボリックリンクの場合はたどらない。link(2) も最後の要素はたどらない。
+//
+// どこにもなければ、tar の展開でハードリンクを作れないのでエラーにする。
+func linkTarget(infos []*layerInfo, l *entry) (*entry, error) {
+	// lookup は、rootfs.ResolveFunc に渡す探索関数である。l を作る時点で見えている項目で答える。
+	lookup := func(q string) (string, bool, error) {
+		e := entryAt(infos, l, strings.TrimPrefix(q, "/"))
+		switch {
+		case e == nil:
+			return "", false, fs.ErrNotExist
+		case e.hdr.Typeflag == tar.TypeSymlink:
+			return e.hdr.Linkname, true, nil
+		}
+		return "", false, nil
+	}
+	// 項目のない祖先は、tar の展開で暗黙に作られるディレクトリとして扱う。
+	dir, err := rootfs.ResolveFunc("/"+path.Dir(l.linkname), lookup, true)
+	if err != nil {
+		return nil, fmt.Errorf("hard link %q points to %q: resolve parent: %w", l.name, l.linkname, err)
+	}
+	t := strings.TrimPrefix(path.Join(dir, path.Base(l.linkname)), "/")
+	if e := entryAt(infos, l, t); e != nil {
+		return e, nil
+	}
+	return nil, fmt.Errorf("hard link %q points to %q, which does not exist when the link is created", l.name, l.linkname)
+}
+
+// entryAt は、ハードリンクの項目 l を作る時点で、名前 n にある項目を返す。なければ nil を返す。
+//
 // 次の順に探す。
 //  1. l と同じレイヤーで、l より前にある同じ名前の項目のうち、最後のもの。
 //  2. l より下のレイヤーで、その時点で見えている項目。
-//     l と同じレイヤーの、l より前にある whiteout と、途中のレイヤーの whiteout とディレクトリではない項目は、下のレイヤーの項目を隠す。
-//
-// どちらにもなければ、tar の展開でハードリンクを作れないのでエラーにする。
-func linkTarget(infos []*layerInfo, l *entry) (*entry, error) {
-	t := l.linkname
-	same := infos[l.layer].byName[t]
+//     l と同じレイヤーの、l より前にある whiteout とディレクトリではない項目と、
+//     途中のレイヤーの whiteout とディレクトリではない項目は、下のレイヤーの項目を隠す。
+func entryAt(infos []*layerInfo, l *entry, n string) *entry {
+	same := infos[l.layer].byName[n]
 	for i := len(same) - 1; i >= 0; i-- {
 		if same[i].index < l.index {
-			return same[i], nil
+			return same[i]
 		}
 	}
-	if !infos[l.layer].hides(t, l.index) {
-		for k := l.layer - 1; k >= 0; k-- {
-			if es := infos[k].byName[t]; len(es) > 0 {
-				return es[len(es)-1], nil
-			}
-			if infos[k].hides(t, -1) {
-				break
-			}
+	if infos[l.layer].hides(n, l.index) {
+		return nil
+	}
+	for k := l.layer - 1; k >= 0; k-- {
+		if es := infos[k].byName[n]; len(es) > 0 {
+			return es[len(es)-1]
+		}
+		if infos[k].hides(n, -1) {
+			return nil
 		}
 	}
-	return nil, fmt.Errorf("hard link %q points to %q, which does not exist when the link is created", l.name, t)
+	return nil
 }
 
 // cleanName は tar の項目の名前を正規化する。
