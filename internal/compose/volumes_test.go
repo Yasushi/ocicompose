@@ -381,7 +381,7 @@ func TestLoadBindSources(t *testing.T) {
 	writeFile(t, root, "up/x", "")
 	writeFile(t, root, "abs", "")
 	writeFile(t, home, "x", "")
-	writeFile(t, home, "foo/x", "")
+	writeFile(t, root, "proj/~foo/x", "")
 	if err := os.Symlink("rel", filepath.Join(root, "proj", "link")); err != nil {
 		t.Fatalf("シンボリックリンクを作れなかった: %v", err)
 	}
@@ -408,8 +408,8 @@ func TestLoadBindSources(t *testing.T) {
 		filepath.Join(root, "up"),
 		filepath.Join(root, "abs"),
 		filepath.Join(home, "x"),
-		// ~foo は、ホームディレクトリの下の foo になる（resolveHostPath のコメントを参照）。
-		filepath.Join(home, "foo", "x"),
+		// ~foo/x は、compose-go と同じく展開せず、compose ファイルのディレクトリを起点にした相対パスとして扱う。
+		filepath.Join(root, "proj", "~foo", "x"),
 		// シンボリックリンクは解決せずに残す。焼き込むときにリンクの先を読む。
 		filepath.Join(root, "proj", "link"),
 	}

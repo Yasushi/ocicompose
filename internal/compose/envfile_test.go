@@ -738,13 +738,13 @@ func TestLoadEnvFile(t *testing.T) {
 }
 
 // TestLoadEnvFileHome は、env_file のパスが ~ で始まる場合に、ホームディレクトリを起点に解決することを確かめる。
-// 解決の規則は bind のソースと同じ resolveHostPath であり、~/x は <ホーム>/x、~foo/x は <ホーム>/foo/x になる。
+// 解決の規則は bind のソースと同じ resolveHostPath であり、~/x は <ホーム>/x になり、~foo/x は compose ファイルのディレクトリの下の ~foo/x になる。
 // ホームディレクトリが分からなければ、宣言の位置を指すエラーにする。
 func TestLoadEnvFileHome(t *testing.T) {
 	root := t.TempDir()
 	home := filepath.Join(root, "home")
 	homeEnv := writeFile(t, home, "a.env", "A=1\n")
-	fooEnv := writeFile(t, home, "foo/b.env", "B=2\n")
+	fooEnv := writeFile(t, root, "proj/~foo/b.env", "B=2\n")
 	composePath := writeFile(t, root, "proj/compose.yml", "services:\n  s:\n    image: x\n    env_file:\n"+
 		"      - ~/a.env\n"+
 		"      - path: ~foo/b.env\n        required: true\n")

@@ -501,16 +501,16 @@ func isWindowsPath(s string) bool {
 // env_file のファイルのパスと、bind のソースに使う。
 //
 // パスは次の順に決める。
-//  1. ~ で始まれば、os.UserHomeDir() に残りをつなぐ（~/x は <ホーム>/x、~foo/x は <ホーム>/foo/x になる）。
+//  1. ~ だけか ~/ で始まれば、os.UserHomeDir() に残りをつなぐ（~/x は <ホーム>/x になる）。
+//     compose-go の paths.ExpandUser と同じく、~foo/x のようなパスは展開せず、2 で相対パスとして扱う（<base>/~foo/x になる）。
 //     ホームディレクトリが分からなければ、os.UserHomeDir のエラーを返す。
 //     compose-go の paths.ExpandUser はこの場合に警告して ~ のまま残すが、そのまま進めると compose ファイルのディレクトリの下の ~ というディレクトリを探すことになり、
 //     利用者の意図と異なるためである。
-//     なお、compose-go v2.17.0 の paths.ExpandUser は、~ だけのパスと ~/ で始まるパスだけを展開し、~foo/x はそのまま残す。
 //  2. 絶対パスでなければ、base とつなぐ。
 //
 // 絶対パスにはしない（filepath.Abs を呼ばない）。base が相対パスなら、結果も相対パスである。絶対パスにするかは呼び出し側が決める。
 func resolveHostPath(p, base string) (string, error) {
-	if strings.HasPrefix(p, "~") {
+	if p == "~" || strings.HasPrefix(p, "~/") {
 		home, err := os.UserHomeDir()
 		if err != nil {
 			return "", err
