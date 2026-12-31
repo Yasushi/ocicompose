@@ -282,7 +282,7 @@ func BakeLayer(flattened v1.Layer, prefix string, binds []Bake, workDir string) 
 		return nil, nil, nil
 	}
 	if err := validatePrefix(prefix); err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("bake: %w", err)
 	}
 	image, err := readImageNodes(flattened, prefix)
 	if err != nil {

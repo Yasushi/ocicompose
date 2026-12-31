@@ -497,29 +497,30 @@ func TestFlattenErrors(t *testing.T) {
 			prefix: "svc/db",
 			want:   "is not a directory",
 		},
+		// 接頭辞の検査は BakeLayer と共有しているので、メッセージの先頭の flatten: は Flatten が添える。
 		{
 			name:   "接頭辞が空",
 			layers: [][]item{{file("a", "a")}},
 			prefix: "",
-			want:   "empty prefix",
+			want:   "flatten: empty prefix",
 		},
 		{
 			name:   "接頭辞が絶対パス",
 			layers: [][]item{{file("a", "a")}},
 			prefix: "/svc/db",
-			want:   "is absolute",
+			want:   `flatten: prefix "/svc/db" is absolute`,
 		},
 		{
 			name:   "接頭辞が path.Clean で変わる",
 			layers: [][]item{{file("a", "a")}},
 			prefix: "svc//db/",
-			want:   "is not clean",
+			want:   `flatten: prefix "svc//db/" is not clean`,
 		},
 		{
 			name:   "接頭辞が上の階層を指す",
 			layers: [][]item{{file("a", "a")}},
 			prefix: "../svc",
-			want:   "outside the layer root",
+			want:   `flatten: prefix "../svc" points outside the layer root`,
 		},
 	}
 	for _, tc := range cases {

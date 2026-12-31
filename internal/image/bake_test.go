@@ -516,6 +516,22 @@ func TestBakeLayerReproducible(t *testing.T) {
 	}
 }
 
+// TestBakeLayerInvalidPrefix は、不正な接頭辞のエラーが、平坦化ではなく焼き込みの失敗として出ることを確かめる。
+// 接頭辞の検査は Flatten と共有しているので、メッセージの先頭は呼び出し側の BakeLayer が決める。
+func TestBakeLayerInvalidPrefix(t *testing.T) {
+	src := t.TempDir()
+	hostFile(t, filepath.Join(src, "a"), "a", 0o644)
+	workDir := t.TempDir()
+	_, _, err := BakeLayer(flattenedLayer(t, t.TempDir()), "/svc/s", []Bake{{Target: "/d", Source: scanSource(t, src)}}, workDir)
+	if want := `bake: prefix "/svc/s" is absolute`; err == nil || err.Error() != want {
+		t.Errorf("エラーが期待と異なる:\n got: %v\nwant: %s", err, want)
+	}
+	// 接頭辞の検査はファイルを作る前に行うので、作業ディレクトリには何も残らない。
+	if ents, err := os.ReadDir(workDir); err != nil || len(ents) != 0 {
+		t.Errorf("作業ディレクトリに %d 個の項目が残っている（%v）", len(ents), err)
+	}
+}
+
 // TestBakeLayerEmpty は、焼き込む bind がなければレイヤーを作らないことを確かめる。
 func TestBakeLayerEmpty(t *testing.T) {
 	workDir := t.TempDir()
