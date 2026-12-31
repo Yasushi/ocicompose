@@ -27,24 +27,15 @@ func ServiceEnvPath(name string) string {
 
 // WriteServiceEnv は、env を ServiceEnv の JSON として path に書く。
 //
-// ファイルは新しく作り、パーミッションを 0600 にする。値にパスワードを含みうるためである。
+// ファイルは writeNewFile で新しく作り、umask によらずパーミッションを 0600 にする。値にパスワードを含みうるためである。
 // path にファイルがすでにあればエラーにする。init は EnvDir を作り直してから書くので、ファイルがあるのは想定外の状態である。
 // 文字列に UTF-8 として不正なバイト列が含まれる場合もエラーにする。U+FFFD に置き換えて書くと、サービスと exec で値が一致しなくなるためである。
-func WriteServiceEnv(path string, env []string) (err error) {
+func WriteServiceEnv(path string, env []string) error {
 	b, err := json.Marshal(ServiceEnv{Env: env}, jsontext.WithIndent("  "))
 	if err != nil {
 		return fmt.Errorf("encode service env: %w", err)
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // G304: 書き出し先は呼び出し側が ServiceEnvPath で決める
-	if err != nil {
-		return fmt.Errorf("write service env: %w", err)
-	}
-	defer func() {
-		if cerr := f.Close(); cerr != nil && err == nil {
-			err = fmt.Errorf("write service env: %w", cerr)
-		}
-	}()
-	if _, err = f.Write(append(b, '\n')); err != nil {
+	if err = writeNewFile(path, append(b, '\n'), 0o600); err != nil {
 		return fmt.Errorf("write service env: %w", err)
 	}
 	return nil
