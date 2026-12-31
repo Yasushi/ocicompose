@@ -34,7 +34,7 @@ linters:
         - fieldalignment
   exclusions:
     presets:
-      # Close、Flush、fmt の Print 系、os.Remove などの戻り値のエラーを確かめないことへの errcheck の指摘を除外する。
+      # Close、Flush、fmt の Print 系、os.Remove などの戻り値のエラーを確かめていなくても、errcheck が指摘しないようにする。
       # これらのエラーは呼び出し側で扱いようがないことが多く、すべてを _ に代入すると本当に確かめるべき箇所が埋もれるためである。
       - std-error-handling
 

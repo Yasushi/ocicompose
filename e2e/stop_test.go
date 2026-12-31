@@ -12,7 +12,7 @@ import (
 
 const (
 	// dockerStopGrace は、docker stop -t で明示する猶予である。これを過ぎると Docker がコンテナに SIGKILL を送る。
-	// init の既定の待ち時間（8 秒）が Docker Engine の既定の猶予（10 秒）の中に収まることを確かめるので、その値に合わせる。
+	// Docker Engine の既定の猶予（10 秒）に合わせる。init の既定の待ち時間（8 秒）がその中に収まることを確かめるためである。
 	// -t を省かずに明示するのは、Docker Desktop が既定の猶予を 10 秒より短く設定することがあり、省くとこれを確かめられないためである。
 	dockerStopGrace = 10 * time.Second
 	// defaultStopTimeout は、init が SIGKILL に切り替えるまでの既定の待ち時間（OCICOMPOSE_STOP_TIMEOUT の既定値）である。
@@ -61,7 +61,7 @@ func startReady(t *testing.T, image string, runArgs []string, testCommand ...str
 	return container
 }
 
-// startAndStop は、統合イメージを startReady で起動し、準備完了を待ってから、猶予を dockerStopGrace にした docker stop で止める。
+// startAndStop は統合イメージを startReady で起動し、準備完了を待ってから docker stop で止める。猶予は dockerStopGrace にする。
 // コンテナは、テストの終了時に docker rm -f で消す。
 func startAndStop(t *testing.T, image string, runArgs []string, testCommand ...string) stopResult {
 	t.Helper()

@@ -235,7 +235,7 @@ func TestDiscardEnvListName(t *testing.T) {
 }
 
 // TestDiscardEnvNoInterpolateWarnings は、展開しないときに、environment の値の記法だけを警告しないことを確かめる。
-// 捨てる値とアンカーで共有した command は、値を捨てない項目なので、変数の記法を警告する。
+// 捨てる値とアンカーで共有した command は値を捨てない項目なので、変数の記法を警告する。
 func TestDiscardEnvNoInterpolateWarnings(t *testing.T) {
 	p, err := parseDiscard(`services:
   s:

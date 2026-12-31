@@ -508,7 +508,7 @@ func (f *bakeFS) write(w io.Writer, prefix string) error {
 
 // writeBakedNode は、焼き込む項目 n を name の名前で tw に書く。
 // 属性と中身はホストから読み直す。走査のあとに種類が変わった場合、消えた場合、ファイルが書く途中で短くなった場合は、ソースが変わったとしてエラーにする。
-// 検出するのはこれらだけであり、ファイルが伸びた場合と、大きさを変えずに中身が変わった場合は検出しない（writeBakedFile を参照）。
+// 検出するのはこれらだけであり、ファイルが伸びた場合と大きさを変えずに中身が変わった場合は検出しない（writeBakedFile を参照）。
 func writeBakedNode(tw *tar.Writer, name string, n *fsNode) error {
 	hdr := &tar.Header{Name: name, ModTime: bakeEpoch, Format: tar.FormatPAX}
 	changed := func(format string, args ...any) error {
@@ -552,7 +552,7 @@ func writeBakedNode(tw *tar.Writer, name string, n *fsNode) error {
 // ファイルを開いてから Stat して通常のファイルであることを確かめ、その大きさで書く。開く前にも種類を確かめ、名前付きパイプなどを開いて止まるのを避ける。
 // ファイルを開けない場合と、中身を読めない場合は、read bind source file のエラーにする。
 // Stat の大きさを読み切る前に EOF になった（書く途中で短くなった）場合は、ソースが変わったエラーにする。
-// Stat のあとで伸びた場合は、先頭の Stat の大きさだけを書き、エラーにしない。tar のヘッダーに書いた大きさと中身を一致させるためである。
+// Stat のあとで伸びた場合は、ファイルの先頭から Stat の大きさだけを書き、エラーにしない。tar のヘッダーに書いた大きさと中身を一致させるためである。
 func writeBakedFile(tw *tar.Writer, hdr *tar.Header, n *fsNode, changed func(string, ...any) error) error {
 	stat := os.Lstat
 	if n.follow {

@@ -204,7 +204,7 @@ func TestInterpolateLogrus(t *testing.T) {
 	if got := l.ReplaceHooks(hooks); len(got) != 0 {
 		t.Errorf("logrus の標準ロガーのフックが元に戻っていない: %v", got)
 	}
-	// 展開の外で書いた警告は、出力先に書かれる（水準を警告に戻してから確かめる）。
+	// 展開の外で書いた警告は出力先に書かれる（水準を警告に戻してから確かめる）。
 	l.SetLevel(logrus.WarnLevel)
 	logrus.Warn("after")
 	if !strings.Contains(buf.String(), "after") {
@@ -667,7 +667,7 @@ func TestLoadInterpolateProjectEnvErrors(t *testing.T) {
 	})
 }
 
-// TestLoadInterpolateEnvFileCompat は、env_file の値の展開が、0012 で確かめた docker compose v5.7.1 の出力と一致することを確かめる。
+// TestLoadInterpolateEnvFileCompat は、env_file の値の展開が 0012 で確かめた docker compose v5.7.1 の出力と一致することを確かめる。
 // 0012 の「確かめに使ったファイル」と同じファイルを置き、同じ環境変数で Load する。
 func TestLoadInterpolateEnvFileCompat(t *testing.T) {
 	// value は、変数 name の期待する値である。nil は値なし（起動時に値を取る変数）を表す。

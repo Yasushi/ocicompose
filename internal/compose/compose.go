@@ -2,7 +2,7 @@
 //
 // 取り出すのは、compose ファイルに書かれた値と、env_file に書いたファイルの中身だけである。
 // Parse は compose ファイルの中身だけを解析し、Load は compose ファイルを読んで Parse に渡したうえで、ほかのファイル（env_file、.env、--env-file、bind のソース）を扱う。
-// 両者の分担の詳細は、Load と Parse のコメントに書く。
+// 両者の分担の詳細は Load と Parse のコメントに書く。
 // bind のソースの中身の走査と焼き込みは internal/image が行う。
 // イメージの設定（ENTRYPOINT、CMD、ENV、WORKDIR、USER、HEALTHCHECK）との合成と、ヘルスチェックの既定値の適用は、
 // イメージを取得したあとでしかできないので、build（cmd/ocicompose）が行う。
@@ -109,7 +109,7 @@ type EnvVar struct {
 	// Value は変数の値である。
 	// nil は、値を書かなかった変数（リストの - NAME、マップの NAME:）を表す。値の空文字列（- NAME=、NAME: ""）とは区別する。
 	// 値を書かなかった変数は、統合イメージを起動したときのコンテナの環境変数から値を取る。起動時に定義されていなければ、イメージの ENV の値を残す。
-	// この値なしの変数は、--interpolate の有無によらず展開しない。env_file の値なしの変数（EnvFileVar.Value が nil）も同じ扱いである
+	// この値なしの変数は --interpolate の有無によらず展開しない。env_file の値なしの変数（EnvFileVar.Value が nil）も同じ扱いである
 	// （docs/design.md の「起動時の環境変数」）。
 	Value *string
 }
@@ -927,7 +927,7 @@ var decimalPattern = regexp.MustCompile(`^(0|[1-9][0-9]*)$`)
 // 負の値、整数でない値（3.5、three、引用符で囲んだ "3"）、リストやマップ、int に収まらない値もエラーにする。
 //
 // 展開した値（展開する前に $ を含んでいた文字列）だけは、compose-go の loader と同じく strconv.Atoi で整数に変換する。
-// !!int だけを受け付ける理由（010 のような表記の解釈が YAML のライブラリで異なること。decimalPattern のコメントを参照）は、展開した文字列には当てはまらないためである。
+// 展開した文字列には、!!int だけを受け付ける理由（010 のような表記の解釈が YAML のライブラリで異なること。decimalPattern のコメントを参照）が当てはまらないためである。
 // 変換できない値はエラーにし、負の値は展開しない場合と同じくエラーにする。
 func (d *decoder) retries(n *yaml.Node, p string) (int, error) {
 	if isNull(n) {

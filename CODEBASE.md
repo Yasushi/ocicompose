@@ -256,7 +256,7 @@ Go のファイルと Makefile はタブでインデントし、それ以外は�
 | `.github/dependabot.yml` | Dependabot の設定 |
 | `issues/` | issue の Markdown ファイル。運用は issues-workflow-pr スキルに従う |
 
-`internal/version` は、ホスト用 CLI とイメージ内用バイナリが同じバージョン文字列を表示するためのパッケージである。
+`internal/version` はホスト用 CLI とイメージ内用バイナリが同じバージョン文字列を表示するためのパッケージである。
 
 各 `main` パッケージは、処理の本体を `run(args []string, stdout, stderr io.Writer) int` に置き、`main` は `os.Exit(run(...))` だけを行う。
 テストから引数と出力先を渡して `run` を呼び、終了コードと出力を確かめるためである。

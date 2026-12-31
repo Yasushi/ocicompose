@@ -228,7 +228,7 @@ func (d *Duration) UnmarshalJSON(b []byte) error {
 //   - s が nil である
 //   - s.SchemaVersion と SchemaVersion が不一致である（ErrUnsupportedSchemaVersion を包む）。
 //     版を設定し忘れたイメージを作らないためである
-//   - 値が、Marshal と Decode で共通の値の検査（check を参照）に通らない
+//   - 値が Marshal と Decode で共通の値の検査（check を参照）に通らない
 func Marshal(s *Spec) ([]byte, error) {
 	if s == nil {
 		return nil, errors.New("spec must not be nil")
@@ -254,9 +254,9 @@ func Marshal(s *Spec) ([]byte, error) {
 //     大文字と小文字だけが違うキー（"SchemaVersion" など）は schemaVersion として扱わないので、版がない場合にあたる
 //   - 未知のキーがある。大文字と小文字だけが違うキー（"WorkDir" など）も未知のキーとして扱う
 //   - 同じオブジェクトの中に同じキーが重複している
-//   - 値の型が違う（時間が文字列でない、ヘルスチェックの retries が整数でない、など）か、時間の文字列が解析できない
+//   - 値の型が違う（時間が文字列でない、ヘルスチェックの retries が整数でないなど）か、時間の文字列が解析できない
 //   - JSON の値のあとに、空白以外のデータが続く
-//   - 値が、Marshal と Decode で共通の値の検査（check を参照）に通らない
+//   - 値が Marshal と Decode で共通の値の検査（check を参照）に通らない
 //
 // サービス名の重複など、複数の値を突き合わせる中身の意味の検査はしない。書き出す側の compose の解析で検査するためである。
 func Decode(r io.Reader) (*Spec, error) {
@@ -293,7 +293,7 @@ func Decode(r io.Reader) (*Spec, error) {
 // check は、Marshal と Decode で共通の、サービスごとの値の検査を行う。
 // メッセージにはサービス名を含め、どのサービスの設定かを特定できるようにする。
 //
-// Marshal と Decode は同じ値をエラーにする。Marshal が、Decode の読めない services.json を書き出さないようにするためである。
+// Marshal と Decode は同じ値をエラーにする。Marshal が Decode の読めない services.json を書き出さないようにするためである。
 // 共通の値の検査は次のとおりであり、括弧の中はその検査を行う場所である。
 //   - ヘルスチェックの Retries が負でないこと（check）。負の Retries は、0（上限なし）とも正の回数とも解釈できないためである。
 //   - RuntimeEnv の名前が空でなく、= を含まず、同じサービスの中で重複しないこと（check）。

@@ -38,8 +38,8 @@ import (
 const (
 	// ExitOK は、テストコマンドを指定せずに SIGTERM か SIGINT で停止したことを示す。
 	ExitOK = 0
-	// ExitFailure は、ExitUsage になる誤り以外で init が失敗したことを示す。
-	// たとえば、services.json の読み込みや起動の準備の失敗、サービスのプロセスが終わったことや unhealthy になったこと、
+	// ExitFailure は ExitUsage になる誤り以外で init が失敗したことを示す。
+	// たとえば services.json の読み込みや起動の準備の失敗、サービスのプロセスが終わったことや unhealthy になったこと、
 	// 準備完了の待ち時間を過ぎたこと、Linux 以外で実行したことである。
 	ExitFailure = 1
 	// ExitUsage は、OCICOMPOSE_READY_TIMEOUT か OCICOMPOSE_STOP_TIMEOUT が解析できないか 0 以下であることと、

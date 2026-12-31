@@ -86,7 +86,7 @@ func writeSection(b *strings.Builder, title string, items []infoItem) {
 	b.WriteString("\n")
 }
 
-// writeDockerVersion は、docker version の標準出力を載せる節を書く。
+// writeDockerVersion は docker version の標準出力を載せる節を書く。
 // 標準出力は、hideDirs が隠す値と、runInfo が出力全体にかける hideHome が置き換えるホームディレクトリのほかは変えない。
 //
 // デーモンに接続できない場合も、docker version は Client の節を標準出力に書く。

@@ -14,7 +14,7 @@ import (
 	"github.com/Yasushi/ocicompose/internal/spec"
 )
 
-// このファイルは、テストコマンドのユーザーの決定、/etc/passwd へのエントリーの追加、前回の実行で作ったファイルの削除、
+// このファイルはテストコマンドのユーザーの決定、/etc/passwd へのエントリーの追加、前回の実行で作ったファイルの削除、
 // ホームディレクトリの所有者の変更と、そのための /proc/self/mountinfo の解析を行う（docs/design.md の「実行時にユーザーを変える」）。
 // / を対象にした呼び出しと、ホームディレクトリの作成は supervisor_linux.go に置く。
 

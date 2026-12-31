@@ -1,8 +1,8 @@
 # ocicompose 設計書
 
-この文書は、ocicompose の挙動とその理由、内部の構造を、実装者に向けて定める。
+この文書は、ocicompose の挙動とその理由、内部の構造を実装者に向けて定める。
 サービスを chroot と mount で 1 つのコンテナに同居させる方式は、リポジトリに含めていない試作で検証したものである。
-利用者向けの手順と制約は、[compose.md](compose.md)、[runner.md](runner.md)、[run.md](run.md) にある。
+利用者向けの手順と制約は [compose.md](compose.md)、[runner.md](runner.md)、[run.md](run.md) にある。
 
 ## 目的と位置づけ
 
@@ -24,7 +24,7 @@ ocicompose は、compose.yml に書いた複数の OCI イメージを 1 つの�
 
 ## 決定事項
 
-次の表は、ocicompose の主な方針をまとめたものである。
+次の表は ocicompose の主な方針をまとめたものである。
 「由来」の列は、利用者と相談して決めた項目か、設計者の判断で決めた項目かを示す。
 設計者の判断で決めた項目は、異論があれば変更する。
 
@@ -95,8 +95,8 @@ ocicompose version
 - `--strict`：未対応の compose 項目をエラーにする。
 
 イメージ内用バイナリを外部から渡すオプションは設けない。
-ホスト用 CLI に埋め込んでいるので、外部から渡す必要がないからである。
-開発者が手元でビルドしたイメージ内用バイナリを試すために、開発者向けの環境変数 `OCICOMPOSE_INIT_BINARY` だけを設ける。
+ホスト用 CLI に埋め込んでいるので不要だからである。
+手元でビルドしたイメージ内用バイナリを試すために、開発者向けの環境変数 `OCICOMPOSE_INIT_BINARY` だけを設ける。
 値が空でなければ、埋め込んだバイナリの代わりにそのファイルを使う。
 
 `info` は、不具合の報告にそのまま貼れるように、次の情報を Markdown で標準出力に書く。
@@ -136,12 +136,12 @@ docker exec <コンテナ> /oc run -- <cmd>
 ```
 
 各サブコマンドの動作は次のとおりである。
-利用者向けの使い方は、[run.md](run.md) の「テストコマンドの実行と終了コード」と「常駐させて使う方法」にある。
+利用者向けの使い方は [run.md](run.md) の「テストコマンドの実行と終了コード」と「常駐させて使う方法」にある。
 
-- `init`：PID 1 として、「サービスの起動」で述べる手順でサービスを起動し、準備完了になったら `--` のあとのコマンドをテストコマンドとして `run` 経由で実行する。コマンドがなければ、停止のシグナルを受け取るまでサービスを動かし続ける。
+- `init`：PID 1 として動き、「サービスの起動」で述べる手順でサービスを起動する。準備完了になったら、`--` のあとのコマンドをテストコマンドとして `run` 経由で実行する。コマンドがなければ、停止のシグナルを受け取るまでサービスを動かし続ける。
 - `wait`：準備完了（`/run/ocicompose/ready` の作成）まで待つ。`--timeout`（既定 3 分）を過ぎたら終了コード 1 で終わる。
 - `run`：準備完了まで待ってから、ケーパビリティを落とし、`/run/ocicompose/runner.json` のユーザーに切り替えて、runner の rootfs でコマンドを実行する。`--no-wait` を付けると準備完了を待たない。
-- `exec`：サービスの rootfs に chroot し、そのサービスの環境変数で、root のままケーパビリティを保ってコマンドを実行する。
+- `exec`：サービスの rootfs に chroot し、そのサービスの環境変数で root のままケーパビリティを保ってコマンドを実行する。
 
 `exec` はデバッグ用の機能であり、テストコマンドに使わせないことは docs/run.md に書いてある。
 
@@ -170,7 +170,7 @@ docker exec <コンテナ> /oc run -- <cmd>
 - `env_file`：文字列、文字列のリスト、`path`、`required`、`format` を持つマップのリストを受け付ける。`required: false` のファイルが存在しなければ読み飛ばす。`format` は省略（`.env` の書式）と `raw` だけを受け付ける。ファイルの書式は、compose-spec の仕様書の「Env_file format」と docker compose の挙動に合わせる（引用符、エスケープ、行末のコメント、行頭の `export ` などを含む）。`raw` は `docker run --env-file` と同じく、`=` の後ろを行末までそのまま値にする。同じ名前の変数は、あとに読んだものが優先し、値は `environment` で上書きできる。`environment` に値なしで書いた変数も、`env_file` の値を上書きする。
 - `healthcheck.retries`：`start_period` を過ぎてから連続で失敗した回数がこの値に達したら、そのサービスを unhealthy とみなし、init は準備完了を待たずに終了コード 1 で終わる。値は 0 以上の 10 進数の整数で書く。0 は省略と同じ扱いである。省略した場合は、`interval` などの時間と同じく、イメージの `HEALTHCHECK` の `Retries` を使う。Docker Engine と同じ扱いである。これにより、イメージの作者が `interval` や `start_period` と合わせて決めた回数を、そのまま使える。
 
-`environment` に値なしで書いた変数の意味は、「起動時の環境変数」の節で述べるとおりに定める。
+`environment` に値なしで書いた変数の意味は「起動時の環境変数」の節で定める。
 
 compose にもイメージの `HEALTHCHECK` にも `retries` がない場合の扱いは、Docker と異なる。
 Docker はこの場合の回数を 3 とするが、ocicompose は回数の上限を設けず、準備完了を待つ時間（既定 180 秒）まで試し続ける。
@@ -200,7 +200,7 @@ ocicompose はサービスが終了することを異常として扱うため、
 たとえば `ports` に対しては、「統合イメージは各イメージの EXPOSE を引き継ぐので、`docker run -P` または `-p` で公開する」と案内する。
 
 警告して無視する方式を選んだ理由は、docker compose で使っている compose.yml をそのまま流用できるようにするためである。
-エラーにせずに無視する一方で警告を出すのは、黙って無視すると、利用者が書いた設定が効いていないことに気付けないからである。
+無視するだけでなく警告を出すのは、黙って無視すると、書いた設定が効いていないことに利用者が気付けないからである。
 
 ### 変数展開
 
@@ -446,7 +446,7 @@ docker CLI が見つからないときに `missing` で続けるのは、`-o` �
 ビルドのログには、runner イメージと各サービスのイメージについて、取得元（ローカルの Docker、レジストリ、`docker save` 形式の tar ファイル）を 1 行ずつ出す。
 
 レジストリの認証には、go-containerregistry の既定の keychain（`~/.docker/config.json` と credential helper）を使う。
-Docker Hub への接続先は、`index.docker.io` から `registry-1.docker.io` に書き換えて揃える（`internal/image` の `hubTransport`）。
+Docker Hub への接続先は `index.docker.io` から `registry-1.docker.io` に書き換えて揃える（`internal/image` の `hubTransport`）。
 docker CLI と同じ接続先を使えば、docker 向けに書いた送信先の許可リストがそのまま通るからである。
 
 ## 統合イメージの構造
@@ -480,7 +480,7 @@ docker CLI と同じ接続先を使えば、docker 向けに書いた送信先�
 
 ### サービスの起動
 
-init は、次の手順でサービスを起動する。
+init は次の手順でサービスを起動する。
 
 1. `services.json` を読む。
 2. コンテナの `/etc/hosts` と、各サービスの rootfs の `/etc/hosts` に、全サービス名を `127.0.0.1` として書き込む。各サービスの rootfs の `/etc/resolv.conf` には、コンテナのものを複製する。
@@ -782,7 +782,8 @@ init は起動のたびに、目印のある行を除いてからユーザーを
 ### サンプル
 
 [examples/runner-debian](../examples/runner-debian/README.md) に、`debian:13-slim` をベースにした runner イメージのサンプルの Dockerfile と README を置いている。
-このサンプルは、[examples/mysql-redis](../examples/mysql-redis/README.md) の結合テストの例（公式の mysql と redis に接続するスクリプト）を動かすための最小構成であり、mysql と redis のクライアントを入れ、uid 1000 の一般ユーザーをテストコマンドのユーザーにする。
+このサンプルは、[examples/mysql-redis](../examples/mysql-redis/README.md) の結合テストの例（公式の mysql と redis に接続するスクリプト）を動かすための最小構成である。
+mysql と redis のクライアントを入れ、uid 1000 の一般ユーザーをテストコマンドのユーザーにする。
 Java や Node.js のテストに使う場合の拡張方法と、Debian の mysql のクライアント（MariaDB のクライアント）で MySQL 8.4 に接続するときの注意は、サンプルの README にある。
 
 ## 権限と安全性
@@ -810,7 +811,7 @@ Podman は `CAP_MKNOD` を既定で付けないので、代替モードで `/dev
 コンテナの起動設定から `CAP_SYS_ADMIN` を外せば制限できるが、そうすると公式イメージが動かない。
 そのため、`docker exec` を使える者は、`run` を通さずに特権のままコマンドを実行できる。
 
-docs/run.md と SECURITY.md では、この機能を「テストコマンドがサービスに意図せず干渉するのを防ぐための補助機能」と説明し、悪意のあるコードを閉じ込める用途には使えないと書いてある。
+docs/run.md と SECURITY.md は、この機能を「テストコマンドがサービスに意図せず干渉するのを防ぐための補助機能」と説明し、悪意のあるコードを閉じ込める用途には使えないと書いている。
 権限を落とす処理が仕様どおりに働かない不具合は、脆弱性ではなく通常の不具合として受け付ける。
 
 ## 動作環境
@@ -928,7 +929,7 @@ packslip への対応は、GitHub Releases での配布ができてから追加�
 └── CLAUDE.md             コーディングエージェント向けの規約（AGENTS.md と同じ）
 ```
 
-次のファイルは、まだない。
+次のファイルはまだない。
 予定の内容は issue にある。
 
 | ファイル | 内容 | issue |
@@ -961,8 +962,8 @@ Dependabot の PR でも CI は自動で動かないので、PR ごとに手動�
 | 結合テスト | 統合イメージの組み立て結果（レイヤーの中身、設定、ラベル、焼き込みのレイヤーの opaque whiteout と所有者）、runner イメージの検査のエラーと警告 | macOS と Linux。Docker なしで、`docker-archive:` の入力を使う |
 | E2E テスト | 公式の mysql と redis を使った起動、`--bake-binds` で焼き込んだ初期化スクリプト（`/docker-entrypoint-initdb.d`）の実行、`docker run -e` で渡した値なしの変数の受け渡し（サービス、ヘルスチェック、`exec`）、`--no-bake-env` で焼き込まなかった変数の受け渡し、テストコマンドの終了コード、権限を落とす処理の確認、代替モード、停止処理、`healthcheck.retries` による unhealthy での終了、`--pull` の値ごとのイメージの取得元、古い API のデーモンからのイメージの取得、`OCICOMPOSE_USER` によるユーザーの上書き、`/oc` からの呼び出し、`info` の出力 | GitHub Actions の Ubuntu ランナー（amd64、arm64）。Docker Engine を使う。手元では Docker で `make e2e` を実行する |
 
-E2E テストでは、`e2e/testdata/check.sh` で、権限を落としたテストコマンドの uid、CapEff、CapBnd、NoNewPrivs、mount の可否、ほかのサービスのファイルへの書き込みの可否、ほかのサービスへのシグナルの可否を確かめる。
-mknod による代替モードは、`/proc` を使わない busybox のサービスで確かめる。
+E2E テストでは `e2e/testdata/check.sh` で、権限を落としたテストコマンドの uid、CapEff、CapBnd、NoNewPrivs、mount の可否、ほかのサービスのファイルへの書き込みの可否、ほかのサービスへのシグナルの可否を確かめる。
+mknod による代替モードは `/proc` を使わない busybox のサービスで確かめる。
 macOS のホストでの E2E テストは CI に含めず、リリース前に手動で確かめる。
 GitHub Actions の Apple Silicon の macOS ランナーは入れ子の仮想化に対応しておらず、Docker を動かせないからである。
 macOS 上で確かめる対象は `build` の動作（イメージの取得、平坦化、`--load`）であり、コンテナ内の動作は Linux の E2E テストと変わらない。

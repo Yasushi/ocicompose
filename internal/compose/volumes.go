@@ -410,7 +410,7 @@ func (d *decoder) classifyVolume(v *volumeElem) (*Bind, error) {
 // 分けられなければ、理由を reason に入れて返す。
 //
 // 規則は compose-go v2.17.0 の format.ParseVolume と同じである。
-// ocicompose が使う compose-go の template パッケージと異なり、format パッケージは types パッケージを通じて、
+// ocicompose が使う compose-go の template パッケージと異なり、format パッケージは types パッケージを通じて
 // go.mod にない多くのモジュール（distribution/reference、go-connections、mapstructure など）に依存するので、同じ規則をここに実装する。
 //   - 長さ（バイト数）が 1 か 2 の値は、そのまま匿名ボリュームのターゲットにする。
 //   - : で区切る。ただし、${...} の中の : と、1 文字の英字（unicode.IsLetter）だけの区間に続く :（Windows のドライブ文字）では区切らない。

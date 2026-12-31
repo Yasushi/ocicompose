@@ -9,8 +9,8 @@ import (
 	"testing"
 )
 
-// TestSplitVolume は、短い書式の volumes の値を、compose-go v2.17.0 の format.ParseVolume と同じ規則で分けることを確かめる。
-// 期待値は、compose-go の format.ParseVolume の実装と、docker compose v5.8.1 の docker compose config が同じ値を分けた結果に合わせている。
+// TestSplitVolume は、短い書式の volumes の値を compose-go v2.17.0 の format.ParseVolume と同じ規則で分けることを確かめる。
+// 期待値は compose-go の format.ParseVolume の実装と、docker compose v5.8.1 の docker compose config が同じ値を分けた結果に合わせている。
 // format.ParseVolume と異なる規則（閉じていない ${ のエラー、すべての指定を返すこと）は splitVolume のコメントのとおりである。
 func TestSplitVolume(t *testing.T) {
 	tests := []struct {
@@ -292,7 +292,7 @@ func TestParseBinds(t *testing.T) {
 	})
 }
 
-// TestParseVolumesInterpolate は、docker compose と同じく、volumes の値を展開してから bind かどうかを分類することを確かめる。
+// TestParseVolumesInterpolate は、docker compose と同じく volumes の値を展開してから bind かどうかを分類することを確かめる。
 func TestParseVolumesInterpolate(t *testing.T) {
 	yaml := "services:\n  a:\n    image: x\n    volumes:\n      - ${APP_DIR}/initdb:/docker-entrypoint-initdb.d\n" +
 		"      - type: bind\n        source: ${APP_DIR}/my.cnf\n        target: ${CNF:-/etc/my.cnf}\n"

@@ -64,7 +64,7 @@ mise exec -- make build
    docker build --load -t ocicompose-e2e/runner-debian:latest examples/runner-debian
    ```
 
-   タグは、E2E テストと共有している `examples/mysql-redis/compose.yml` の指定に合わせている。
+   タグは E2E テストと共有している `examples/mysql-redis/compose.yml` の指定に合わせている。
 
 2. 統合イメージを作って手元の Docker に読み込む。
 
@@ -110,7 +110,7 @@ mysql と redis の準備が完了すると `it.sh` が動き、`IT OK` を出�
 ## コンテナの停止
 
 コンテナを止めるときは `docker stop -t 10` のように猶予を明示する。
-理由と、停止の順序と待ち時間の変え方は [docs/run.md](docs/run.md#停止) にある。
+その理由、停止の順序、待ち時間の変え方は [docs/run.md](docs/run.md#停止) にある。
 
 ## 文書
 
