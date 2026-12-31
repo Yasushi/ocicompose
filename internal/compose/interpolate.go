@@ -156,6 +156,24 @@ func substituteReason(err error) string {
 	return "cannot interpolate: " + err.Error()
 }
 
+// substituteAt は、ファイル file の行 line に書いた値 value を、substitute で lookup を使って展開する。
+// path はキーの位置であり、どのキーにも属さない値（.env と --env-file のファイルの変数）では空である。
+// 2 つ目の戻り値は、未定義だったので空文字列にした変数の警告である。
+//
+// 行だけを特定できるファイル（.env、--env-file、env_file のファイル）の値の展開に使う。
+// 展開のエラーと未定義の変数の警告は、File を file、Line を line、Column を 0、Path を path とする。
+func substituteAt(value string, lookup func(string) (string, bool), file string, line int, path string) (string, []Warning, error) {
+	v, unset, err := substitute(value, lookup)
+	if err != nil {
+		return "", nil, &Error{File: file, Line: line, Path: path, Reason: substituteReason(err), Err: err}
+	}
+	var warnings []Warning
+	for _, name := range unset {
+		warnings = append(warnings, Warning{File: file, Line: line, Path: path, Reason: fmt.Sprintf(unsetWarning, name)})
+	}
+	return v, warnings, nil
+}
+
 // firstSyntax は、値 s の中で最初に見つかった変数の記法（$VAR、${...}、$$）を返す。見つからなければ空文字列を返す。
 //
 // 記法の判定には、展開と同じ規則で見つけるために template.DefaultPattern を使う。
@@ -449,13 +467,11 @@ func loadProjectEnv(composePath string, opts LoadOptions) (*projectEnv, []Warnin
 			}
 			v := *en.value
 			if en.expand {
-				var unset []string
-				if v, unset, err = substitute(v, e.lookup); err != nil {
-					return nil, nil, &Error{File: f, Line: en.line, Reason: substituteReason(err), Err: err}
+				var ws []Warning
+				if v, ws, err = substituteAt(v, e.lookup, f, en.line, ""); err != nil {
+					return nil, nil, err
 				}
-				for _, name := range unset {
-					warnings = append(warnings, Warning{File: f, Line: en.line, Reason: fmt.Sprintf(unsetWarning, name)})
-				}
+				warnings = append(warnings, ws...)
 			}
 			e.files[en.name] = v
 		}

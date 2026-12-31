@@ -693,12 +693,8 @@ func (d *decoder) dependencyEntry(n *yaml.Node, p string) (dependency, error) {
 			}
 		case "required":
 			// 書かなかった場合と null は、compose の仕様の既定値の true と同じに扱う。
-			// interpolatedBool は null を false として返すので、null は先に除く。
 			// 展開した値は、compose-go と同じく文字列から真偽値に変換する（interpolatedBool のコメントを参照）。
-			if isNull(e.value) {
-				continue
-			}
-			required, err := d.interpolatedBool(e.value, kp)
+			required, err := d.trueByDefault(e.value, kp, d.interpolatedBool)
 			if err != nil {
 				return dep, err
 			}
