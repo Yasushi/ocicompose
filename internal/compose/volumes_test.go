@@ -369,7 +369,7 @@ func TestLoadBindSources(t *testing.T) {
 		filepath.Join(root, "up"),
 		filepath.Join(root, "abs"),
 		filepath.Join(home, "x"),
-		// ~foo は、compose-go の paths.ExpandUser と同じく、ホームディレクトリの下の foo になる。
+		// ~foo は、ホームディレクトリの下の foo になる（resolveHostPath のコメントを参照）。
 		filepath.Join(home, "foo", "x"),
 		// シンボリックリンクは解決せずに残す。焼き込むときにリンクの先を読む。
 		filepath.Join(root, "proj", "link"),
