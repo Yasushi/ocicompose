@@ -326,6 +326,74 @@ func TestFlattenReplacedDirectoryHidesLowerEntries(t *testing.T) {
 	assertNames(t, items, []string{"svc/", "svc/db/", "svc/db/d/"})
 }
 
+// TestFlattenReplacedDirectoryInSameLayer は、1 つのレイヤーの中でディレクトリをファイルで置き換え、
+// 同じレイヤーの後ろで同じ名前のディレクトリに戻した場合に、下のレイヤーのディレクトリの下の項目が残らないことを確かめる。
+// tar の展開では、ファイルの項目が下のレイヤーのディレクトリを中身ごと消し、そのあとのディレクトリの項目は空のディレクトリを作る。
+func TestFlattenReplacedDirectoryInSameLayer(t *testing.T) {
+	items := flatten(t, makeImage(t, linuxAmd64,
+		makeLayer(t, dir("d/"), file("d/x", "x")),
+		makeLayer(t, file("d", "file"), dir("d/")),
+	))
+	assertNames(t, items, []string{"svc/", "svc/db/", "svc/db/d/"})
+}
+
+// TestFlattenHardlinkThroughSymlinkAncestor は、ハードリンクのリンク先の祖先にシンボリックリンクがある場合に、
+// ハードリンクを作る時点のファイルシステムでそのシンボリックリンクを解決してリンク先を決めることを確かめる。
+// docker のレイヤーの適用は、リンク先のパスで link(2) を呼ぶので、カーネルが祖先のシンボリックリンクをたどる。
+func TestFlattenHardlinkThroughSymlinkAncestor(t *testing.T) {
+	cases := []struct {
+		name string
+		// layers は土台から順に重ねるレイヤーの項目である。
+		layers [][]item
+		// wantTarget は、x が指すべきハードリンクのリンク先（接頭辞を含む）である。
+		wantTarget string
+	}{
+		{
+			// 同じレイヤーの、ハードリンクより前のシンボリックリンクが、下のレイヤーのディレクトリ lib を置き換える。
+			// lib/foo の古い中身ではなく、シンボリックリンクの先の other/foo を指す。
+			name: "同じレイヤーの前にあるシンボリックリンク",
+			layers: [][]item{
+				{file("lib/foo", "old"), file("other/foo", "new")},
+				{symlink("lib", "other"), hardlink("x", "lib/foo")},
+			},
+			wantTarget: "svc/db/other/foo",
+		},
+		{
+			// 下のレイヤーのシンボリックリンクも、同じようにたどる。
+			name: "下のレイヤーのシンボリックリンク",
+			layers: [][]item{
+				{symlink("lib", "other"), file("other/foo", "new")},
+				{hardlink("x", "lib/foo")},
+			},
+			wantTarget: "svc/db/other/foo",
+		},
+		{
+			// 絶対パスのリンク先は、イメージの / を起点にたどる。
+			name: "絶対パスのリンク先",
+			layers: [][]item{
+				{dir("usr/"), dir("usr/lib/"), file("usr/lib/foo", "new"), symlink("lib", "/usr/lib")},
+				{hardlink("x", "lib/foo")},
+			},
+			wantTarget: "svc/db/usr/lib/foo",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			layers := make([]v1.Layer, 0, len(tc.layers))
+			for _, items := range tc.layers {
+				layers = append(layers, makeLayer(t, items...))
+			}
+			m := byName(flatten(t, makeImage(t, linuxAmd64, layers...)))
+			if it := m["svc/db/x"].hdr; it == nil || it.Typeflag != tar.TypeLink || it.Linkname != tc.wantTarget {
+				t.Fatalf("x が %s へのハードリンクではない: %+v", tc.wantTarget, it)
+			}
+			if body := m[tc.wantTarget].body; body != "new" {
+				t.Errorf("リンク先 %s の中身が %q、期待値は %q", tc.wantTarget, body, "new")
+			}
+		})
+	}
+}
+
 // TestFlattenErrors は、展開できないレイヤーと不正な接頭辞をエラーにすることを確かめる。
 func TestFlattenErrors(t *testing.T) {
 	cases := []struct {
@@ -351,6 +419,13 @@ func TestFlattenErrors(t *testing.T) {
 				{file("a", "a")},
 				{file(".wh.a", ""), hardlink("b", "a")},
 			},
+			prefix: "svc/db",
+			want:   "does not exist",
+		},
+		{
+			// 祖先がディレクトリではなく通常のファイルなら、link(2) は失敗する。
+			name:   "祖先が通常のファイルのリンク先を指すハードリンク",
+			layers: [][]item{{file("f", "f"), hardlink("b", "f/foo")}},
 			prefix: "svc/db",
 			want:   "does not exist",
 		},
