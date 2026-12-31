@@ -353,8 +353,6 @@ func (d *decoder) services(n *yaml.Node) ([]Service, error) {
 	if len(es) == 0 {
 		return nil, d.errorf(n, p, "at least one service is required")
 	}
-	// mapping が返すスライスは d.expanded が持つ結果そのものなので、複製してから並べ替える。
-	es = slices.Clone(es)
 	slices.SortFunc(es, func(a, b entry) int { return cmp.Compare(a.key, b.key) })
 
 	svcs := make([]Service, 0, len(es))
@@ -719,13 +717,18 @@ func (d *decoder) dependencyEntry(n *yaml.Node, p string) (dependency, error) {
 //
 // サービスはサービス名の昇順に、依存先もサービス名の昇順に調べる。同じファイルからは、いつも同じエラーが出るようにするためである。
 func (d *decoder) resolveDependencies(svcs []Service, deps map[string][]dependency) error {
+	// defined は、ファイルにあるサービスの名前の集合である。依存先のサービスがあるかの判定に使う。
+	defined := make(map[string]bool, len(svcs))
+	for _, s := range svcs {
+		defined[s.Name] = true
+	}
 	// edges は、サービス名から、Service.DependsOn に含める依存をサービス名の昇順に並べたものへの対応である。循環の探索に使う。
 	edges := make(map[string][]dependency, len(svcs))
 	for i := range svcs {
 		s := &svcs[i]
 		sorted := slices.SortedFunc(slices.Values(deps[s.Name]), func(a, b dependency) int { return cmp.Compare(a.name, b.name) })
 		for _, dep := range sorted {
-			if _, ok := deps[dep.name]; !ok {
+			if !defined[dep.name] {
 				if dep.optional {
 					d.warnf(dep.node, joinKey("services."+s.Name+".depends_on", dep.name),
 						"optional dependency on undefined service %q is ignored", dep.name)

@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
+	"strings"
 
 	"go.yaml.in/yaml/v4"
 )
@@ -50,6 +52,12 @@ func (e *Error) Error() string {
 	return formatLocated(e.File, e.Line, e.Column, e.Path, e.Reason)
 }
 
+// Unwrap は Err を返す。
+// Load がファイルを読めなかったときに、呼び出し元が errors.Is(err, fs.ErrNotExist) のように原因を確かめられるようにするためである。
+func (e *Error) Unwrap() error {
+	return e.Err
+}
+
 // Warning は、ビルドを止めないが利用者に知らせる箇所を表す。Project.Warnings に入る。
 //
 // 警告の対象は次のとおりである。並ぶ順は Project.Warnings のコメントに書いてある。
@@ -77,7 +85,7 @@ func (w Warning) String() string {
 // formatLocated は、Error と Warning の 1 行の文字列を作る。形は Error の説明のとおりである。
 // line が 0 なら行と列を省き、line が正で column が 0 なら列だけを省き、path が空ならキーの位置を省く。
 func formatLocated(file string, line, column int, path, reason string) string {
-	var b bytes.Buffer
+	var b strings.Builder
 	b.WriteString(file)
 	switch {
 	case line > 0 && column > 0:
@@ -92,12 +100,6 @@ func formatLocated(file string, line, column int, path, reason string) string {
 	b.WriteString(": ")
 	b.WriteString(reason)
 	return b.String()
-}
-
-// Unwrap は Err を返す。
-// Load がファイルを読めなかったときに、呼び出し元が errors.Is(err, fs.ErrNotExist) のように原因を確かめられるようにするためである。
-func (e *Error) Unwrap() error {
-	return e.Err
 }
 
 // entry は、マップに書いたキーと値の 1 組である。
@@ -303,7 +305,8 @@ func isNull(n *yaml.Node) bool {
 // mapping は、n をマップとして読み、マージキーで取り込んだ組も含めて、キーと値の組を返す。組の決め方と並びは expand のとおりである。
 // n が null なら nil を返す。マップでも null でもなければエラーにする。
 //
-// 返すスライスは d.expanded が持つ結果そのものなので、呼び出し側は並べ替えなどの書き換えをしてはならない。
+// 返すスライスは、d.expanded が持つ結果の複製である。
+// 呼び出し側が並べ替えなどの書き換えをしても、同じマップを次に読むときの結果が変わらないようにするためである。
 func (d *decoder) mapping(n *yaml.Node, path string) ([]entry, error) {
 	if isNull(n) {
 		return nil, nil
@@ -312,7 +315,11 @@ func (d *decoder) mapping(n *yaml.Node, path string) ([]entry, error) {
 	if r.Kind != yaml.MappingNode {
 		return nil, d.errorf(n, path, "must be a mapping")
 	}
-	return d.expand(r, path)
+	es, err := d.expand(r, path)
+	if err != nil {
+		return nil, err
+	}
+	return slices.Clone(es), nil
 }
 
 // expand は、マップのノード m に直接書いた組と、マージキー（<<）で取り込んだ組を、1 つのスライスにまとめて返す。

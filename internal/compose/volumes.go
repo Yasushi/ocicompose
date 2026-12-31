@@ -370,7 +370,7 @@ func (d *decoder) classifyVolume(v *volumeElem) (*Bind, error) {
 		return nil, d.errorf(targetAt, targetPath, `bind target must not be "/"`)
 	}
 	// ocicompose のホストは macOS と Linux だけなので、Windows のパスは解決できない。
-	if strings.HasPrefix(v.source, `\\`) || hasWindowsDrive(v.source) {
+	if isWindowsPath(v.source) {
 		return nil, d.errorf(sourceAt, sourcePath, "Windows paths are not supported as a bind source: %q", v.source)
 	}
 
@@ -481,7 +481,7 @@ func isFilePath(source string) bool {
 	case '.', '/', '~':
 		return true
 	}
-	return strings.HasPrefix(source, `\\`) || hasWindowsDrive(source)
+	return isWindowsPath(source)
 }
 
 // hasWindowsDrive は、s が Windows のドライブ文字（1 文字の英字と :）で始まるかを返す。
@@ -489,6 +489,11 @@ func isFilePath(source string) bool {
 func hasWindowsDrive(s string) bool {
 	r, size := utf8.DecodeRuneInString(s)
 	return r != utf8.RuneError && unicode.IsLetter(r) && len(s) > size && s[size] == ':'
+}
+
+// isWindowsPath は、s が Windows のパス（\\ で始まる UNC パスか名前付きパイプ、またはドライブ文字で始まるパス）かを返す。
+func isWindowsPath(s string) bool {
+	return strings.HasPrefix(s, `\\`) || hasWindowsDrive(s)
 }
 
 // resolveBindSources は、p の各サービスの Binds のソースのホストの絶対パスを決めて HostPath に入れる。
