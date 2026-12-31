@@ -6,14 +6,11 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"os"
 	"path"
 	"slices"
 	"strings"
-	"time"
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
-	"github.com/google/go-containerregistry/pkg/v1/tarball"
 
 	"github.com/Yasushi/ocicompose/internal/rootfs"
 )
@@ -160,26 +157,12 @@ func Flatten(img v1.Image, prefix, workDir string) (v1.Layer, error) {
 		return nil, fmt.Errorf("flatten into %s: %w", prefix, err)
 	}
 
-	f, err := os.CreateTemp(workDir, "flatten-*.tar")
+	// 作りかけた tar ファイルは writeLayerFile が消す。
+	layer, err := writeLayerFile(workDir, "flatten-*.tar", "layer file", func(w io.Writer) error {
+		return writeFlattened(w, layers, pl, prefix)
+	})
 	if err != nil {
-		return nil, fmt.Errorf("flatten into %s: create layer file: %w", prefix, err)
-	}
-	p := f.Name()
-	werr := writeFlattened(f, layers, pl, prefix)
-	if cerr := f.Close(); werr == nil && cerr != nil {
-		werr = fmt.Errorf("close layer file: %w", cerr)
-	}
-	if werr != nil {
-		// 作りかけた tar ファイルを消す。
-		// 削除の失敗は返さない。呼び出し側が知るべきなのは、削除の失敗より、平坦化に失敗した理由のほうだからである。
-		_ = os.Remove(p)
-		return nil, fmt.Errorf("flatten into %s: %w", prefix, werr)
-	}
-
-	layer, err := tarball.LayerFromFile(p)
-	if err != nil {
-		_ = os.Remove(p)
-		return nil, fmt.Errorf("flatten into %s: open layer file: %w", prefix, err)
+		return nil, fmt.Errorf("flatten into %s: %w", prefix, err)
 	}
 	return layer, nil
 }
@@ -499,7 +482,7 @@ func writeFlattened(w io.Writer, layers []v1.Layer, pl *plan, prefix string) err
 			Typeflag: tar.TypeDir,
 			Name:     strings.Join(parts[:i+1], "/") + "/",
 			Mode:     prefixDirMode,
-			ModTime:  time.Unix(0, 0),
+			ModTime:  epoch,
 			Format:   tar.FormatPAX,
 		}
 		if err := tw.WriteHeader(hdr); err != nil {
