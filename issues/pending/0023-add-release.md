@@ -6,11 +6,11 @@
 - Model: Opus 5.5
 - Branch: feature/add-release
 - Polished: {YYYY-MM-DD}
-- Refreshed: 2026-12-30
+- Refreshed: 2026-12-31
 
 ## 前提となる issue
 
-- `0001`（open）: CI の構成にリリースのワークフローを加えるため。
+- `0001`（完了 2026-12-31）: CI の構成にリリースのワークフローを加えるため。
 - `0005`（完了 2026-11-18）: 配布する build サブコマンドを持たせるため。
 
 ## 目的
@@ -24,6 +24,7 @@ docs/design.md の「配布」に従い、タグの push で GitHub Releases に
 ## 現状
 
 - `.goreleaser.yaml` とリリースのワークフローは存在しない。
+- CI は `.github/workflows/ci.yml` にあり、`workflow_dispatch` で手動で開始したときだけ動く。`check`（`ubuntu-26.04`、`macos-26`）と `e2e`（`ubuntu-26.04`、`ubuntu-26.04-arm`）の 2 つのジョブがあり、`e2e` のジョブは `docker version` の出力をログに残す。2026-12-31 の実行では、両方の Ubuntu の Docker Engine は 29.4.2 だった。
 - Makefile の `init` と `build` が、イメージ内用バイナリを先にビルドしてからホスト用 CLI に埋め込む。
 
 ## 設計方針
@@ -48,7 +49,7 @@ docs/design.md の「配布」に従い、タグの push で GitHub Releases に
 ## pending にした理由
 
 リリースは GitHub Actions のワークフローで行う方針であり、前提の `0001`（CI）を pending にしていたためである。
-0001 は 2026-12-30 に reopen したので、下の解除条件は満たされている。
+0001 は 2026-12-30 に reopen し、2026-12-31 に完了したので、下の解除条件は満たされている。
 この issue の reopen は、ユーザーの判断を待っている。
 
 ## Pending 解除条件
