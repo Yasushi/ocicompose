@@ -397,6 +397,12 @@ func linkSource(infos []*layerInfo, e *entry) (*entry, error) {
 		cur = t
 	}
 	if cur.hdr.Typeflag != tar.TypeReg {
+		// シンボリックリンクやデバイスなど、通常のファイルでない項目を指すハードリンクは、
+		// Linux の link(2) でも Docker のレイヤーの適用でも作れるが、ここではエラーにする。
+		// このパッケージは、ハードリンクの項目を、リンク先の通常のファイルと中身を共有するものとして扱うためである。
+		// 平坦化の出力では、リンク先が最終的なファイルシステムに残らないハードリンクを、リンク先の中身を持つ通常のファイルとして書く。
+		// 焼き込み（readImageNodes）と MergedFS も、ハードリンクの項目をシンボリックリンクとして解決しない。
+		// 受け付けるには、これらがリンク先の種類を保って扱うように、平坦化の出力の作りから変える必要がある。
 		return nil, fmt.Errorf("hard link %q points to %q, which is not a regular file", e.name, cur.name)
 	}
 	return cur, nil
