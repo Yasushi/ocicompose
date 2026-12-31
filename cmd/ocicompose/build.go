@@ -273,6 +273,13 @@ func build(ctx context.Context, opts *buildOptions, log io.Writer) (err error) {
 	if err != nil {
 		return err
 	}
+	// --load で使う docker CLI も、同じ理由でイメージを取得する前に探す。
+	// エラーは、探さずに docker load を起動した場合と同じ docker load: <原因> の形にする。
+	if opts.load {
+		if _, err := exec.LookPath("docker"); err != nil {
+			return fmt.Errorf("docker load: %w", err)
+		}
+	}
 
 	// 作業ディレクトリは統合イメージを書き出し終えるまで消さない。
 	// 平坦化したレイヤーと、docker-daemon: と接頭辞なしの参照から取得したイメージは、読み出すたびにその下のファイルを開くためである。
