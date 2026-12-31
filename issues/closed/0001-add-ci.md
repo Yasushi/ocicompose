@@ -172,3 +172,4 @@ Pending 解除条件（ある程度形になり、ユーザーが CI を使う�
 - PR: https://github.com/Yasushi/ocicompose/pull/55
 - マージコミット: `98310d2` (`0001 GitHub Actions で手動で開始する CI を用意する (#55)`)
 - PR: https://github.com/Yasushi/ocicompose/pull/60
+- マージコミット: `9e2dc0e` (`0001 GitHub Actions で手動で開始する CI を用意する (#60)`)
