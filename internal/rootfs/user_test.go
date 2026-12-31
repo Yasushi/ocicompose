@@ -57,14 +57,16 @@ func TestParseUser(t *testing.T) {
 		// 補助グループのメンバーでないユーザーの Groups は nil である。
 		{name: "補助グループなし", spec: "nobody", want: User{UID: 65534, GID: 65534, Name: "nobody", Home: "/nonexistent"}},
 		// group の gid は、/etc/passwd の gid より優先する。
-		{name: "name:group", spec: "app:wheel", want: User{UID: 1000, GID: 10, Groups: appGroups, Name: "app", Home: "/home/app"}},
-		{name: "uid:gid", spec: "1000:50", want: User{UID: 1000, GID: 50, Groups: appGroups, Name: "app", Home: "/home/app"}},
-		{name: "name:gid", spec: "app:4", want: User{UID: 1000, GID: 4, Groups: appGroups, Name: "app", Home: "/home/app"}},
-		{name: "uid:group", spec: "1000:staff", want: User{UID: 1000, GID: 50, Groups: appGroups, Name: "app", Home: "/home/app"}},
+		// グループを明示した指定では、Docker の --user（runc）と同じく補助グループを集めないので、Groups は nil である。
+		// app は wheel と adm のメンバーだが、どのケースでも補助グループに加えない。
+		{name: "name:group", spec: "app:wheel", want: User{UID: 1000, GID: 10, Name: "app", Home: "/home/app"}},
+		{name: "uid:gid", spec: "1000:50", want: User{UID: 1000, GID: 50, Name: "app", Home: "/home/app"}},
+		{name: "name:gid", spec: "app:4", want: User{UID: 1000, GID: 4, Name: "app", Home: "/home/app"}},
+		{name: "uid:group", spec: "1000:staff", want: User{UID: 1000, GID: 50, Name: "app", Home: "/home/app"}},
 		// 4 番目のフィールドがない行も、グループ名の照合には使う。
-		{name: "メンバーの一覧のないグループ", spec: "app:sudo", want: User{UID: 1000, GID: 27, Groups: appGroups, Name: "app", Home: "/home/app"}},
+		{name: "メンバーの一覧のないグループ", spec: "app:sudo", want: User{UID: 1000, GID: 27, Name: "app", Home: "/home/app"}},
 		// /etc/group にない数値の gid は、その数値を使う。
-		{name: "/etc/group にない gid", spec: "app:4242", want: User{UID: 1000, GID: 4242, Groups: appGroups, Name: "app", Home: "/home/app"}},
+		{name: "/etc/group にない gid", spec: "app:4242", want: User{UID: 1000, GID: 4242, Name: "app", Home: "/home/app"}},
 		// /etc/passwd にない数値の uid では、gid を 0、名前とホームディレクトリを空にする。Docker の --user と同じ結果である。
 		{name: "/etc/passwd にない uid", spec: "4242", want: User{UID: 4242, GID: 0}},
 		// /etc/passwd にない uid で、グループを指定した場合はその gid を使う。名前が空なので補助グループは集めない。
@@ -203,11 +205,12 @@ func TestLookupUser(t *testing.T) {
 	writeFile(t, root, "etc/passwd", testPasswd, 0o644)
 	writeFile(t, root, "etc/group", testGroup, 0o644)
 
-	got, err := LookupUser(root, "app:staff")
+	// グループを明示しない指定なので、/etc/group から補助グループを集める。
+	got, err := LookupUser(root, "app")
 	if err != nil {
 		t.Fatalf("解決に失敗した: %v", err)
 	}
-	want := User{UID: 1000, GID: 50, Groups: []uint32{10, 4}, Name: "app", Home: "/home/app"}
+	want := User{UID: 1000, GID: 1000, Groups: []uint32{10, 4}, Name: "app", Home: "/home/app"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("解決したユーザーが期待と異なる:\n got: %+v\nwant: %+v", got, want)
 	}

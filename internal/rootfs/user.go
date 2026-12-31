@@ -84,7 +84,9 @@ func readEtc(root, p string) ([]byte, error) {
 // 一致する行がなく、user が数値なら、uid をその数値、gid を 0、名前とホームディレクトリを空にする。これは Docker の --user と同じ結果である。
 // 一致する行がなく、user が名前ならエラーを返す。
 // group があれば、/etc/group で解決した gid（数値で一致する行がなければその数値）を、/etc/passwd の gid より優先する。
-// 補助グループは、名前が空でなければ、/etc/group のメンバーの一覧にその名前を含む行の gid とする。
+// 補助グループは、group がなく名前が空でなければ、/etc/group のメンバーの一覧にその名前を含む行の gid とする。
+// group があれば補助グループを空にする。Docker の --user（runc）と同じく、グループを明示した指定は、
+// 主グループだけでなくグループの全体をその指定で決めるものとして扱うためである。
 func ParseUser(spec string, passwd, group []byte) (User, error) {
 	userPart, groupPart, hasGroup := strings.Cut(spec, ":")
 	if spec == "" {
@@ -120,7 +122,8 @@ func ParseUser(spec string, passwd, group []byte) (User, error) {
 		}
 	}
 
-	if u.Name != "" {
+	// グループを明示した指定では、/etc/group のメンバーの一覧から補助グループを集めない。
+	if !hasGroup && u.Name != "" {
 		u.Groups, err = supplementaryGroups(groupLines, u.Name)
 		if err != nil {
 			return User{}, err
