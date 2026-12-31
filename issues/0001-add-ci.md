@@ -5,7 +5,7 @@
 - Completed: {YYYY-MM-DD}
 - Model: Opus 5.5
 - Branch: feature/add-ci
-- Polished: 2026-12-30
+- Polished: 2026-12-31
 - Refreshed: 2026-12-30
 
 ## 目的
@@ -24,7 +24,7 @@ docs/design.md の「テストと CI」は、単体テストと結合テスト�
 
 - `.github/workflows/` と `.github/dependabot.yml` は存在しない。GitHub Actions の実行は 1 回もない。
 - 検証は、手元とクラウドのコンテナの `make check`、`make build`、`make e2e` だけで行っている。
-- ツールの版は `mise.toml`（`go = "1.27"`、`golangci-lint = "2.16.0"`）で固定している。
+- ツールの版は `mise.toml`（`go = "1.27"`、`golangci-lint = "2.16.0"`）で固定している。ワークフローを検査するツールはない。
 - `GOOS` ごとに解析されるファイルが変わるので、`make lint` は実行した OS のファイルだけを解析する。
 - リポジトリは private である。`main` の ruleset は、削除と force push の禁止と、直線の履歴だけを求め、必須のステータスチェックはない。
 
@@ -53,6 +53,8 @@ docs/design.md の「テストと CI」は、単体テストと結合テスト�
 ### ツールの導入と権限
 
 - ツールの導入は `jdx/mise-action` で行い、`mise.toml` の版をそのまま使う。CI 専用に版を書かない。
+- ワークフローと `dependabot.yml` の静的解析に arbitre を使う。ユーザーが 2026-12-31 に指定した。`mise.toml` にパッチまで版を固定して加え（`arbitre = "3.2.0"`）、`make lint` で golangci-lint のあとに実行する。`make check` が `make lint` を含むので、CI の `check` のジョブでも実行される。設定ファイルは置かず、既定のプロファイル（`default`）で検査し、`--online` は使わない。
+- arbitre が `run` のステップを検査するのに使う shellcheck も、`mise.toml` に版を固定して加える（`shellcheck = "0.12.0"`）。ユーザーが 2026-12-31 に指定した。PATH に shellcheck がないと arbitre は検査を飛ばし、GitHub の Ubuntu のランナーにだけ shellcheck が入っているので、OS によって検査が変わるのを防ぐためである。
 - `actions/checkout` と `jdx/mise-action` は、コミットハッシュで固定し、版をコメントで添える。タグの付け替えで中身が変わるのを防ぐためである。ハッシュとコメントは Dependabot が更新する。
 - ワークフローの `permissions` は `contents: read` だけにし、`actions/checkout` には `persist-credentials: false` を指定する。
 
@@ -60,6 +62,7 @@ docs/design.md の「テストと CI」は、単体テストと結合テスト�
 
 - `.github/dependabot.yml` を作り、`gomod` と `github-actions` の更新を週 1 回追う。
 - どちらも `groups` で 1 つの PR にまとめる。Dependabot の PR でも CI は自動で動かず、確かめるには PR ごとに手動で開始するためである。
+- どちらも `cooldown.default-days` を 7 にする。arbitre の `dependabot-cooldown` の規則が求めるためであり、公開された直後の乗っ取られた版や壊れた版を取り込まないためである。
 - `mise.toml` の版は対象にしない。golangci-lint の版は、CODEBASE.md の「開発ツールの導入」の手順で上げる。
 
 ### 利用枠の見積もり
@@ -88,15 +91,17 @@ GitHub のランナーでの時間は測っていないので、実装のとき�
 そのため、実装 PR をマージするまで CI を動かして確かめられない。
 検証のために `pull_request` を一時的に加えることはせず、1 issue 1 PR の例外として、次の 2 つの PR に分ける。
 
-1. ワークフロー、Dependabot の設定、文書を加える PR。手元で `actionlint` を実行して構文を確かめる。issue は close しない。
+1. ワークフロー、Dependabot の設定、arbitre の導入、文書を加える PR。手元で arbitre を実行して、ワークフローと `dependabot.yml` に指摘がないことを確かめる。issue は close しない。
 2. マージ後に `main` で CI を開始し、結果を確かめて close する PR。失敗したら、この PR のブランチで直し、`--ref` でそのブランチを指定して再び開始する。CODEBASE.md の所要時間の記載と、`## 解決方法` の記入もこの PR で行う。
 
 ## 変更対象
 
 - `.github/workflows/ci.yml`（新規）
 - `.github/dependabot.yml`（新規）
-- docs/design.md の「テストと CI」：CI を手動で開始することを加える。
-- CODEBASE.md：CI の節を加える。開始の方法、ジョブの構成、所要時間と利用枠の消費、ランナーの版を上げるときに `ci.yml` を変えることを書く。
+- `mise.toml`：arbitre と shellcheck を加える。
+- `Makefile`：`lint` で arbitre を実行する。
+- docs/design.md の「テストと CI」：CI を手動で開始することと、arbitre でワークフローを検査することを加える。
+- CODEBASE.md：CI の節を加える。開始の方法、ジョブの構成、所要時間と利用枠の消費、ランナーの版を上げるときに `ci.yml` を変えることを書く。「開発ツールの導入」の表、`make lint` の説明、「静的解析と整形」に arbitre を加える。
 - CHANGELOG.md
 
 ## テスト方針
@@ -113,7 +118,8 @@ GitHub のランナーでの時間は測っていないので、実装のとき�
 - 同じ CI で、`make e2e` が `ubuntu-26.04` と `ubuntu-26.04-arm` の両方で成功する。
 - lint の違反で `check` が失敗し、`e2e` が実行されないことを確かめている。
 - push、PR の作成、マージで CI が開始されないことを、Actions の実行の一覧で確かめている。
-- `.github/dependabot.yml` があり、`gomod` と `github-actions` を週 1 回、それぞれ 1 つの PR にまとめて更新する。
+- `.github/dependabot.yml` があり、`gomod` と `github-actions` を週 1 回、それぞれ 1 つの PR にまとめ、7 日の cooldown を置いて更新する。
+- `mise.toml` に arbitre と shellcheck がパッチまで固定してあり、`make lint` が arbitre を実行する。`arbitre` の既定のプロファイルで、shellcheck による `run` のステップの検査を含めて、ワークフローと `dependabot.yml` に指摘がない。
 - docs/design.md と CODEBASE.md に、変更対象に書いた内容を加えている。CODEBASE.md の所要時間は実測した値である。
 - CHANGELOG.md の `## develop` に、`ADD` として手動で開始する CI の追加を記載している。
 

@@ -950,8 +950,13 @@ mknod による代替モードの検証は、`/proc` を使わない小さなイ
 | SECURITY.md | 安全性を保証しない範囲（「権限と安全性」の節の内容）と、不具合の報告先 |
 | CHANGELOG.md | リリースごとの変更点。各変更を UPDATE（後方互換がある変更）、ADD（後方互換がある追加）、CHANGE（後方互換のない変更）、FIX（バグ修正）のどれかに分類し、リリース前の変更は `## develop` の見出しの下に書く |
 | .github/ISSUE_TEMPLATE | 不具合報告（ホスト OS、Docker のバージョン、起動オプション、compose.yml を書く欄）と機能要望 |
+| .github/workflows/ci.yml | 手動で開始する CI（「テストと CI」を参照） |
+| .github/dependabot.yml | Dependabot の設定 |
 
 依存ライブラリの更新は Dependabot で追う。
+`go.mod` の依存と GitHub Actions のアクションを週 1 回確かめ、それぞれの更新を 1 つの PR にまとめる。
+Dependabot の PR でも CI は自動で動かないので、PR ごとに手動で開始して確かめる。
+公開された直後の版を取り込まないように、`cooldown` で 7 日待つ。
 
 ## テストと CI
 
@@ -966,7 +971,14 @@ macOS のホストでの E2E テストは CI に含めず、リリース前に�
 GitHub Actions の Apple Silicon の macOS ランナーは入れ子の仮想化に対応しておらず、Docker を動かせないからである。
 macOS 上で確かめる対象は `build` の動作（イメージの取得、平坦化、`--load`）であり、コンテナ内の動作は Linux の E2E テストと変わらない。
 
-静的解析には golangci-lint を使う。
+静的解析には、Go のコードに golangci-lint を、GitHub Actions のワークフローと dependabot.yml に arbitre を使う。
+
+CI は GitHub Actions のワークフロー（`.github/workflows/ci.yml`）で、手動で開始したときだけ動かす。
+push、プルリクエスト、merge では自動で動かさない。
+private リポジトリでは、ランナーの利用がアカウントの利用枠から引かれるので、確かめたいときだけ消費するためである。
+1 回の開始で、`ubuntu-26.04` と `macos-26` での `make check` と `make build` を行い、それが成功したら `ubuntu-26.04` と `ubuntu-26.04-arm` での `make e2e` を行う。
+CI の結果は必須のステータスチェックにしない。
+開始しない限り結果が付かず、マージできなくなるためである。
 
 ## 試作から変える点
 

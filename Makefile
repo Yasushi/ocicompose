@@ -1,6 +1,6 @@
 # ocicompose のビルドタスク。
 #
-# ツール（go、golangci-lint）は mise.toml で版を固定している。
+# ツール（go、golangci-lint、arbitre、shellcheck）は mise.toml で版を固定している。
 # mise を有効にしたシェル（mise activate）か、`mise exec -- make <target>` で実行する。
 #
 # ビルドの順序は docs/design.md の「リリース成果物」に従う。
@@ -54,9 +54,10 @@ test:
 e2e: build
 	OCICOMPOSE_BIN=$(CURDIR)/$(BIN_DIR)/ocicompose go test -tags e2e -count=1 -timeout 30m ./e2e/...
 
-# lint: golangci-lint で静的解析を行う
+# lint: golangci-lint で Go のコードを、arbitre で GitHub Actions のワークフローと dependabot.yml を静的解析する
 lint:
 	golangci-lint run
+	arbitre
 
 # fmt: コードを整形する
 fmt:
