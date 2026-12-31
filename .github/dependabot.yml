@@ -1,0 +1,25 @@
+# 依存の更新を Dependabot で追う。
+#
+# Dependabot の PR でも CI は自動で動かない。確かめるには PR ごとに CI を手動で開始するので、
+# 開始の回数を抑えるために、エコシステムごとに更新を 1 つの PR にまとめる。
+# mise.toml の版（go、golangci-lint）は対象にしない。golangci-lint の版は CODEBASE.md の手順で上げる。
+version: 2
+updates:
+  # go.mod の依存ライブラリ。
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      gomod:
+        patterns:
+          - "*"
+  # .github/workflows/ のアクションのコミットハッシュと版のコメント。
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns:
+          - "*"

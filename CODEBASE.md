@@ -103,6 +103,80 @@ E2E テストを `make check` に含めないのは、Docker とネットワー�
 ビルドタグで分けているので、`go test ./...` は `e2e/` のテストをビルドしない。
 `golangci-lint` は `.golangci.yml` の `run.build-tags` に `e2e` を指定しているので、`make lint` は `e2e/` のコードも解析する。
 
+## CI
+
+CI は GitHub Actions のワークフロー [.github/workflows/ci.yml](.github/workflows/ci.yml) で行う。
+`on` には `workflow_dispatch` だけを書いており、push、プルリクエスト、merge では動かない。
+private リポジトリではランナーの利用がアカウントの利用枠から引かれるので、確かめたいときだけ手動で開始する。
+
+### 開始の方法
+
+GitHub の Actions の画面で CI のワークフローとブランチを選んで開始するか、次のコマンドで開始する。
+
+```sh
+gh workflow run ci.yml --ref <ブランチ>
+```
+
+検証の対象は、選んだブランチの先頭のコミットであり、`main` に merge した結果ではない。
+`main` が進んでいるときは、先にブランチに `main` を取り込んでから開始する。
+入力（`inputs`）はなく、1 回の開始で下の表のジョブをすべて動かす。
+CI の結果は必須のステータスチェックにしていない。
+開始しない限り結果が付かず、マージできなくなるためである。
+
+`workflow_dispatch` のワークフローは、`main` にあるものだけが Actions の画面に出る。
+`ci.yml` を変えたブランチでは、`--ref` でそのブランチを指定すると、そのブランチの `ci.yml` で動く。
+
+### ジョブの構成
+
+| ジョブ | ランナー | 実行する内容 | `timeout-minutes` |
+|---|---|---|---|
+| `check` | `ubuntu-26.04` と `macos-26` | `make check`、`make build` | 15 |
+| `e2e` | `ubuntu-26.04` と `ubuntu-26.04-arm` | `docker version`、`make e2e` | 40 |
+
+- `e2e` は `check` が両方の OS で成功したときだけ動く。lint か単体テストが失敗したときに、E2E テストの時間を消費しないためである。
+- `docker version` の出力は、検証した Docker Engine の版をリリースごとに記載するために残している。
+- `e2e` の `timeout-minutes` は、`make e2e` の `go test -timeout 30m` より長くしている。Go のテストが先にタイムアウトし、どのテストで止まったかを出力できるようにするためである。
+- macOS では E2E テストを実行しない。理由は docs/design.md の「テストと CI」のとおりである。
+- go と golangci-lint は `jdx/mise-action` が [mise.toml](mise.toml) の版で導入する。CI 専用には版を書かない。
+- ワークフローの `permissions` は `contents: read` だけにし、`actions/checkout` には `persist-credentials: false` を指定している。
+- Go のビルドキャッシュとモジュールのキャッシュは使っていない。`jdx/mise-action` が導入した go と golangci-lint は、そのアクションの既定の設定で GitHub Actions のキャッシュに残し、次の実行で再利用する。
+
+### 所要時間と利用枠の消費
+
+private リポジトリでは、標準のランナーの利用がアカウントの利用枠（GitHub Free は月 12 ドル分、Pro は月 18 ドル分）から引かれる。
+時間はジョブごとに分単位で切り上げられる。
+支払い方法を登録していなければ、枠を使い切った時点で実行が止まり、請求は発生しない。
+
+| ジョブ | 1 分の単価 |
+|---|---|
+| `check`（`ubuntu-26.04`） | 0.006 ドル |
+| `check`（`macos-26`） | 0.062 ドル |
+| `e2e`（`ubuntu-26.04`） | 0.006 ドル |
+| `e2e`（`ubuntu-26.04-arm`） | 0.005 ドル |
+
+GitHub のランナーでの所要時間は、まだ測っていない。
+クラウドのコンテナでの実測からの見込みは、`check` が 3 分、`e2e` が 7 分であり、1 回の開始で約 0.28 ドルになる。
+
+### ランナーとアクションの版
+
+ランナーは `-latest` ではなく OS の版で指定している。
+arm64 の Ubuntu には `-latest` のラベルがなく、`-latest` を使うと amd64 と arm64 で OS と Docker Engine の版がずれるためである。
+2026-12-30 の時点で、`ubuntu-26.04` と `ubuntu-26.04-arm` の Docker Engine はどちらも 29.4.2 である。
+ランナーの版を上げるときは、`ci.yml` の matrix と、上の 2 つの表と、docs/design.md の「テストと CI」を同じ変更で変える。
+amd64 と arm64 の Ubuntu は、同じ版に揃える。
+
+`actions/checkout` と `jdx/mise-action` は、タグの付け替えで中身が変わらないように、コミットハッシュで固定し、版をコメントで添えている。
+ハッシュとコメントは Dependabot が更新する。
+
+## Dependabot
+
+Dependabot の設定は [.github/dependabot.yml](.github/dependabot.yml) に置く。
+`gomod`（`go.mod` の依存）と `github-actions`（`.github/workflows/` のアクション）を週 1 回確かめ、それぞれの更新を `groups` で 1 つの PR にまとめる。
+Dependabot の PR でも CI は自動で動かないので、PR のブランチを指定して手動で開始して確かめる。
+PR をまとめるのは、開始の回数を抑えるためである。
+`mise.toml` の版は対象にしない。
+golangci-lint の版は、「開発ツールの導入」の手順で上げる。
+
 ## イメージ内用バイナリの埋め込み
 
 ホスト用 CLI（`cmd/ocicompose`）は、イメージ内用バイナリ（`cmd/ocicompose-init`）を `go:embed` で埋め込む。
@@ -165,6 +239,8 @@ docs/design.md の「リポジトリの構成」にあるほかのパッケー�
 | `e2e/` | E2E テスト。ビルドタグ `e2e` を付けたファイルにだけテストを置く。`e2e/testdata/` に、権限を落とした結果を出力する `check.sh` と、代替モード（`fallback/`）、停止の処理（`stop/`、`stop-kill/`）、unhealthy による終了（`unhealthy/`）、起動時の環境変数（`runtime-env/`）、`--no-bake-env`（`no-bake-env/`）、bind の焼き込み（`bake-binds/`）、`--pull` の値ごとの取得元（`pull/`）、`OCICOMPOSE_USER` によるユーザーの上書き（`runner-user/`、`runner-user-privileged/`）の確認に使う compose ファイルと入力を置く |
 | `docs/` | 設計書（`design.md`）と利用者向けの文書（`background.md`、`compose.md`、`runner.md`、`run.md`） |
 | `.github/ISSUE_TEMPLATE/` | GitHub の issue forms。不具合の報告と機能の要望のフォーム |
+| `.github/workflows/` | GitHub Actions のワークフロー。手動で開始する CI の `ci.yml` を置く |
+| `.github/dependabot.yml` | Dependabot の設定 |
 | `issues/` | issue の Markdown ファイル。運用は issues-workflow-pr スキルに従う |
 
 `internal/version` は docs/design.md の構成にないパッケージである。

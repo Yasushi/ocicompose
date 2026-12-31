@@ -1,0 +1,65 @@
+# 手動で開始する CI。
+#
+# push、プルリクエスト、merge では自動で動かさない。利用枠を消費するのは、手動で開始したときだけにするためである。
+# 開始は、GitHub の Actions の画面でブランチを選ぶか、`gh workflow run ci.yml --ref <ブランチ>` で行う。
+# 検証の対象は選んだブランチの先頭であり、main に merge した結果ではない。
+# ジョブの構成、所要時間、利用枠の消費は CODEBASE.md の「CI」に書いている。
+name: CI
+
+on:
+  workflow_dispatch:
+
+# ワークフローに渡すトークンの権限は、リポジトリの読み取りだけにする。
+permissions:
+  contents: read
+
+jobs:
+  # lint、単体テスト、結合テストと、ビルドを Linux と macOS で行う。
+  check:
+    name: check (${{ matrix.os }})
+    strategy:
+      # 片方の OS で失敗しても、もう片方の結果を最後まで出す。
+      fail-fast: false
+      matrix:
+        # ランナーは -latest ではなく OS の版で指定する。版を上げるときは CODEBASE.md の手順に従う。
+        os:
+          - ubuntu-26.04
+          - macos-26
+    runs-on: ${{ matrix.os }}
+    # 止まらなくなったジョブが既定の 6 時間まで利用枠を消費するのを防ぐ。
+    timeout-minutes: 15
+    steps:
+      # アクションはコミットハッシュで固定する。ハッシュと版のコメントは Dependabot が更新する。
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # 後のステップがトークンを使えないように、git の設定にトークンを残さない。
+          persist-credentials: false
+      # mise.toml の版の go と golangci-lint を導入する。CI 専用に版を書かない。
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+      - run: make check
+      - run: make build
+
+  # 手元の Docker Engine で E2E テストを行う。
+  # macOS では実行しない。理由は docs/design.md の「テストと CI」に書いている。
+  e2e:
+    name: e2e (${{ matrix.os }})
+    # lint か単体テストが失敗したときに、E2E テストの時間を消費しない。
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        # amd64 と arm64 で、OS と Docker Engine の版を揃える。
+        os:
+          - ubuntu-26.04
+          - ubuntu-26.04-arm
+    runs-on: ${{ matrix.os }}
+    # make e2e の go test -timeout 30m より長くし、Go のテストが先にタイムアウトして止まったテストを出力できるようにする。
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+      # 検証した Docker Engine の版をリリースごとに記載するため、ログに残す。
+      - run: docker version
+      - run: make e2e
