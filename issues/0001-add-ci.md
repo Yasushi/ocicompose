@@ -54,6 +54,7 @@ docs/design.md の「テストと CI」は、単体テストと結合テスト�
 
 - ツールの導入は `jdx/mise-action` で行い、`mise.toml` の版をそのまま使う。CI 専用に版を書かない。
 - ワークフローと `dependabot.yml` の静的解析に arbitre を使う。ユーザーが 2026-12-31 に指定した。`mise.toml` にパッチまで版を固定して加え（`arbitre = "3.2.0"`）、`make lint` で golangci-lint のあとに実行する。`make check` が `make lint` を含むので、CI の `check` のジョブでも実行される。設定ファイルは置かず、既定のプロファイル（`default`）で検査し、`--online` は使わない。
+- arbitre が `run` のステップを検査するのに使う shellcheck も、`mise.toml` に版を固定して加える（`shellcheck = "0.12.0"`）。ユーザーが 2026-12-31 に指定した。PATH に shellcheck がないと arbitre は検査を飛ばし、GitHub の Ubuntu のランナーにだけ shellcheck が入っているので、OS によって検査が変わるのを防ぐためである。
 - `actions/checkout` と `jdx/mise-action` は、コミットハッシュで固定し、版をコメントで添える。タグの付け替えで中身が変わるのを防ぐためである。ハッシュとコメントは Dependabot が更新する。
 - ワークフローの `permissions` は `contents: read` だけにし、`actions/checkout` には `persist-credentials: false` を指定する。
 
@@ -97,7 +98,7 @@ GitHub のランナーでの時間は測っていないので、実装のとき�
 
 - `.github/workflows/ci.yml`（新規）
 - `.github/dependabot.yml`（新規）
-- `mise.toml`：arbitre を加える。
+- `mise.toml`：arbitre と shellcheck を加える。
 - `Makefile`：`lint` で arbitre を実行する。
 - docs/design.md の「テストと CI」：CI を手動で開始することと、arbitre でワークフローを検査することを加える。
 - CODEBASE.md：CI の節を加える。開始の方法、ジョブの構成、所要時間と利用枠の消費、ランナーの版を上げるときに `ci.yml` を変えることを書く。「開発ツールの導入」の表、`make lint` の説明、「静的解析と整形」に arbitre を加える。
@@ -118,7 +119,7 @@ GitHub のランナーでの時間は測っていないので、実装のとき�
 - lint の違反で `check` が失敗し、`e2e` が実行されないことを確かめている。
 - push、PR の作成、マージで CI が開始されないことを、Actions の実行の一覧で確かめている。
 - `.github/dependabot.yml` があり、`gomod` と `github-actions` を週 1 回、それぞれ 1 つの PR にまとめ、7 日の cooldown を置いて更新する。
-- `mise.toml` に arbitre がパッチまで固定してあり、`make lint` が arbitre を実行する。`arbitre` の既定のプロファイルで、ワークフローと `dependabot.yml` に指摘がない。
+- `mise.toml` に arbitre と shellcheck がパッチまで固定してあり、`make lint` が arbitre を実行する。`arbitre` の既定のプロファイルで、shellcheck による `run` のステップの検査を含めて、ワークフローと `dependabot.yml` に指摘がない。
 - docs/design.md と CODEBASE.md に、変更対象に書いた内容を加えている。CODEBASE.md の所要時間は実測した値である。
 - CHANGELOG.md の `## develop` に、`ADD` として手動で開始する CI の追加を記載している。
 
