@@ -30,6 +30,9 @@ import (
 const (
 	// exitOK は正常終了を示す。
 	exitOK = 0
+	// exitFailure は、引数の誤り以外の失敗を示す。init、run、wait、exec の失敗の終了コードは
+	// internal/supervisor と internal/runner が決めるので、ここでは使わず、テストが期待値に使う。
+	exitFailure = 1
 	// exitUsage は引数の誤りを示す。
 	exitUsage = 2
 )

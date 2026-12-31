@@ -35,7 +35,7 @@ func TestRun(t *testing.T) {
 		{name: "exec にコマンドなし", args: []string{"exec", "db"}, wantCode: exitUsage, wantStderr: "ocicompose exec: invalid arguments"},
 		// init は、統合イメージの外では services.json がないか Linux でないので、終了コード 1 で終わる。
 		// ログは [ocicompose] を先頭に付けて標準エラー出力に書く。
-		{name: "統合イメージの外の init", args: []string{"init", "--"}, wantCode: 1, wantStderr: "[ocicompose] "},
+		{name: "統合イメージの外の init", args: []string{"init", "--"}, wantCode: exitFailure, wantStderr: "[ocicompose] "},
 		// 未知のサブコマンドは、引数の誤りとして終了コード 2 で終わる。
 		{name: "未知のサブコマンド", args: []string{"nope"}, wantCode: exitUsage, wantStderr: "unknown command"},
 	}
