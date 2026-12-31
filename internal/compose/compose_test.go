@@ -198,7 +198,7 @@ func TestLoadFull(t *testing.T) {
 			{
 				Name:  "db",
 				Image: "mysql:8",
-				// 書かなかった timeout、start_period、retries は 0 になる。既定値は build（0005）が適用する。
+				// 書かなかった timeout、start_period、retries は 0 になる。既定値は build（cmd/ocicompose）が適用する。
 				Healthcheck: &Healthcheck{
 					Test:     []string{"CMD", "mysqladmin", "ping", "-h", "127.0.0.1"},
 					Interval: 2 * time.Second,

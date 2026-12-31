@@ -6,18 +6,21 @@ Debian 13（`debian:13-slim`）に、`examples/mysql-redis` の結合テスト�
 ## イメージのビルドと compose ファイルでの指定
 
 ```sh
-docker build --load -t ocicompose-e2e/runner-debian:latest examples/runner-debian
+docker build --load -t my-runner:latest examples/runner-debian
 ```
 
 compose ファイルの `x-ocicompose.base` には、このタグを書く。
 
 ```yaml
 x-ocicompose:
-  base: ocicompose-e2e/runner-debian:latest
+  base: my-runner:latest
 ```
 
 `build` の既定の `--pull missing` は、手元の Docker にあるイメージを先に探すので、接頭辞は要らない。
-レジストリを探さずに手元の Docker だけから読ませたい場合は、`docker-daemon:ocicompose-e2e/runner-debian:latest` のように `docker-daemon:` を付ける。
+レジストリを探さずに手元の Docker だけから読ませたい場合は、`docker-daemon:my-runner:latest` のように `docker-daemon:` を付ける。
+
+[examples/mysql-redis](../mysql-redis/README.md) の `compose.yml` は E2E テストの入力を兼ねるので、このイメージを E2E テストと同じ `ocicompose-e2e/runner-debian:latest` のタグで指定している。
+その例を動かす場合は、その README の手順のとおり、このタグで作る。
 
 ## Dockerfile の構成
 

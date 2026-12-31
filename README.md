@@ -64,6 +64,8 @@ mise exec -- make build
    docker build --load -t ocicompose-e2e/runner-debian:latest examples/runner-debian
    ```
 
+   タグは、E2E テストと共有している `examples/mysql-redis/compose.yml` の指定に合わせている。
+
 2. 統合イメージを作って手元の Docker に読み込む。
 
    ```sh
@@ -108,8 +110,7 @@ mysql と redis の準備が完了すると `it.sh` が動き、`IT OK` を出�
 ## コンテナの停止
 
 コンテナを止めるときは `docker stop -t 10` のように猶予を明示する。
-Docker Desktop では既定の猶予が 3 秒のことがあり、サービスが終わる前にコンテナが強制終了されるためである。
-停止の順序と待ち時間の変え方は [docs/run.md](docs/run.md#停止) にある。
+理由と、停止の順序と待ち時間の変え方は [docs/run.md](docs/run.md#停止) にある。
 
 ## 文書
 
@@ -123,11 +124,11 @@ Docker Desktop では既定の猶予が 3 秒のことがあり、サービス�
 そのほかの文書は次のとおりである。
 
 - [examples/mysql-redis/README.md](examples/mysql-redis/README.md)：公式の mysql と redis を使う結合テストの例
-- [examples/runner-debian/README.md](examples/runner-debian/README.md)：runner イメージのサンプル。Java や Node.js に使う場合の拡張方法も書いている。
+- [examples/runner-debian/README.md](examples/runner-debian/README.md)：runner イメージのサンプル。Java や Node.js に使う場合の拡張方法も書いている
 - [CONTRIBUTING.md](CONTRIBUTING.md)：不具合の報告と機能の要望の出し方
 - [SECURITY.md](SECURITY.md)：安全性を保証しない範囲と脆弱性の報告方法
 - [CHANGELOG.md](CHANGELOG.md)：変更履歴
-- [docs/design.md](docs/design.md)：設計書。未実装のもの（GitHub Releases での配布など）を含むので、実装済みかどうかは CHANGELOG.md で確かめる。
+- [docs/design.md](docs/design.md)：設計書。未実装のもの（GitHub Releases での配布など）を含むので、実装済みかどうかは CHANGELOG.md で確かめる
 
 ## ライセンス
 

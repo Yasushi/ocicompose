@@ -1,21 +1,22 @@
 # ocicompose 設計書
 
-この文書は、`poc/ocicompose-poc` の試作をもとに、ocicompose を OSS として公開するための本番実装の設計を定める。
-試作で検証した方式（chroot と mount によるサービスの同居）はそのまま引き継ぎ、配布、互換性、文書、テストを OSS として成り立つ水準に引き上げる。
+この文書は、ocicompose の挙動とその理由、内部の構造を、実装者に向けて定める。
+サービスを chroot と mount で 1 つのコンテナに同居させる方式は、リポジトリに含めていない試作で検証したものである。
+利用者向けの手順と制約は、[compose.md](compose.md)、[runner.md](runner.md)、[run.md](run.md) にある。
 
 ## 目的と位置づけ
 
-ocicompose は、compose.yml に書いた複数の OCI イメージを1つのイメージにまとめ、`docker run` 1回でミドルウェア群とテストコマンドを起動するツールである。
+ocicompose は、compose.yml に書いた複数の OCI イメージを 1 つのイメージにまとめ、`docker run` 1 回でミドルウェア群とテストコマンドを起動するツールである。
 用途は、ローカル環境と CI での結合テストに限る。
 本番環境でサービスを動かす用途は想定しない。
 
-この方式を選んだ理由は、起動オプションを書ける環境（IntelliJ の Docker Run Target、GitHub Actions のジョブコンテナなど）で、イメージ1つと起動1回だけで結合テストを完結させられるからである。
+この方式を選んだ理由は、起動オプションを書ける環境（IntelliJ の Docker Run Target、GitHub Actions のジョブコンテナなど）で、イメージ 1 つと起動 1 回だけで結合テストを完結させられるからである。
 ほかの方式（Docker-in-Docker、Pod 型、proot など）との比較は [background.md](background.md) の「起動方式の比較」に、既存のツールとの比較は同じ文書の「既存ツールとの比較」にある。
 
 ## 用語
 
 - **統合イメージ**：ocicompose が出力するイメージ。runner イメージの rootfs を `/` とし、各サービスの rootfs を `/svc/<サービス名>/` に置く。
-- **サービス**：compose.yml の `services` に書いた1項目。統合イメージの中では、自分の rootfs に chroot して動く。
+- **サービス**：compose.yml の `services` に書いた 1 項目。統合イメージの中では、自分の rootfs に chroot して動く。
 - **runner イメージ**：`x-ocicompose.base` に指定するイメージ。テストコマンドを実行する環境（JDK、ビルドツール、DB クライアントなど）を提供する。
 - **テストコマンド**：`docker run` の引数として渡すコマンド。全サービスが準備完了になってから、権限を落として runner の rootfs 上で実行する。
 - **init**：統合イメージの PID 1 として動くスーパーバイザー。サービスの起動、ヘルスチェック、テストコマンドの実行、停止を受け持つ。
@@ -23,7 +24,7 @@ ocicompose は、compose.yml に書いた複数の OCI イメージを1つのイ
 
 ## 決定事項
 
-次の表は、本番実装の方針のうち、試作から変える点と新たに決めた点をまとめたものである。
+次の表は、ocicompose の主な方針をまとめたものである。
 「由来」の列は、利用者と相談して決めた項目か、設計者の判断で決めた項目かを示す。
 設計者の判断で決めた項目は、異論があれば変更する。
 
@@ -33,7 +34,7 @@ ocicompose は、compose.yml に書いた複数の OCI イメージを1つのイ
 | ライセンス | Apache-2.0 | 相談 |
 | 配布 | GitHub Releases のみ。mise でのインストールを想定する。packslip には可能な範囲で対応する | 相談 |
 | 対応ランタイム | Docker（Engine、Desktop、colima）を正式に対応する。Podman などは非保証とする | 相談 |
-| compose の対応範囲 | 試作の範囲に `env_file` と `healthcheck.retries` を加える。それ以外は警告して無視し、`--strict` でエラーにする | 相談 |
+| compose の対応範囲 | 「compose の対応範囲」の節に挙げる項目（`env_file` と `healthcheck.retries` を含む）に対応する。それ以外は警告して無視し、`--strict` でエラーにする | 相談 |
 | 変数展開 | compose の変数展開（`${VAR}` など）と `.env` に対応する。既定では無効にし、`--interpolate` で有効にする | 相談 |
 | bind の焼き込み | `volumes` のうちホストのファイルやディレクトリを bind するものに限り、`--bake-binds` を付けたときにサービスの rootfs へ複製する | 相談 |
 | イメージの取得 | ローカルの Docker を先に探し、なければレジストリから取得する。`--pull` で切り替える | 相談 |
@@ -51,9 +52,8 @@ ocicompose は、compose.yml に書いた複数の OCI イメージを1つのイ
 
 ## 全体構成
 
-ocicompose は、ホストで動く**ホスト用 CLI**（`ocicompose`）と、統合イメージの中で動く**イメージ内用バイナリ**（`/.ocicompose/ocicompose`）の2つからなる。
-試作では1つのバイナリが両方の役割を持っていたが、本番実装では分ける。
-その理由は、イメージ内用バイナリにビルド処理（go-containerregistry と YAML パーサー）を含める必要がなく、分ければ統合イメージに埋め込むバイナリを小さくできるからである。
+ocicompose は、ホストで動く**ホスト用 CLI**（`ocicompose`）と、統合イメージの中で動く**イメージ内用バイナリ**（`/.ocicompose/ocicompose`）の 2 つからなる。
+両者を 1 つのバイナリにしない理由は、イメージ内用バイナリにビルド処理（go-containerregistry と YAML パーサー）を含める必要がなく、分ければ統合イメージに埋め込むバイナリを小さくできるからである。
 
 ```
 ホスト                                    統合イメージ（Linux コンテナ）
@@ -68,7 +68,7 @@ ocicompose は、ホストで動く**ホスト用 CLI**（`ocicompose`）と、�
 
 ホスト用 CLI は、Linux 用のイメージ内用バイナリを amd64 と arm64 の両方について埋め込んで持つ。
 ビルド時には `--platform` に合うほうを統合イメージに書き込む。
-これにより、試作で必要だった「ホスト用バイナリの隣に `ocicompose-linux-<arch>` を置く」手順をなくす。
+これにより、利用者はイメージ内用バイナリを別に用意しなくてよく、ホスト用 CLI の 1 つのファイルだけでビルドできる。
 
 ## コマンド
 
@@ -94,9 +94,10 @@ ocicompose version
 - `--no-bake-env`：`environment` と `env_file` に書いた変数の値を焼き込まず、すべて起動時のコンテナの環境変数から取る。既定では焼き込む。詳細は「起動時の環境変数」で述べる。
 - `--strict`：未対応の compose 項目をエラーにする。
 
-試作の `-init` オプションは廃止する。
-イメージ内用バイナリをホスト用 CLI に埋め込むため、外部から渡す必要がなくなるからである。
-開発者が手元でビルドしたイメージ内用バイナリを試すために、開発者向けの環境変数 `OCICOMPOSE_INIT_BINARY` は残す。
+イメージ内用バイナリを外部から渡すオプションは設けない。
+ホスト用 CLI に埋め込んでいるので、外部から渡す必要がないからである。
+開発者が手元でビルドしたイメージ内用バイナリを試すために、開発者向けの環境変数 `OCICOMPOSE_INIT_BINARY` だけを設ける。
+値が空でなければ、埋め込んだバイナリの代わりにそのファイルを使う。
 
 `info` は、不具合の報告にそのまま貼れるように、次の情報を Markdown で標準出力に書く。
 
@@ -134,9 +135,15 @@ ocicompose version
 docker exec <コンテナ> /oc run -- <cmd>
 ```
 
-各サブコマンドの動作は試作と同じである。
-`exec` は root のままケーパビリティを保って実行する。
-デバッグ用の機能であり、テストコマンドに使わせないことを docs/run.md に明記する。
+各サブコマンドの動作は次のとおりである。
+利用者向けの使い方は、[run.md](run.md) の「テストコマンドの実行と終了コード」と「常駐させて使う方法」にある。
+
+- `init`：PID 1 として、「サービスの起動」で述べる手順でサービスを起動し、準備完了になったら `--` のあとのコマンドをテストコマンドとして `run` 経由で実行する。コマンドがなければ、停止のシグナルを受け取るまでサービスを動かし続ける。
+- `wait`：準備完了（`/run/ocicompose/ready` の作成）まで待つ。`--timeout`（既定 3 分）を過ぎたら終了コード 1 で終わる。
+- `run`：準備完了まで待ってから、ケーパビリティを落とし、`/run/ocicompose/runner.json` のユーザーに切り替えて、runner の rootfs でコマンドを実行する。`--no-wait` を付けると準備完了を待たない。
+- `exec`：サービスの rootfs に chroot し、そのサービスの環境変数で、root のままケーパビリティを保ってコマンドを実行する。
+
+`exec` はデバッグ用の機能であり、テストコマンドに使わせないことは docs/run.md に書いてある。
 
 ### 終了コード
 
@@ -154,23 +161,19 @@ docker exec <コンテナ> /oc run -- <cmd>
 
 ### 対応する項目
 
-試作で対応していた項目は次のとおりである。
-本番実装でもすべて引き継ぐ。
+対応する項目は次のとおりである。
 
 - `image`、`entrypoint`、`command`、`environment`、`user`、`working_dir`
 - `depends_on`（リスト形式と、`condition` が `service_started` または `service_healthy` のマップ形式）
 - `healthcheck`（`test`、`interval`、`timeout`、`start_period`、`disable`）。`test`、`interval`、`timeout`、`start_period` は項目ごとに、省略した場合はイメージの `HEALTHCHECK` の値を使う。Docker Engine と同じ扱いである。`CMD-SHELL` の形の `test`（文字列で書いた `test` を含む）は、Docker Engine と同じく、サービスのイメージの `SHELL` で実行し、`SHELL` がなければ `/bin/sh -c` で実行する。どちらにもない時間は、`interval` を 2 秒、`timeout` を 5 秒、`start_period` を 0 にする。Docker の既定値（30 秒）より短くし、準備完了までの時間を縮めるためである。
-
-本番実装では、次の3つを加える。
-また、`environment` に値なしで書いた変数の意味を、「起動時の環境変数」の節で述べるとおりに定める。
-
 - `volumes` のうち、ホストのファイルやディレクトリを bind するもの（`--bake-binds` を付けたときだけ）。詳細は「bind の焼き込み」で述べる。
 - `env_file`：文字列、文字列のリスト、`path`、`required`、`format` を持つマップのリストを受け付ける。`required: false` のファイルが存在しなければ読み飛ばす。`format` は省略（`.env` の書式）と `raw` だけを受け付ける。ファイルの書式は、compose-spec の仕様書の「Env_file format」と docker compose の挙動に合わせる（引用符、エスケープ、行末のコメント、行頭の `export ` などを含む）。`raw` は `docker run --env-file` と同じく、`=` の後ろを行末までそのまま値にする。同じ名前の変数は、あとに読んだものが優先し、値は `environment` で上書きできる。`environment` に値なしで書いた変数も、`env_file` の値を上書きする。
 - `healthcheck.retries`：`start_period` を過ぎてから連続で失敗した回数がこの値に達したら、そのサービスを unhealthy とみなし、init は準備完了を待たずに終了コード 1 で終わる。値は 0 以上の 10 進数の整数で書く。0 は省略と同じ扱いである。省略した場合は、`interval` などの時間と同じく、イメージの `HEALTHCHECK` の `Retries` を使う。Docker Engine と同じ扱いである。これにより、イメージの作者が `interval` や `start_period` と合わせて決めた回数を、そのまま使える。
 
+`environment` に値なしで書いた変数の意味は、「起動時の環境変数」の節で述べるとおりに定める。
+
 compose にもイメージの `HEALTHCHECK` にも `retries` がない場合の扱いは、Docker と異なる。
 Docker はこの場合の回数を 3 とするが、ocicompose は回数の上限を設けず、準備完了を待つ時間（既定 180 秒）まで試し続ける。
-この挙動は試作と同じである。
 Docker と同じ既定値にすると、`start_period` を書いていない既存の compose.yml で、初期化に時間のかかる DB（公式の mysql など）が準備完了前に unhealthy と判定されてしまう。
 
 `depends_on` の `condition: service_completed_successfully` には対応しない。
@@ -197,13 +200,12 @@ ocicompose はサービスが終了することを異常として扱うため、
 たとえば `ports` に対しては、「統合イメージは各イメージの EXPOSE を引き継ぐので、`docker run -P` または `-p` で公開する」と案内する。
 
 警告して無視する方式を選んだ理由は、docker compose で使っている compose.yml をそのまま流用できるようにするためである。
-試作は未対応の項目を黙って無視していたため、利用者は書いた設定が効いていないことに気付けなかった。
+エラーにせずに無視する一方で警告を出すのは、黙って無視すると、利用者が書いた設定が効いていないことに気付けないからである。
 
 ### 変数展開
 
 ocicompose は、compose の仕様が定める変数展開に対応する。
 docker compose で変数を使っている compose.yml を流用できるようにするためである。
-試作は変数を展開しなかったので、`${MYSQL_VERSION}` のような記述は文字列のまま解釈されていた。
 
 変数展開は既定では無効であり、`--interpolate` を付けたときだけ行う。
 既定で無効にする理由は、ビルドを実行したシェルの環境変数（認証情報などを含みうる）が、利用者の意図しないまま統合イメージに焼き込まれるのを防ぐためである。
@@ -280,7 +282,7 @@ docker compose はファイル全体を展開するので、`${VAR:?message}` �
 変数展開はビルド時に一度だけ行い、展開した結果を `services.json` に書き込む。
 `docker run` 時の環境変数でサービスの設定を変えることはできない。
 展開した値（パスワードなど）は統合イメージの中に平文で残るので、統合イメージをレジストリに push する場合は注意が要る。
-この点は docs/compose.md に明記する。
+この点は docs/compose.md に書いてある。
 `--interpolate` を付けたビルドでは、展開に使った変数の名前（値は出さない）をビルドのログに出し、何が焼き込まれたかを利用者が確かめられるようにする。
 ログの行は `interpolated variables: <名前>, <名前>` の形であり、名前は昇順に並べる。
 対象は、compose ファイルの値と `env_file` の値の展開に使い、定義されていた変数である。
@@ -307,7 +309,7 @@ docker compose はファイル全体を展開するので、`${VAR:?message}` �
 ```yaml
 services:
   db:
-    image: mysql:8.0
+    image: mysql:8.4
     volumes:
       - ./initdb:/docker-entrypoint-initdb.d:ro   # 焼き込む
       - ./my.cnf:/etc/mysql/conf.d/my.cnf         # 焼き込む
@@ -343,7 +345,7 @@ runc が mount の先を、コンテナの rootfs の中でシンボリックリ
 
 焼き込みの規則は次のとおりである。
 
-- 焼き込んだ内容は、サービスごとに1枚のレイヤーにまとめ、サービスのイメージを平坦化したレイヤーの上に置く。イメージのレイヤーと分けるのは、ホストのファイルを変えたときに、イメージのレイヤーのキャッシュを捨てずに済ませるためである。
+- 焼き込んだ内容は、サービスごとに 1 枚のレイヤーにまとめ、サービスのイメージを平坦化したレイヤーの上に置く。イメージのレイヤーと分けるのは、ホストのファイルを変えたときに、イメージのレイヤーのキャッシュを捨てずに済ませるためである。
 - ディレクトリを焼き込むときは、ターゲットのディレクトリに opaque whiteout を置き、イメージにもともとあった中身を隠す。bind mount したときと同じく、ターゲットにはソースの中身だけが見えるようにするためである。ファイルを焼き込むときは whiteout を置かない。
 - ターゲットの祖先のうち、イメージにないディレクトリは、パーミッション 0755、所有者 root で作る。runc が mount の先のディレクトリを作るときと同じである。イメージにある祖先のディレクトリはレイヤーに書かない。書くと、イメージのディレクトリ（`/tmp` の 1777 など）のパーミッションと所有者を変えてしまうためである。
 - ファイルの所有者は root（uid 0、gid 0）にし、パーミッションはホストのもの（setuid、setgid、sticky を含む）を引き継ぎ、更新時刻は固定値にする。ホストの uid はコンテナ内では意味を持たず、更新時刻を固定すればソースの中身が同じ限りレイヤーのダイジェストが変わらないからである。
@@ -366,14 +368,13 @@ service db: baked file /home/u/app/my.cnf into /etc/mysql/my.cnf -> /etc/mysql/m
 
 項目の数はソースのディレクトリそのものを除いて数え、大きさは通常のファイルの合計である。
 どちらも焼き込まない項目（ソケットや、名前が `.wh.` で始まるものなど）を除いて数える。
-docs/compose.md にもこの点を明記する。
 
 `--bake-binds` をコマンドラインのオプションにし、`x-ocicompose` の設定にしない理由は、`--interpolate` と同じく、ホストのものをイメージに取り込むかどうかをビルドのたびに明示させるためである。
 
 ### x-ocicompose
 
 ocicompose 独自の設定は、トップレベルの `x-ocicompose` に書く。
-項目は試作と同じである。
+項目は次の 3 つである。
 
 ```yaml
 x-ocicompose:
@@ -386,13 +387,13 @@ x-ocicompose:
 
 ## イメージの取得
 
-`image` と `x-ocicompose.base` には、次の3種類の参照を書ける。
+`image` と `x-ocicompose.base` には、次の 3 種類の参照を書ける。
 
 | 書き方 | 取得元 |
 |---|---|
 | `docker-daemon:<ref>` | ローカルの Docker だけ |
 | `docker-archive:<path>` | `docker save` 形式の tar ファイル |
-| 接頭辞なしの参照（例：`mysql:8.0`） | `--pull` の値に従う |
+| 接頭辞なしの参照（例：`mysql:8.4`） | `--pull` の値に従う |
 
 接頭辞なしの参照の取得元は、`--pull` の値で次のように決まる。
 
@@ -418,11 +419,10 @@ x-ocicompose:
 
 1 でプラットフォームを指定しないのは、イメージがない場合と、対象のプラットフォームのものだけがない場合を区別するためである。
 
-イメージの読み出しには、試作と同じく `docker save` を使う。
+イメージの読み出しには `docker save` を使う。
 対象のプラットフォームのイメージだけを読むために `--platform` を付けるが、デーモンの API が 1.48 より古い場合は付けない（「動作環境」）。
 Docker API を直接使わず docker CLI を呼ぶ理由は、依存ライブラリを増やさず、利用者の docker context 設定（colima などの接続先）をそのまま使えるからである。
 
-アーキテクチャの確認も試作と同じである。
 取得したイメージのアーキテクチャが `--platform` と一致しない場合は、ビルドを止める。
 `missing` でローカルのイメージのアーキテクチャが一致しない場合も、レジストリへの切り替えはせずにエラーにする。
 エラーメッセージでは、`docker pull --platform` で取り直すか、`--pull always` を付けるよう案内する。
@@ -446,17 +446,17 @@ docker CLI が見つからないときに `missing` で続けるのは、`-o` �
 ビルドのログには、runner イメージと各サービスのイメージについて、取得元（ローカルの Docker、レジストリ、`docker save` 形式の tar ファイル）を 1 行ずつ出す。
 
 レジストリの認証には、go-containerregistry の既定の keychain（`~/.docker/config.json` と credential helper）を使う。
-Docker Hub への接続先を `registry-1.docker.io` に揃える処理（試作の `hubTransport`）は残す。
+Docker Hub への接続先は、`index.docker.io` から `registry-1.docker.io` に書き換えて揃える（`internal/image` の `hubTransport`）。
 docker CLI と同じ接続先を使えば、docker 向けに書いた送信先の許可リストがそのまま通るからである。
 
 ## 統合イメージの構造
 
-統合イメージのレイヤーと構成は、試作と同じにする。
+統合イメージのレイヤーと構成は次のとおりである。
 
 - runner イメージのレイヤーをそのまま下に置く。
-- サービスごとに、イメージを whiteout を適用して平坦化し、`/svc/<サービス名>/` の下に移した1枚のレイヤーを作る。
-- `--bake-binds` で焼き込むものがあるサービスには、その上に焼き込みのレイヤーを1枚置く。
-- 最後に、イメージ内用バイナリ（`/.ocicompose/ocicompose`）と起動設定（`/.ocicompose/services.json`）、`/oc` から `/.ocicompose/ocicompose` へのシンボリックリンクを収めた1枚のレイヤーを置く。
+- サービスごとに、イメージを whiteout を適用して平坦化し、`/svc/<サービス名>/` の下に移した 1 枚のレイヤーを作る。
+- `--bake-binds` で焼き込むものがあるサービスには、その上に焼き込みのレイヤーを 1 枚置く。
+- 最後に、イメージ内用バイナリ（`/.ocicompose/ocicompose`）と起動設定（`/.ocicompose/services.json`）、`/oc` から `/.ocicompose/ocicompose` へのシンボリックリンクを収めた 1 枚のレイヤーを置く。
 
 イメージの設定は次のように決める。
 
@@ -472,15 +472,15 @@ docker CLI と同じ接続先を使えば、docker 向けに書いた送信先�
 イメージ内用バイナリと `services.json` は同じビルドで書き込むので、通常は両者の版が食い違うことはない。
 `schemaVersion` は、どの版の ocicompose で作ったイメージかを調べるための情報であり、イメージ内用バイナリは自分の知らない版を読んだときにエラーで止まる。
 
-サービスのレイヤーの中身は、入力のイメージが同じなら同じになるように作る（試作と同じ）。
+サービスのレイヤーの中身は、入力のイメージが同じなら同じになるように作る。
 レイヤーのダイジェストが変わらないので、Docker のレイヤーキャッシュが効く。
-試作は平坦化の途中で作る一時ファイルを消していなかったので、本番実装ではビルドの終了時に消す。
+平坦化の途中で作る一時ファイルは、ビルドの作業ディレクトリの下にだけ作り、ビルドの終了時に作業ディレクトリごと消す。
 
 ## 実行時の動作
 
 ### サービスの起動
 
-init は、試作と同じ手順でサービスを起動する。
+init は、次の手順でサービスを起動する。
 
 1. `services.json` を読む。
 2. コンテナの `/etc/hosts` と、各サービスの rootfs の `/etc/hosts` に、全サービス名を `127.0.0.1` として書き込む。各サービスの rootfs の `/etc/resolv.conf` には、コンテナのものを複製する。
@@ -489,11 +489,10 @@ init は、試作と同じ手順でサービスを起動する。
 5. 全サービスが準備完了になったら `/run/ocicompose/ready` を作り、テストコマンドを `run` 経由で実行する。
 
 全サービスはコンテナのネットワーク名前空間を共有する。
-そのため、同じポートで待ち受けるサービスを2つ置くことはできない。
-この制約は docs/run.md に明記する。
+そのため、同じポートで待ち受けるサービスを 2 つ置くことはできない。
+この制約は docs/run.md に書いてある。
 
 準備完了を待つ時間は、環境変数 `OCICOMPOSE_READY_TIMEOUT` で変えられる（既定 180 秒）。
-この点も試作と同じである。
 
 ### 起動時の環境変数
 
@@ -503,7 +502,7 @@ init は、試作と同じ手順でサービスを起動する。
 ```yaml
 services:
   db:
-    image: mysql:8.0
+    image: mysql:8.4
     environment:
       MYSQL_DATABASE: app        # ビルド時に焼き込む
       MYSQL_ROOT_PASSWORD:       # 値なし。docker run -e で渡した値を使う
@@ -518,7 +517,7 @@ compose の仕様では、値なしの変数は「compose を実行したシェ�
 ocicompose ではビルドと実行が分かれるので、これを「統合イメージを起動したときのコンテナの環境変数から値を取る」と読み替える。
 この読み替えにより、パスワードなどの値をイメージに焼き込まずに済む。
 
-値なしの変数として扱う書き方は、次の3つである。
+値なしの変数として扱う書き方は、次の 3 つである。
 
 - リスト形式で `=` を含まない要素（`- MYSQL_ROOT_PASSWORD`）
 - マップ形式で値が null の要素（`MYSQL_ROOT_PASSWORD:`）
@@ -584,7 +583,7 @@ init がファイルを書く前に `exec` を実行した場合に、値なし�
 
 公式の mysql イメージは、`MYSQL_ROOT_PASSWORD` などをデータディレクトリの初回の初期化でだけ使う。
 そのため、初期状態を焼き込んだイメージ（「初期状態の焼き込み」を参照）では、起動時に値を変えても効果がない。
-この点は docs/run.md に明記する。
+この点は docs/run.md に書いてある。
 
 ### 停止
 
@@ -592,20 +591,19 @@ init は、SIGTERM か SIGINT を受け取るか、テストコマンドが終�
 停止の処理は、次の順に進む。
 
 1. 実行中のヘルスチェックのプロセスグループに SIGKILL を送る。
-2. テストコマンドが動いていれば、そのプロセスグループに SIGTERM を送り、終わるまで待つ。試作はテストコマンドにシグナルを送っていなかった。
+2. テストコマンドが動いていれば、そのプロセスグループに SIGTERM を送り、終わるまで待つ。
 3. 動いているサービスのうち、動いているほかのサービスから `depends_on` で依存されていないものに SIGTERM を送る。サービスが終わるたびに選び直す。これにより、サービスは `depends_on` の逆順に止まる。依存される側（DB など）が先に止まると、依存する側がエラーを出して終わることがあるからである。
 4. 停止の処理に入ってから待ち時間を過ぎても 2 と 3 が終わらなければ、残っているテストコマンドとサービスのすべてのプロセスグループに SIGKILL を送る。SIGTERM をまだ送っていないサービスにも送る。
 
 待ち時間は、手順全体で 1 つである。
-既定は 8 秒（試作は 20 秒）で、環境変数 `OCICOMPOSE_STOP_TIMEOUT` で変えられる。
+既定は 8 秒で、環境変数 `OCICOMPOSE_STOP_TIMEOUT` で変えられる。
 値の書き方は `OCICOMPOSE_READY_TIMEOUT` と同じで、Go の `time.ParseDuration` の書式（例：`8s`、`500ms`）の正の値である。
 既定を 10 秒より短くしたのは、Docker Engine の `docker stop` の既定の猶予が 10 秒であり、init の待ち時間がそれより長いと、init が SIGKILL を送る前に Docker がコンテナごと強制終了するからである。
 手順ごとに待ち時間を設けないのも、その合計が `docker stop` の猶予を超えないようにするためである。
 
 `docker stop -t` で猶予を延ばす場合は、`OCICOMPOSE_STOP_TIMEOUT` も、その猶予より短い範囲で延ばす。
-Docker Desktop は、デーモンの `default-stop-timeout` を 3 秒に設定することがある。
-この場合、`-t` を付けない `docker stop` は 3 秒でコンテナを強制終了するので、init の待ち時間の 8 秒に届かず、終了コードは 137 になる。
-init の停止の処理を最後まで動かすには、`docker stop -t 10` のように猶予を明示する。
+`docker stop` の既定の猶予が init の待ち時間より短い環境では、`-t` で猶予を明示しないと、init の停止の処理が最後まで動かない。
+Docker Desktop がこれに当たることと、その場合の指定の仕方は、[run.md の「`docker stop` の猶予との関係」](run.md#docker-stop-の猶予との関係)にある。
 
 テストコマンドが SIGTERM を無視すると、2 で待ち時間を使い切るので、サービスは SIGTERM を受け取らずに 4 の SIGKILL で止まる。
 サービスより先にテストコマンドを止めることを優先し、この動作を受け入れる。
@@ -614,8 +612,8 @@ init の停止の処理を最後まで動かすには、`docker stop -t 10` の�
 ### 初期状態の焼き込み
 
 マイグレーションと seed を流したあとのコンテナを `docker commit` すると、初期化済みの状態を持つイメージを作れる。
-試作では、この方法で準備完了までの時間が約 8.2 秒から 1.2〜2.5 秒に縮んだ。
-本番実装では専用のサブコマンドは設けず、`docker commit` を使う手順を docs/run.md で案内する。
+専用のサブコマンドは設けない。
+`docker commit` を使う手順と、準備完了までの時間の実測値は、[run.md の「初期状態の焼き込み」](run.md#初期状態の焼き込み)にある。
 
 焼き込むコンテナを `-e OCICOMPOSE_USER=...` を付けて起動した場合は、次のように値を空にする。
 空にしないと、焼き込んだイメージを使う全員のテストコマンドが、焼き込んだ人の uid で動く。
@@ -727,7 +725,7 @@ init は、起動の最初に、前回の実行の `runner.json` と準備完了
 
 #### uid が `/etc/passwd` にない場合
 
-決まった uid が runner イメージの `/etc/passwd` になく、0 でもない場合、init は次の2つを行う。
+決まった uid が runner イメージの `/etc/passwd` になく、0 でもない場合、init は次の 2 つを行う。
 指定の出所にはよらない。
 
 - `/etc/passwd` に、その uid と gid を持つ `ocicompose` という名前のエントリーを追加する。git や ssh など、自分のユーザー名を引けないと失敗するツールがあるためである。
@@ -754,7 +752,7 @@ init は起動のたびに、目印のある行を除いてからユーザーを
 
 `docker commit` は、`-e` で渡した `OCICOMPOSE_USER` の値もイメージの `Env` に引き継ぐ（「起動時の環境変数」を参照）。
 そのまま起動すると、`-e` を付けなくても、焼き込んだときのユーザーになる。
-避ける方法は「初期状態の焼き込み」に書く。
+避ける方法は「初期状態の焼き込み」にある。
 
 `/etc/passwd` は、同じディレクトリの一時ファイルに書いてから `rename` で置き換える。
 `docker run -v` でホストの `/etc/passwd` を bind mount している場合に、ホストのファイルを書き換えないためである。
@@ -783,26 +781,9 @@ init は起動のたびに、目印のある行を除いてからユーザーを
 
 ### サンプル
 
-`examples/runner-debian/Dockerfile` に、Debian 13 をベースにしたサンプルを置く。
-内容は次のとおりとする。
-
-```dockerfile
-FROM debian:13-slim
-RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates default-mysql-client redis-tools \
- && rm -rf /var/lib/apt/lists/*
-RUN useradd --create-home --uid 1000 --user-group runner
-USER runner
-WORKDIR /work
-```
-
-このサンプルは、`examples/` の結合テストの例（公式の mysql と redis に接続するスクリプト）を動かすための最小構成である。
-Java や Node.js のテストに使う場合の拡張方法（JDK を入れる、ビルドツールのキャッシュを置くなど）は、サンプルの README で説明する。
-
-Debian の `default-mysql-client` は MariaDB のクライアント（Debian 13 では 11.8）である。
-MySQL 8.4 の既定の認証方式（`caching_sha2_password`）で接続できることを確かめた。
-ただし、MariaDB 11.8 のクライアントは既定でサーバーの証明書を検証し、公式の mysql イメージが作る自己署名の証明書を拒否する。
-そのため、結合テストの例では `--skip-ssl-verify-server-cert` を付けて接続する。
+[examples/runner-debian](../examples/runner-debian/README.md) に、`debian:13-slim` をベースにした runner イメージのサンプルの Dockerfile と README を置いている。
+このサンプルは、[examples/mysql-redis](../examples/mysql-redis/README.md) の結合テストの例（公式の mysql と redis に接続するスクリプト）を動かすための最小構成であり、mysql と redis のクライアントを入れ、uid 1000 の一般ユーザーをテストコマンドのユーザーにする。
+Java や Node.js のテストに使う場合の拡張方法と、Debian の mysql のクライアント（MariaDB のクライアント）で MySQL 8.4 に接続するときの注意は、サンプルの README にある。
 
 ## 権限と安全性
 
@@ -823,14 +804,13 @@ Podman は `CAP_MKNOD` を既定で付けないので、代替モードで `/dev
 ### テストコマンドの権限を落とす機能
 
 `run` は、テストコマンドを実行する前に、ケーパビリティをすべて落とし、`no_new_privs` を立て、指定のユーザーに切り替える。
-この機能は試作のまま引き継ぐ。
 
 ただし、ocicompose はこの機能による安全性を保証しない。
 `docker exec` で起動したプロセスのケーパビリティは、コンテナランタイム（runc）がコンテナの起動設定に従って付けるものであり、コンテナ内の init からは制限できないからである。
 コンテナの起動設定から `CAP_SYS_ADMIN` を外せば制限できるが、そうすると公式イメージが動かない。
 そのため、`docker exec` を使える者は、`run` を通さずに特権のままコマンドを実行できる。
 
-docs/run.md と SECURITY.md では、この機能を「テストコマンドがサービスに意図せず干渉するのを防ぐための補助機能」と説明し、悪意のあるコードを閉じ込める用途には使えないと明記する。
+docs/run.md と SECURITY.md では、この機能を「テストコマンドがサービスに意図せず干渉するのを防ぐための補助機能」と説明し、悪意のあるコードを閉じ込める用途には使えないと書いてある。
 権限を落とす処理が仕様どおりに働かない不具合は、脆弱性ではなく通常の不具合として受け付ける。
 
 ## 動作環境
@@ -865,14 +845,14 @@ ocicompose が使う docker CLI の機能のうち、次の 2 つは Docker Engi
 
 タグを push すると、GitHub Actions が GoReleaser でビルドし、GitHub Releases に次のファイルを公開する。
 
-- `ocicompose_<version>_<os>_<arch>.tar.gz`（darwin と linux の amd64、arm64 の4種類）
+- `ocicompose_<version>_<os>_<arch>.tar.gz`（darwin と linux の amd64、arm64 の 4 種類）
 - `checksums.txt`
 - `packslip.sigstore.json`（packslip に対応する場合）
 
 ビルドの順序は次のとおりである。
 
 1. イメージ内用バイナリを linux/amd64 と linux/arm64 向けにビルドする（`CGO_ENABLED=0` で静的リンク）。
-2. 1 のバイナリを `go:embed` で埋め込んで、ホスト用 CLI を4種類のプラットフォーム向けにビルドする。
+2. 1 のバイナリを `go:embed` で埋め込んで、ホスト用 CLI を 4 種類のプラットフォーム向けにビルドする。
 
 `go install` でのインストールには対応しない。
 ホスト用 CLI のビルドに、事前にビルドしたイメージ内用バイナリが必要だからである。
@@ -903,42 +883,57 @@ packslip への対応は、GitHub Releases での配布ができてから追加�
 ```
 .
 ├── cmd/
-│   ├── ocicompose/          ホスト用 CLI
-│   └── ocicompose-init/     イメージ内用バイナリ（統合イメージには ocicompose の名前で置く）
+│   ├── ocicompose/       ホスト用 CLI
+│   └── ocicompose-init/  イメージ内用バイナリ（統合イメージには ocicompose の名前で置く）
 ├── internal/
-│   ├── compose/             compose ファイルの解析、検証、未対応項目の警告
-│   ├── image/               イメージの取得、平坦化、統合イメージの組み立て
-│   ├── spec/                services.json の型（両バイナリで共有）
-│   ├── supervisor/          init の本体（Linux 専用）
-│   ├── runner/              権限を落としてコマンドを実行する処理（Linux 専用）
-│   ├── rootfs/              chroot 先での PATH の解決、ユーザーの解決
-│   └── embedded/            イメージ内用バイナリの埋め込み
+│   ├── compose/          compose ファイルと env_file の解析、変数展開、未対応項目の警告
+│   ├── image/            イメージの取得、平坦化、bind の焼き込み、統合イメージの組み立て
+│   ├── spec/             services.json と runner.json などの型、統合イメージの中のパス（両バイナリで共有）
+│   ├── supervisor/       init の本体（Linux 固有の処理は supervisor_linux.go）
+│   ├── runner/           run、wait、exec の本体（Linux 固有の処理は runner_linux.go）
+│   ├── rootfs/           chroot 先での PATH の解決、ユーザーの解決
+│   ├── embedded/         イメージ内用バイナリの埋め込み
+│   └── version/          バージョン文字列（両バイナリで共有）
 ├── examples/
-│   ├── runner-debian/       runner イメージのサンプル
-│   └── mysql-redis/         公式の mysql と redis を使う結合テストの例
-├── e2e/                   E2E テスト（ビルドタグ e2e）
+│   ├── runner-debian/    runner イメージのサンプル
+│   └── mysql-redis/      公式の mysql と redis を使う結合テストの例
+├── e2e/                  E2E テスト（ビルドタグ e2e）
+│   └── testdata/         E2E テストの入力（compose ファイル、check.sh など）
 ├── docs/
-│   ├── design.md            この文書
-│   ├── background.md        背景と起動方式の比較
-│   ├── runner.md            runner イメージの作り方
-│   ├── compose.md           compose の対応範囲とビルドのオプション
-│   └── run.md               統合イメージの起動と初期状態の焼き込み
-├── testdata/
+│   ├── design.md         この文書
+│   ├── background.md     背景と起動方式の比較
+│   ├── runner.md         runner イメージの作り方
+│   ├── compose.md        compose の対応範囲とビルドのオプション
+│   └── run.md            統合イメージの起動と初期状態の焼き込み
+├── issues/               issue の Markdown ファイル
 ├── .github/
-│   ├── workflows/           CI、リリース
-│   └── ISSUE_TEMPLATE/
-├── .goreleaser.yaml
+│   ├── ISSUE_TEMPLATE/   issue のフォーム（不具合の報告、機能の要望）
+│   ├── workflows/
+│   │   └── ci.yml        手動で開始する CI
+│   └── dependabot.yml    Dependabot の設定
+├── .editorconfig
+├── .gitignore
+├── .golangci.yml         golangci-lint の設定
+├── mise.toml             開発ツールの版
+├── go.mod
+├── go.sum
 ├── Makefile
 ├── LICENSE
 ├── README.md
 ├── CONTRIBUTING.md
 ├── SECURITY.md
-└── CHANGELOG.md
+├── CHANGELOG.md
+├── CODEBASE.md           開発環境、ビルド手順、コードの配置の約束
+├── AGENTS.md             コーディングエージェント向けの規約
+└── CLAUDE.md             コーディングエージェント向けの規約（AGENTS.md と同じ）
 ```
 
-試作のうち、`demo/`（自作の mysql と redis のイメージを使う例）は引き継がない。
-自作イメージの Dockerfile が試作に含まれておらず、再現できないからである。
-mknod による代替モードの検証は、`/proc` を使わない小さなイメージ（busybox など）で E2E テストに組み込む。
+次のファイルは、まだない。
+予定の内容は issue にある。
+
+| ファイル | 内容 | issue |
+|---|---|---|
+| `.github/workflows/` のリリースのワークフローと `.goreleaser.yaml` | GitHub Releases への配布 | 0023 |
 
 ### OSS としての付帯ファイル
 
@@ -949,7 +944,7 @@ mknod による代替モードの検証は、`/proc` を使わない小さなイ
 | CONTRIBUTING.md | 受け付けるもの（issue）と受け付けないもの（コードの提供、外部からのプルリクエスト）、issue の書き方 |
 | SECURITY.md | 安全性を保証しない範囲（「権限と安全性」の節の内容）と、不具合の報告先 |
 | CHANGELOG.md | リリースごとの変更点。各変更を UPDATE（後方互換がある変更）、ADD（後方互換がある追加）、CHANGE（後方互換のない変更）、FIX（バグ修正）のどれかに分類し、リリース前の変更は `## develop` の見出しの下に書く |
-| .github/ISSUE_TEMPLATE | 不具合報告（ホスト OS、Docker のバージョン、起動オプション、compose.yml を書く欄）と機能要望 |
+| .github/ISSUE_TEMPLATE | 不具合の報告（`ocicompose info` の出力を貼る「環境」、実行した `ocicompose build` のコマンド、統合イメージの起動のコマンド、compose.yml、起きたこと、期待した動作、ログの欄）と機能の要望のフォーム。`config.yml` で白紙の issue を許し、脆弱性は非公開の脆弱性報告に案内する |
 | .github/workflows/ci.yml | 手動で開始する CI（「テストと CI」を参照） |
 | .github/dependabot.yml | Dependabot の設定 |
 
@@ -964,9 +959,10 @@ Dependabot の PR でも CI は自動で動かないので、PR ごとに手動�
 |---|---|---|
 | 単体テスト | compose の解析、`shellSplit`、`env_file` の読み込み、変数展開の有効と無効（無効時の警告を含む）、bind の判定（短い書式と長い書式）、PATH とユーザーの解決、平坦化（whiteout、ハードリンク）、レイヤーを重ねた結果の読み出し | macOS と Linux |
 | 結合テスト | 統合イメージの組み立て結果（レイヤーの中身、設定、ラベル、焼き込みのレイヤーの opaque whiteout と所有者）、runner イメージの検査のエラーと警告 | macOS と Linux。Docker なしで、`docker-archive:` の入力を使う |
-| E2E テスト | 公式の mysql と redis を使った起動、`--bake-binds` で焼き込んだ初期化スクリプト（`/docker-entrypoint-initdb.d`）の実行、`docker run -e` で渡した `MYSQL_ROOT_PASSWORD` での接続、`--no-bake-env` で焼き込まなかった変数の受け渡し、テストコマンドの終了コード、権限を落とす処理の確認、代替モード、停止処理、`--pull` の値ごとのイメージの取得元、古い API のデーモンからのイメージの取得、`OCICOMPOSE_USER` によるユーザーの上書き | GitHub Actions の Ubuntu ランナー（amd64、arm64）。Docker Engine を使う |
+| E2E テスト | 公式の mysql と redis を使った起動、`--bake-binds` で焼き込んだ初期化スクリプト（`/docker-entrypoint-initdb.d`）の実行、`docker run -e` で渡した値なしの変数の受け渡し（サービス、ヘルスチェック、`exec`）、`--no-bake-env` で焼き込まなかった変数の受け渡し、テストコマンドの終了コード、権限を落とす処理の確認、代替モード、停止処理、`healthcheck.retries` による unhealthy での終了、`--pull` の値ごとのイメージの取得元、古い API のデーモンからのイメージの取得、`OCICOMPOSE_USER` によるユーザーの上書き、`/oc` からの呼び出し、`info` の出力 | GitHub Actions の Ubuntu ランナー（amd64、arm64）。Docker Engine を使う。手元では Docker で `make e2e` を実行する |
 
-E2E テストでは、試作の `demo-runner/check.sh` と同じ観点（uid、CapEff、CapBnd、NoNewPrivs、mount の可否、ほかのサービスへのシグナルの可否）を確かめる。
+E2E テストでは、`e2e/testdata/check.sh` で、権限を落としたテストコマンドの uid、CapEff、CapBnd、NoNewPrivs、mount の可否、ほかのサービスのファイルへの書き込みの可否、ほかのサービスへのシグナルの可否を確かめる。
+mknod による代替モードは、`/proc` を使わない busybox のサービスで確かめる。
 macOS のホストでの E2E テストは CI に含めず、リリース前に手動で確かめる。
 GitHub Actions の Apple Silicon の macOS ランナーは入れ子の仮想化に対応しておらず、Docker を動かせないからである。
 macOS 上で確かめる対象は `build` の動作（イメージの取得、平坦化、`--load`）であり、コンテナ内の動作は Linux の E2E テストと変わらない。
@@ -979,24 +975,3 @@ private リポジトリでは、ランナーの利用がアカウントの利用
 1 回の開始で、`ubuntu-26.04` と `macos-26` での `make check` と `make build` を行い、それが成功したら `ubuntu-26.04` と `ubuntu-26.04-arm` での `make e2e` を行う。
 CI の結果は必須のステータスチェックにしない。
 開始しない限り結果が付かず、マージできなくなるためである。
-
-## 試作から変える点
-
-ここまでの各節で述べた変更を、実装の作業単位で並べる。
-
-- ホスト用 CLI とイメージ内用バイナリを分け、後者を埋め込む。
-- `must` と `log.Fatal` による終了をやめ、エラーを呼び出し元に返す。終了コードは「終了コード」の表に従う。
-- 未対応の compose 項目を警告し、`--strict` でエラーにする。
-- `env_file` と `healthcheck.retries` に対応する。
-- compose の変数展開と `.env` に対応し、`--interpolate` と `--env-file` を加える。変数展開は `--interpolate` を付けたときだけ行う。
-- ホストを bind する `volumes` を焼き込む `--bake-binds` を加える。
-- `environment` に値なしで書いた変数を、起動時のコンテナの環境変数からサービスに渡す。試作は値なしの変数を扱っていなかった。
-- `environment` と `env_file` の値を焼き込まない `--no-bake-env` を加える。
-- テストコマンドのユーザーを `OCICOMPOSE_USER` で上書きできるようにし、決まったユーザーを `/run/ocicompose/runner.json` に書く。
-- 接頭辞なしのイメージ参照を、ローカルの Docker から先に探す。
-- runner イメージの要件をビルド時に検査する。
-- 停止処理で、テストコマンドへのシグナル送信、依存の逆順での停止、待ち時間の変更を行う。
-- `services.json` に `schemaVersion` を、統合イメージに `io.ocicompose.version` ラベルを加える。
-- 平坦化で作る一時ファイルを、ビルドの終了時に消す。
-- `version` サブコマンドを加える。
-- 不具合の報告に要る情報を表示する `info` サブコマンドを加える。

@@ -18,7 +18,7 @@ import (
 	"github.com/Yasushi/ocicompose/internal/rootfs"
 )
 
-// whiteout の名前の接頭辞である（OCI image-spec の「Whiteouts」）。
+// whiteout に関する名前と名前の接頭辞である（OCI image-spec の「Whiteouts」）。
 const (
 	// whiteoutPrefix は、下のレイヤーの同名の項目を消す whiteout の接頭辞である。
 	whiteoutPrefix = ".wh."
@@ -545,7 +545,8 @@ func writeFlattened(w io.Writer, layers []v1.Layer, pl *plan, prefix string) err
 // hdr がハードリンクなら、リンク先を prefix の下の linkTarget に変える。
 //
 // 名前以外の属性（パーミッション、所有者、更新時刻、PAX のレコード）は入力のまま残す。
-// PAX のレコードのうち path と linkpath は、tar.Writer がヘッダーの値と一致しなければ書かないので、
+// PAX のレコードのうち path や linkpath などの、ヘッダーのフィールドに対応するキーは、
+// tar.Writer が PAXRecords から写さず、Name や Linkname などのフィールドの値から、必要なときだけ作り直すので、
 // 名前を変えても入力の古い名前は出力に残らない。
 // シンボリックリンクのリンク先は、chroot したサービスの中で解決されるので変えない。
 func outputHeader(hdr *tar.Header, name, linkTarget, prefix string) *tar.Header {

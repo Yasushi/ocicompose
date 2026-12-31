@@ -55,8 +55,9 @@ type EnvFileVar struct {
 	// 二重引用符の値の \$ は、展開で $ になるように $$ にしてある。
 	// LoadOptions.Interpolate が true なら、展開の対象の値は展開済みである。
 	// false の場合と、LoadOptions.DiscardEnvValues が true の場合は展開していない。
-	// nil は、= も : も含まない行（値なしの変数）を表す。KEY= と書いた行の空文字列とは区別する。
-	// 値なしの変数は、--interpolate の有無によらず展開せず、起動時のコンテナの環境変数から値を取る（0015）。
+	// nil は値なしの変数を表す。.env の書式では、変数名のあとに = も : もない行である。
+	// raw の書式では、= を含まない行である。raw の書式では : は区切りではないので、A:b は変数名 A:b の値なしの変数である。
+	// どちらの書式でも、KEY= と書いた行の空文字列とは区別する。値なしの変数の扱いは EnvVar.Value と同じである。
 	Value *string
 	// Expand は、値がまだ展開されておらず、展開の対象かどうかである。
 	// .env の書式の引用符なしの値と二重引用符の値は true、一重引用符の値と raw の書式の値は false である。
@@ -250,7 +251,7 @@ func loadEnvFiles(p *Project, composePath string, penv *projectEnv, discard bool
 // 展開の対象でない変数（一重引用符、raw の書式、値なし）は変えない。
 //
 // 展開に使う値は、次の順で探し、先に見つかったものを使う。
-// compose-go の resolveEnvironment が loadEnvFile に渡す探索関数と、dotenv の expandVariables の順序である（0012 の問い 1）。
+// compose-go の resolveEnvironment が loadEnvFile に渡す探索関数と、dotenv の expandVariables の順序である（docs/design.md の「変数展開」）。
 //  1. プロジェクトの環境 penv（シェルの環境変数、次に .env か --env-file のファイル）。
 //  2. 同じサービスの environment で値を持つ変数 env。
 //  3. 同じサービスの env_file で先に読んだ変数 prev。
@@ -368,11 +369,12 @@ var dotenvEscape = regexp.MustCompile(`(\\(?:[abcfnrtv$"\\]|0\d{0,3}))`)
 //   - 変数を展開しない。展開の対象かどうかを envEntry.expand に記録し、展開は呼び出し側（Load）が行う。
 //     compose-go と同じく、展開に使う値を探す範囲は、前の行の展開したあとの値を含む。
 //   - 値なしの変数を、値を探さずに値なし（value が nil）として返す。
-//     env_file では起動時に値を取り（0015）、.env と --env-file では loadProjectEnv が compose-go と同じく値を探す。
+//     env_file では起動時に値を取り（EnvVar.Value を参照）、.env と --env-file では loadProjectEnv が compose-go と同じく値を探す。
 //   - 空白を含む変数名をエラーにする。compose-go は空白のうち ' ' を含む名前だけを拒み、タブなどを含む名前を受け付ける。
 //     空の変数名は、compose-go v2.17.0 もエラーにする（key cannot be empty）。
-//   - export だけの行を、変数名 export の値なしの変数とする。
-//     compose-go v2.17.0 は、export のあとの改行を export の後ろの空白として取り除き、空の変数名としてエラーにする（v2.16.2 は警告なしに読み飛ばした）。
+//   - export だけの行（export の後ろに空白だけが続く行を含む）を、変数名 export の値なしの変数とする。
+//     compose-go v2.17.0 は、export と、後ろの改行を含む空白を取り除き、変数名を空として key cannot be empty のエラーにする。
+//     ocicompose はこの行をエラーにせず、export を変数名として読む。
 //   - 誤りの行の番号を、定義が始まる行にする。compose-go は、閉じていない引用符を、閉じ引用符を探して読み進めたファイルの末尾の行として報告する。
 type dotenvParser struct {
 	src string
@@ -438,10 +440,7 @@ func (p *dotenvParser) statement() (envEntry, *envSyntaxError) {
 	line := p.lineAt(start)
 	rest := p.src[p.pos:]
 	// 行頭の export は取り除く。compose-go の exportRegex（^export\s+）と同じく、後ろに空白が続く場合だけである。
-	// ただし、空白の後ろが行末なら取り除かず、export を変数名として読む。
-	// compose-go v2.17.0 は、この行の export と後ろの改行を取り除き、変数名を空として key cannot be empty のエラーにする。
-	// v2.16.2 は、空の変数名の値を探して見つけられず、この行を警告なしに読み飛ばした。
-	// ocicompose は、0013 で決めたとおり、書いた行が結果から黙って消えないように、export だけの行を変数名 export の値なしの変数とする。
+	// ただし、空白の後ろが行末なら取り除かず、export を変数名として読む（compose-go との違いは dotenvParser のコメントを参照）。
 	if after, ok := strings.CutPrefix(rest, "export"); ok && after != "" && strings.ContainsRune("\t\f\r ", rune(after[0])) {
 		if trimmed := strings.TrimLeftFunc(after, isEnvSpace); trimmed != "" && trimmed[0] != '\n' {
 			rest = trimmed

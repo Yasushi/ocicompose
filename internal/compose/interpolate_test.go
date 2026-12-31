@@ -204,7 +204,7 @@ func TestInterpolateLogrus(t *testing.T) {
 	if got := l.ReplaceHooks(hooks); len(got) != 0 {
 		t.Errorf("logrus の標準ロガーのフックが元に戻っていない: %v", got)
 	}
-	// 展開の外で書いた警告は、これまでどおり出力先に書かれる（水準を警告に戻してから確かめる）。
+	// 展開の外で書いた警告は、出力先に書かれる（水準を警告に戻してから確かめる）。
 	l.SetLevel(logrus.WarnLevel)
 	logrus.Warn("after")
 	if !strings.Contains(buf.String(), "after") {
@@ -261,7 +261,7 @@ services:
 		if v, ok := envValue(a, "SHARED"); !ok || v != "" {
 			t.Errorf("SHARED が %q（定義 %t）、期待値は空文字列", v, ok)
 		}
-		// !!int の 3 は展開の対象ではなく、これまでどおり整数として読む。
+		// !!int の 3 は展開の対象ではなく、整数として読む。
 		if a.Healthcheck == nil || a.Healthcheck.Retries != 3 {
 			t.Errorf("retries が %+v、期待値は 3", a.Healthcheck)
 		}
@@ -343,7 +343,7 @@ func TestInterpolateTypes(t *testing.T) {
 			err: `c.yml:5:16: services.s.healthcheck.retries: must be an integer: the interpolated value is ""`},
 		{name: "retries が負", yaml: hc + "retries: ${R}\n", vars: map[string]string{"R": "-1"},
 			err: `c.yml:5:16: services.s.healthcheck.retries: must not be negative: -1`},
-		// 変数の記法を含まない "3" は、--interpolate を付けてもエラーのままである（0014）。
+		// 変数の記法を含まない "3" は展開した値ではないので、--interpolate を付けても !!int でない値としてエラーになる（retries のコメントを参照）。
 		{name: "引用符で囲んだ retries", yaml: hc + "retries: \"3\"\n",
 			err: `c.yml:5:16: services.s.healthcheck.retries: must be a non-negative integer`},
 		// アンカーで共有したノードでも、decoder が retries として読む位置で変換する。
@@ -667,9 +667,9 @@ func TestLoadInterpolateProjectEnvErrors(t *testing.T) {
 	})
 }
 
-// TestLoadInterpolateEnvFile0012 は、env_file の値の展開が、0012 で確かめた docker compose v5.7.1 の出力と一致することを確かめる。
+// TestLoadInterpolateEnvFileCompat は、env_file の値の展開が、0012 で確かめた docker compose v5.7.1 の出力と一致することを確かめる。
 // 0012 の「確かめに使ったファイル」と同じファイルを置き、同じ環境変数で Load する。
-func TestLoadInterpolateEnvFile0012(t *testing.T) {
+func TestLoadInterpolateEnvFileCompat(t *testing.T) {
 	// value は、変数 name の期待する値である。nil は値なし（起動時に値を取る変数）を表す。
 	type value struct {
 		name  string
@@ -721,7 +721,8 @@ func TestLoadInterpolateEnvFile0012(t *testing.T) {
 			{"PREV", str("first")}, {"REFPREV", str("first-x")},
 			// environment の値を参照する。
 			{"REFENV", str("from-environment")},
-			// 値なしの変数は展開せず、起動時に値を取る（0015）。0012 の docker compose はビルド時に値を取るが、ocicompose は扱いを変えている。
+			// 値なしの変数は展開せず、起動時に値を取る（EnvVar.Value を参照）。
+			// 0012 の docker compose は compose を実行したときに値を探すが、ocicompose は起動時に値を取るので、この 4 つは 0012 の出力によらず値なしを期待する。
 			{"INH_SHELL", nil}, {"INH_UNSET", nil}, {"INH_DOTENV", nil}, {"INH_EMPTY_SHELL", nil},
 			{"EMPTYV", str("")}, {"EXPORTED", str("yes")}, {"SPACED", str("val")},
 			{"INLINE", str("val")}, {"NOINLINE", str("val# not")}, {"DQINLINE", str("val # not")},

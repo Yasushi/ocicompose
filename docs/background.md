@@ -49,7 +49,6 @@ ocicompose は起動を `docker run` 1 回に収める代わりに `CAP_SYS_ADMI
 
 ## 既存ツールとの比較
 
-では、同じことをする既製のツールはなかったのだろうか。
 2026-12-20 の調査では、既存の公式イメージをそのまま使い、`docker run` 1 回で複数のサービスとテストを起動する汎用のツールは見つからなかった。
 
 方式が最も近いのは [StartOS](https://fosdem.org/schedule/event/fosdem-2024-3063-using-chroots-in-a-single-linux-container-as-an-alternative-to-docker-compose) が内部で使う仕組みである。
@@ -61,7 +60,7 @@ ocicompose とは次の 2 点が違う。
 - StartOS の中だけで使う機構であり、compose ファイルを読むツールとしては提供されていない。
 
 ほかの手法は、公式イメージを使えないか、起動の仕組みを持たないか、コンテナの外に Docker やエンジンを必要とする。
-表の「の行のとおり」は「[起動方式の比較](#起動方式の比較)」の表の行を指す。
+表で「『Pod 型』の行のとおり」のように書いた箇所は、「[起動方式の比較](#起動方式の比較)」の表のその行と同じであることを表す。
 
 | 手法 | まとめ方 | 起動の単位 | 必要な権限と前提 | 公式イメージ | ocicompose の用途との近さ |
 |---|---|---|---|---|---|
@@ -76,7 +75,7 @@ ocicompose とは次の 2 点が違う。
 | [Testcontainers の ComposeContainer](https://java.testcontainers.org/modules/docker_compose) | テストコードから compose ファイルを起動する | 複数のコンテナ | Docker デーモンへの接続 | そのまま使う | 目的は同じ。Docker への接続が要る |
 | [Dagger のサービス](https://docs.dagger.io/features/services) | パイプラインの中でサービスをつなぐ | 複数のコンテナ | Dagger エンジン | そのまま使う | 目的は同じ。エンジンが要る |
 | [GitHub Actions のサービスコンテナ](https://docs.github.com/en/actions/tutorials/use-containerized-services/use-docker-service-containers) | ジョブごとにサービスを起動する | 複数のコンテナ | Linux ランナー | そのまま使う | CI だけで使える |
-| [Podman の Pod（kube play）](https://manpages.ubuntu.com/manpages/resolute/man1/docker-kube-play.1.html) | Pod の単位で複数のコンテナを作る | 複数のコンテナ | Podman。ほかは「Pod 型」の行のとおり | そのまま使う | Docker を前提にした環境では使えない |
+| [Podman の Pod（kube play）](https://manpages.ubuntu.com/manpages/resolute/man1/podman-kube-play.1.html) | Pod の単位で複数のコンテナを作る | 複数のコンテナ | Podman。ほかは「Pod 型」の行のとおり | そのまま使う | Docker を前提にした環境では使えない |
 | [process-compose](https://github.com/f1bonacc1/process-compose/)、[services-flake](https://github.com/juspay/services-flake)、[devenv](https://devenv.sh/processes/) | ホストのプロセスとして起動する | プロセスの集まり | Nix など | 使わない | コンテナを使わないので、隔離がない |
 | [udocker](https://indigo-dc.github.io/udocker/user_manual.html) | PRoot などでユーザー空間から実行する | 1 イメージずつ | root 不要。ほかは「ptrace でパスを書き換える」の行のとおり | そのまま使う | 複数のイメージを束ねる機能がない |
 

@@ -228,12 +228,7 @@ func (d *Duration) UnmarshalJSON(b []byte) error {
 //   - s が nil である
 //   - s.SchemaVersion と SchemaVersion が不一致である（ErrUnsupportedSchemaVersion を包む）。
 //     版を設定し忘れたイメージを作らないためである
-//   - 時間が負である。Decode が読めない services.json になるためである
-//   - ヘルスチェックの Retries が負である。Decode が読めない services.json になるためである
-//   - RuntimeEnv の名前が空である、= を含む、または同じサービスの中で重複する。Decode が読めない services.json になるためである
-//   - 依存の条件が ConditionStarted と ConditionHealthy のどちらでもない。Decode が読めない services.json になるためである
-//   - 文字列に UTF-8 として不正なバイト列が含まれる。
-//     U+FFFD に置き換えて書き出すと、compose に書いた値と異なる値が統合イメージに入るためである
+//   - 値が、Marshal と Decode で共通の値の検査（check を参照）に通らない
 func Marshal(s *Spec) ([]byte, error) {
 	if s == nil {
 		return nil, errors.New("spec must not be nil")
@@ -259,12 +254,9 @@ func Marshal(s *Spec) ([]byte, error) {
 //     大文字と小文字だけが違うキー（"SchemaVersion" など）は schemaVersion として扱わないので、版がない場合にあたる
 //   - 未知のキーがある。大文字と小文字だけが違うキー（"WorkDir" など）も未知のキーとして扱う
 //   - 同じオブジェクトの中に同じキーが重複している
-//   - 時間が文字列でない、時間の文字列が解析できない、または時間が負である
-//   - ヘルスチェックの retries が整数でない、または負である
-//   - runtimeEnv の名前が空である、= を含む、または同じサービスの中で重複する
-//   - 依存の条件が ConditionStarted と ConditionHealthy のどちらでもない
-//   - 文字列に UTF-8 として不正なバイト列が含まれる。U+FFFD に置き換えて読むことはしない
+//   - 値の型が違う（時間が文字列でない、ヘルスチェックの retries が整数でない、など）か、時間の文字列が解析できない
 //   - JSON の値のあとに、空白以外のデータが続く
+//   - 値が、Marshal と Decode で共通の値の検査（check を参照）に通らない
 //
 // サービス名の重複など、複数の値を突き合わせる中身の意味の検査はしない。書き出す側の compose の解析で検査するためである。
 func Decode(r io.Reader) (*Spec, error) {
@@ -301,10 +293,16 @@ func Decode(r io.Reader) (*Spec, error) {
 // check は、Marshal と Decode で共通の、サービスごとの値の検査を行う。
 // メッセージにはサービス名を含め、どのサービスの設定かを特定できるようにする。
 //
-//   - ヘルスチェックの Retries が負でないこと。負の Retries は、0（上限なし）とも正の回数とも解釈できないためである。
-//   - RuntimeEnv の名前が空でなく、= を含まず、同じサービスの中で重複しないこと。
+// Marshal と Decode は同じ値をエラーにする。Marshal が、Decode の読めない services.json を書き出さないようにするためである。
+// 共通の値の検査は次のとおりであり、括弧の中はその検査を行う場所である。
+//   - ヘルスチェックの Retries が負でないこと（check）。負の Retries は、0（上限なし）とも正の回数とも解釈できないためである。
+//   - RuntimeEnv の名前が空でなく、= を含まず、同じサービスの中で重複しないこと（check）。
 //     init は名前に = を付けてコンテナの環境変数を探すので、空の名前と = を含む名前は意図しない変数に一致する。
 //     重複は、build が名前を一意にして書き出すので、手で書き換えた services.json でだけ起きる。
+//   - 時間が負でないこと（Duration の MarshalJSON と UnmarshalJSON）。
+//   - 依存の条件が ConditionStarted か ConditionHealthy であること（Condition の MarshalJSON と UnmarshalJSON）。
+//   - 文字列が UTF-8 として正しいバイト列であること（encoding/json/v2）。
+//     U+FFFD に置き換えて読み書きすると、compose に書いた値と異なる値が統合イメージで使われるためである。
 func check(s *Spec) error {
 	for _, svc := range s.Services {
 		if svc.Health != nil && svc.Health.Retries < 0 {
@@ -328,8 +326,7 @@ func check(s *Spec) error {
 
 // Load は path にある services.json を読み込む。検査の内容は Decode と同じである。
 func Load(path string) (*Spec, error) {
-	// path は呼び出し側が決める services.json の位置であり、任意のファイルを読む意図がある。
-	f, err := os.Open(path) //nolint:gosec // 読むファイルのパスは呼び出し側が指定するものである
+	f, err := os.Open(path) //nolint:gosec // G304: path は呼び出し側が決める services.json の位置であり、任意のファイルを読む意図がある
 	if err != nil {
 		return nil, fmt.Errorf("open spec: %w", err)
 	}

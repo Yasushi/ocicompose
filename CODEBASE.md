@@ -56,7 +56,6 @@ mise を有効にしたシェル（`mise activate`）で実行するか、`mise 
 | `make e2e` | `build` のあと、手元の Docker で E2E テスト（`go test -tags e2e ./e2e/...`）を実行する |
 | `make clean` | `bin/` と、埋め込み用にビルドしたイメージ内用バイナリを消す |
 
-
 `go build` には、`make` 経由で常に次のオプションを付ける。
 
 - `CGO_ENABLED=0`：静的リンクにする。イメージ内用バイナリは任意の runner イメージの上で動く必要があり、libc に依存できないためである。
@@ -99,7 +98,7 @@ podman が、受け取った `detachKeys` を docker CLI の期待する形式�
 この場合は、`detachKeys` のない `config.json` を置いたディレクトリを `DOCKER_CONFIG` に指定して実行する。
 
 停止の処理を確かめるテストは、`docker stop -t 10` で猶予を明示する。
-Docker Desktop はデーモンの `default-stop-timeout` を 3 秒に設定することがあり、`-t` を省くと init の既定の待ち時間（8 秒）に届く前に Docker がコンテナを強制終了するためである。
+Docker Desktop のデーモンの `default-stop-timeout`（[docs/run.md](docs/run.md#docker-stop-の猶予との関係)）に左右されずに、init の既定の待ち時間（8 秒）による停止を確かめるためである。
 
 E2E テストを `make check` に含めないのは、Docker とネットワークを必要とし、時間がかかるためである。
 ビルドタグで分けているので、`go test ./...` は `e2e/` のテストをビルドしない。
@@ -235,7 +234,6 @@ Go のファイルと Makefile はタブでインデントし、それ以外は�
 ## コードの配置
 
 現時点のディレクトリ構成は次のとおりである。
-docs/design.md の「リポジトリの構成」にあるほかのパッケージは、実装に合わせて追加する。
 
 | パス | 内容 |
 |---|---|
@@ -258,15 +256,11 @@ docs/design.md の「リポジトリの構成」にあるほかのパッケー�
 | `.github/dependabot.yml` | Dependabot の設定 |
 | `issues/` | issue の Markdown ファイル。運用は issues-workflow-pr スキルに従う |
 
-`internal/version` は docs/design.md の構成にないパッケージである。
-ホスト用 CLI とイメージ内用バイナリの両方が同じバージョン文字列を使うため、共有のパッケージとして設けた。
+`internal/version` は、ホスト用 CLI とイメージ内用バイナリが同じバージョン文字列を表示するためのパッケージである。
 
 各 `main` パッケージは、処理の本体を `run(args []string, stdout, stderr io.Writer) int` に置き、`main` は `os.Exit(run(...))` だけを行う。
 テストから引数と出力先を渡して `run` を呼び、終了コードと出力を確かめるためである。
 終了コードは docs/design.md の「終了コード」の表に従い、引数と compose ファイルの誤りは 2、それ以外の失敗は 1 にする。
-
-試作（`poc/`）はリポジトリに含めていない。
-手元に置く場合も、Makefile は `./poc/` 以下を再ビルドの判定の対象から外している。
 
 ## 利用者向けの文書
 

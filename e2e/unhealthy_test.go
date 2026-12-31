@@ -37,6 +37,6 @@ func TestUnhealthy(t *testing.T) {
 	}
 	// 待つ時間（10 分）よりはるかに早く終わる。コンテナの起動と停止の時間を見込んで、上限を 1 分にする。
 	if elapsed >= time.Minute {
-		t.Errorf("終わるまでに %s 掛かった。準備完了を待つ時間より早く終わっていない\n%s", elapsed, r)
+		t.Errorf("終わるまでに %s かかった。準備完了を待つ時間より早く終わっていない\n%s", elapsed, r)
 	}
 }

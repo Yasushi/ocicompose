@@ -1,9 +1,13 @@
-// Package rootfs は、chroot 先の rootfs を起点にパスとユーザーを解決する処理を、chroot する前のプロセスに提供する。
+// Package rootfs は、chroot 先の rootfs を起点に、シンボリックリンクの解決、PATH の探索、ユーザーの解決を行う。
 //
 // サービスは統合イメージの /svc/<サービス名> に chroot して動き、テストコマンドは runner の rootfs（統合イメージの /）で動く。
 // コマンドの PATH 探索と、ユーザーの指定からの uid と gid の決定は、chroot する前の init が行う。
-// このパッケージは、rootfs のパスを起点に、rootfs の中のファイルだけを読んで解決する。
+// Resolve、LookPath、LookupUser は、rootfs のパスを起点に、rootfs の中のファイルだけを読んで解決する。
 // ホストの（統合イメージの）/etc/passwd や PATH で解決すると、サービスのイメージにあるユーザーとコマンドを引けないためである。
+//
+// シンボリックリンクの解決の規則は ResolveFunc に、/etc/passwd と /etc/group の内容からのユーザーの解決は ParseUser に切り出してある。
+// どちらもファイルシステムを直接読まないので、ホスト用 CLI の build も、展開していないイメージの中で、
+// bind の焼き込みのターゲットの解決（internal/image）と runner イメージのユーザーの検査（cmd/ocicompose）に使う。
 //
 // このパッケージは Linux 固有の型とビルドタグを使わず、macOS でもビルドとテストができる。
 package rootfs

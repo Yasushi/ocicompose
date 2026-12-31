@@ -157,6 +157,7 @@ docker exec it /oc wait
 ## 停止
 
 コンテナを止めるときは `docker stop -t 10` のように猶予を明示する。
+理由は「[`docker stop` の猶予との関係](#docker-stop-の猶予との関係)」にある。
 
 init は、SIGTERM か SIGINT を受け取ったとき、テストコマンドが終わったとき、サービスが異常終了したときに、次の順で停止の処理を行う。
 

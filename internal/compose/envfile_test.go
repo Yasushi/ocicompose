@@ -16,7 +16,7 @@ import (
 // 解析器（parseDotenv、parseRawEnv）と --interpolate なしの Load は変数を展開しないので、
 // docker compose が展開した値ではなく、展開する前の値と、展開の対象かどうか（Expand）を期待値にする。
 // 展開の対象かどうかは、docker compose が展開した値（0012 の出力 A から E）と照らして決めている。
-// 展開した値が docker compose と一致することは、interpolate_test.go の TestLoadInterpolateEnvFile0012 で確かめる。
+// 展開した値が docker compose と一致することは、interpolate_test.go の TestLoadInterpolateEnvFileCompat で確かめる。
 
 // formatEnvFileVar は、失敗の報告のために v を読める形にする。Value の nil と空文字列を区別して書き出す。
 func formatEnvFileVar(v EnvFileVar) string {

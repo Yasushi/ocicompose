@@ -34,7 +34,7 @@ import (
 )
 
 // envInitBinary は、埋め込んだイメージ内用バイナリの代わりに使うファイルを指定する環境変数である。
-// 開発者が手元でビルドしたイメージ内用バイナリを試すための、開発者向けの環境変数である（docs/design.md の「ホスト用 CLI」）。
+// 開発者が手元でビルドしたイメージ内用バイナリを試すためのものである（docs/design.md の「ホスト用 CLI」）。
 const envInitBinary = "OCICOMPOSE_INIT_BINARY"
 
 // buildSynopsis は build サブコマンドの書式の行である。
@@ -386,7 +386,6 @@ func build(ctx context.Context, opts *buildOptions, log io.Writer) (err error) {
 // images は project.Services と同じ順に並べたサービスのイメージである。
 // bakes は、サービス名から、そのサービスに焼き込む bind への対応である（scanBinds の結果）。
 // 焼き込む bind があるサービスは、平坦化したレイヤーの上に焼き込みのレイヤーを作り、焼き込んだ bind ごとに 1 行を log に書く。
-// noBakeEnv は serviceSpec に渡す。
 // 返す Spec の Runner は設定しないので、呼び出し側が設定する。
 func servicesOf(ctx context.Context, project *compose.Project, images []v1.Image, bakes map[string][]bakeBind, noBakeEnv bool, workDir string, log io.Writer) (*spec.Spec, []image.AssembledService, error) {
 	s := &spec.Spec{SchemaVersion: spec.SchemaVersion, Services: make([]spec.Service, 0, len(project.Services))}

@@ -20,6 +20,7 @@ body:
     id: build-command
     attributes:
       label: 実行した `ocicompose build` のコマンド
+      description: "`ocicompose info` の不具合や、ほかの人が作った統合イメージの不具合などで分からない場合は、「分からない」と書いてください。"
       render: sh
     validations:
       required: true
