@@ -3,7 +3,6 @@ package main
 import (
 	"archive/tar"
 	"bytes"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -26,17 +25,6 @@ const (
 	etcUsers  = "root:x:0:0:root:/root:/bin/sh\ntester:x:1000:1000::/home/tester:/bin/sh\n"
 	etcGroups = "root:x:0:\nstaff:x:50:\n"
 )
-
-// testEntry は、中身のない項目を返す。
-func testEntry(typeflag byte, name, linkname string) testItem {
-	return testItem{hdr: tar.Header{Typeflag: typeflag, Name: name, Linkname: linkname, Mode: 0o755}}
-}
-
-// testDir はディレクトリの項目を返す。
-func testDir(name string) testItem { return testEntry(tar.TypeDir, name, "") }
-
-// testSymlink はシンボリックリンクの項目を返す。
-func testSymlink(name, target string) testItem { return testEntry(tar.TypeSymlink, name, target) }
 
 // runnerCase は、runner イメージの検査の 1 つのケースの入力である。
 type runnerCase struct {
@@ -87,13 +75,7 @@ func (tc *runnerCase) build(t *testing.T) (code int, stderr, out string) {
 	code, stdout, stderr := e.runBuildCmd(t, args...)
 	checkOutput(t, "標準出力", stdout, "")
 	if code != exitOK {
-		entries, err := os.ReadDir(e.out)
-		if err != nil {
-			t.Fatalf("書き出し先のディレクトリを読めなかった: %v", err)
-		}
-		if len(entries) != 0 {
-			t.Errorf("失敗したのに、書き出し先のディレクトリに %d 個の項目が残っている（先頭は %s）", len(entries), entries[0].Name())
-		}
+		e.checkOutDirEmpty(t)
 	}
 	return code, stderr, out
 }
