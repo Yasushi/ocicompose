@@ -1,0 +1,15 @@
+# build だけを書いたサービスで、docker compose がビルドしたイメージを使うことの確認に使う compose ファイル（TestComposeBuild）。
+# app は image を書かないので、ocicompose は docker compose と同じ <プロジェクト名>-app を補い、ローカルの Docker から読む。
+# ヘルスチェックは、Dockerfile が書き込んだファイルを確かめる。統合イメージの app が docker compose のビルドしたイメージであることを、
+# 準備完了を待ってテストコマンドが終了コード 0 で終わることで確かめる。
+x-ocicompose:
+  base: docker-daemon:ocicompose-e2e/runner-debian:latest
+
+services:
+  app:
+    build: .
+    healthcheck:
+      test: ["CMD", "grep", "-q", "built-by-docker-compose", "/marker"]
+      interval: 200ms
+      timeout: 1s
+      retries: 3

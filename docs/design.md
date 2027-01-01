@@ -75,7 +75,7 @@ ocicompose は、ホストで動く**ホスト用 CLI**（`ocicompose`）と、�
 ### ホスト用 CLI
 
 ```
-ocicompose build [-f compose.yml] -t <tag> (--load | -o <file.tar>) [--platform linux/<arch>] [--pull missing|always|never] [--interpolate] [--env-file <path>]... [--bake-binds] [--no-bake-env] [--strict]
+ocicompose build [-f compose.yml] [-p <project>] -t <tag> (--load | -o <file.tar>) [--platform linux/<arch>] [--pull missing|always|never] [--interpolate] [--env-file <path>]... [--bake-binds] [--no-bake-env] [--strict]
 ocicompose info
 ocicompose version
 ```
@@ -83,6 +83,7 @@ ocicompose version
 `build` の各オプションの意味は次のとおりである。
 
 - `-f`：compose ファイルのパス。既定は `compose.yml` である。`env_file` などの相対パスは、このファイルのあるディレクトリを起点に解決する。
+- `-p`（`--project-name`）：プロジェクト名。`build` だけを書いたサービスのイメージ名に使う。正規化した結果と一致しない値はエラーにする。詳細は「build だけを書いたサービス」で述べる。
 - `-t`：統合イメージのタグ。必須である。
 - `--load`：ローカルの Docker に読み込む（`docker load` を使う）。docker CLI が見つからなければ、イメージを取得する前にエラーにする。
 - `-o`：`docker load` で読める tar ファイルを書き出す。`--load` と同時に指定できる。どちらか一方は必須である。
@@ -165,6 +166,8 @@ docker exec <コンテナ> /oc run -- <cmd>
 対応する項目は次のとおりである。
 
 - `image`、`entrypoint`、`command`、`environment`、`user`、`working_dir`
+- `build`：ビルドはせず、docker compose がビルドしたイメージを使う。値は文字列とマップのどちらでもよく、中身は読まない。`image` を書かなかったサービスのイメージ名の決め方は「build だけを書いたサービス」で述べる。`image` と `build` の両方を書いたサービスは `image` を使う
+- トップレベルの `name`：`build` だけを書いたサービスのプロジェクト名に使う
 - `depends_on`（リスト形式と、`condition` が `service_started` または `service_healthy` のマップ形式）
 - `healthcheck`（`test`、`interval`、`timeout`、`start_period`、`disable`）。`test`、`interval`、`timeout`、`start_period` は項目ごとに、省略した場合はイメージの `HEALTHCHECK` の値を使う。Docker Engine と同じ扱いである。`CMD-SHELL` の形の `test`（文字列で書いた `test` を含む）は、Docker Engine と同じく、サービスのイメージの `SHELL` で実行し、`SHELL` がなければ `/bin/sh -c` で実行する。どちらにもない時間は、`interval` を 2 秒、`timeout` を 5 秒、`start_period` を 0 にする。Docker の既定値（30 秒）より短くし、準備完了までの時間を縮めるためである。
 - `volumes` のうち、ホストのファイルやディレクトリを bind するもの（`--bake-binds` を付けたときだけ）。詳細は「bind の焼き込み」で述べる。
@@ -183,7 +186,7 @@ ocicompose はサービスが終了することを異常として扱うため、
 
 ### 対応しない項目
 
-上に挙げた以外の項目（`ports`、`networks`、`build`、`restart`、`tmpfs`、`profiles` など）は、警告を出して無視する。
+上に挙げた以外の項目（`ports`、`networks`、`restart`、`tmpfs`、`profiles` など）は、警告を出して無視する。
 `volumes` のうち、名前付きボリュームと `type: volume`、`type: tmpfs` などの bind 以外のもの、および `--bake-binds` を付けていないときの bind も、同じく警告して無視する。
 `volumes` の警告は要素ごとに出す。
 短い書式の 3 つ目の区間に書く指定のうち、`rw`、`nocopy`、伝播（`rprivate` など）、SELinux（`z`、`Z`）、整合性（`cached`、`delegated`、`consistent`）は、焼き込みに意味を持たないので警告しない。
@@ -445,6 +448,49 @@ docker CLI が見つからないときに `missing` で続けるのは、`-o` �
 `always` は、接頭辞なしの参照のために docker CLI を起動しないので、どちらの状況でもレジストリから取得する。
 
 ビルドのログには、runner イメージと各サービスのイメージについて、取得元（ローカルの Docker、レジストリ、`docker save` 形式の tar ファイル）を 1 行ずつ出す。
+
+### build だけを書いたサービス
+
+`build` を書き `image` を書かなかったサービスには、docker compose と同じイメージ名 `<プロジェクト名>-<サービス名>` を補い、ローカルの Docker だけから読む。
+`image` の値が空文字列（変数展開の結果を含む）の場合も書かなかったものとして扱う。
+docker compose の `api.GetImageNameOrDefault` と `mustPull` が、空の `image` を書かなかった場合と区別しないためである。
+`build` も `image` もないサービスは `image or build is required` のエラーにする。
+
+プロジェクト名は compose-go v2.17.0 と同じ優先順位で決める。
+
+1. `-p`（`--project-name`）
+2. 環境変数 `COMPOSE_PROJECT_NAME`。シェルの環境変数からは常に読み、`.env` と `--env-file` からは `--interpolate` を付けたときだけ読む
+3. トップレベルの `name`。`--interpolate` を付けていれば変数を展開し、付けていなければ変数の記法を警告して書いたまま使う。展開する前の値が空でなければ、展開の結果が空でも書いたものとして扱う
+4. compose ファイルのディレクトリの絶対パスの最後の要素。シンボリックリンクは解決しない
+
+- 3 と 4 は、compose-go の `loader.NormalizeProjectName` と同じ規則で正規化する。小文字にし、`[a-z0-9_-]` 以外の文字を取り除き、先頭の `_` と `-` を取り除く。正規化は `internal/compose` に置いた同じ手順の関数で行い、compose-go の `loader` パッケージは import しない。数行の処理のために、YAML の読み込みを含む `loader` とその依存をホスト用 CLI に加えないためである。規則が一致することは、単体テストが `loader.NormalizeProjectName` と結果を突き合わせて確かめる。
+- 1 と 2 は正規化せずに使い、正規化した結果と一致しなければ終了コード 2 で終える。決まった名前が空文字列の場合も終了コード 2 で終える。
+- `COMPOSE_PROJECT_NAME` を `.env` から `--interpolate` のときだけ読むのは、「変数展開」の「`.env` と `--env-file` は `--interpolate` を付けたときだけ読む」を保つためである。
+- プロジェクト名はイメージ名を補うサービスが 1 つでもあるときだけ決める。`build` を使わない compose ファイルのビルドが、シェルに残った `COMPOSE_PROJECT_NAME` の誤りで失敗しないようにするためである。`-p` の値は利用者が明示したものなので、この条件によらず検査する。
+- docker compose の `--project-directory` に当たるオプションは設けない。ocicompose がプロジェクトディレクトリを使うのはプロジェクト名だけであり、名前は `-p` で直接指定できるためである。
+
+イメージ名を補ったサービスのイメージは `--pull missing` でもローカルの Docker だけを探し、なければエラーにする。
+docker compose も `image` のないサービスのイメージをレジストリから取得しない。
+補った名前は Docker Hub の `docker.io/library/<名前>` と解釈されるので、レジストリを探すと利用者が用意したものとは無関係のイメージを取得しうる。
+`--pull always` ではイメージ名を補ったサービスが 1 つでもあれば、イメージを取得する前に終了コード 2 で終える。
+`--pull always` の「docker CLI を起動しない」動作を例外なく保つためである。
+`image` と `build` の両方を書いたサービスはほかのサービスと同じく `--pull` に従う。
+docker compose もローカルになければ取得を試みるためである。
+
+ローカルにない場合のエラーには、補ったイメージ名、プロジェクト名の出どころ、`docker compose build <サービス名>` の案内を含める。
+プロジェクト名が docker compose と食い違ったときに、利用者が原因を探せるようにするためである。
+対象のプラットフォームがない場合は、`docker pull --platform` ではなく、compose ファイルの `platform` か `DOCKER_DEFAULT_PLATFORM` で `docker compose build` し直すよう案内する。
+取得のログには、補った名前であることとプロジェクト名を出す。
+
+`build` はイメージ名を補ったサービスと、`image` と `build` の両方を書いたサービスのどちらでも警告しない。
+どちらも docker compose がビルドしたイメージをそのまま使うので、無視している設定がないためである。
+
+次のことは行わない。
+
+- イメージのラベル（`com.docker.compose.project` など）の検査。ディレクトリ名が同じ別のプロジェクトはラベルも一致するので取り違えを防げず、`docker tag` で同じ名前を付けたイメージを使えなくするだけだからである。
+- イメージが Dockerfile より古いかどうかの判定。`--build` なしの `docker compose up` と同じく、ローカルにあるイメージをそのまま使う。
+- ocicompose から `docker compose build` を呼ぶこと。ビルドまで受け持つと、docker compose とビルドの設定の扱いに依存が広がるためである。
+- docker-compose v1（`<プロジェクト名>_<サービス名>`）と podman-compose の名前の付け方への対応。
 
 レジストリの認証には、go-containerregistry の既定の keychain（`~/.docker/config.json` と credential helper）を使う。
 Docker Hub への接続先は `index.docker.io` から `registry-1.docker.io` に書き換えて揃える（`internal/image` の `hubTransport`）。
@@ -963,7 +1009,7 @@ Dependabot の PR でも CI は自動で動かないので、PR ごとに手動�
 |---|---|---|
 | 単体テスト | compose の解析、`shellSplit`、`env_file` の読み込み、変数展開の有効と無効（無効時の警告を含む）、bind の判定（短い書式と長い書式）、PATH とユーザーの解決、平坦化（whiteout、ハードリンク）、レイヤーを重ねた結果の読み出し | macOS と Linux |
 | 結合テスト | 統合イメージの組み立て結果（レイヤーの中身、設定、ラベル、焼き込みのレイヤーの opaque whiteout と所有者）、runner イメージの検査のエラーと警告 | macOS と Linux。Docker なしで、`docker-archive:` の入力を使う |
-| E2E テスト | 公式の mysql と redis を使った起動、`--bake-binds` で焼き込んだ初期化スクリプト（`/docker-entrypoint-initdb.d`）の実行、`docker run -e` で渡した値なしの変数の受け渡し（サービス、ヘルスチェック、`exec`）、`--no-bake-env` で焼き込まなかった変数の受け渡し、テストコマンドの終了コード、権限を落とす処理の確認、代替モード、停止処理、`healthcheck.retries` による unhealthy での終了、`--pull` の値ごとのイメージの取得元、古い API のデーモンからのイメージの取得、`OCICOMPOSE_USER` によるユーザーの上書き、`/oc` からの呼び出し、`info` の出力 | GitHub Actions の Ubuntu ランナー（amd64、arm64）。Docker Engine を使う。手元では Docker で `make e2e` を実行する |
+| E2E テスト | 公式の mysql と redis を使った起動、`--bake-binds` で焼き込んだ初期化スクリプト（`/docker-entrypoint-initdb.d`）の実行、`docker run -e` で渡した値なしの変数の受け渡し（サービス、ヘルスチェック、`exec`）、`--no-bake-env` で焼き込まなかった変数の受け渡し、テストコマンドの終了コード、権限を落とす処理の確認、代替モード、停止処理、`healthcheck.retries` による unhealthy での終了、`--pull` の値ごとのイメージの取得元、docker compose がビルドしたイメージの使用、古い API のデーモンからのイメージの取得、`OCICOMPOSE_USER` によるユーザーの上書き、`/oc` からの呼び出し、`info` の出力 | GitHub Actions の Ubuntu ランナー（amd64、arm64）。Docker Engine を使う。手元では Docker で `make e2e` を実行する |
 
 E2E テストでは `e2e/testdata/check.sh` で、権限を落としたテストコマンドの uid、CapEff、CapBnd、NoNewPrivs、mount の可否、ほかのサービスのファイルへの書き込みの可否、ほかのサービスへのシグナルの可否を確かめる。
 mknod による代替モードは `/proc` を使わない busybox のサービスで確かめる。

@@ -123,12 +123,20 @@ func (f *Fetcher) fetchUnprefixed(ctx context.Context, ref string) (*Fetched, er
 		return &Fetched{Image: img, Source: SourceRegistry}, nil
 	}
 
-	found, err := f.findLocal(ctx, ref)
+	// --pull never を指定した利用者には、レジストリからの取得を勧めない。
+	found, err := f.findLocal(ctx, ref, f.Pull == PullMissing)
 	// ローカルの Docker は使えるがイメージがない場合と、docker CLI がない場合だけ、次の取得元を考える。
 	dockerNotFound := errors.Is(err, exec.ErrNotFound)
+	perr, isPlatform := errors.AsType[*localPlatformError](err)
 	switch {
 	case dockerNotFound && f.Pull == PullNever:
 		return nil, fmt.Errorf("%s: %w; --pull never needs the local Docker", dockerNotFoundText, err)
+	case isPlatform:
+		advice := fmt.Sprintf("pull it for the target platform with `docker pull --platform %s %s`", perr.target, ref)
+		if f.Pull == PullMissing {
+			advice += ", or use --pull always to pull it from the registry"
+		}
+		return nil, errors.New(perr.message(advice))
 	case err != nil && !dockerNotFound:
 		return nil, err
 	case found:
@@ -154,10 +162,93 @@ func (f *Fetcher) fetchUnprefixed(ctx context.Context, ref string) (*Fetched, er
 	return &Fetched{Image: img, Source: SourceRegistry, DockerNotFound: dockerNotFound}, nil
 }
 
+// ErrNotInLocalDocker は、FetchLocal の参照のイメージがローカルの Docker にないことを表す。errors.Is で見分ける。
+// 利用者への案内（どうすればイメージを用意できるか）は、参照の出どころを知る呼び出し側が付ける。
+var ErrNotInLocalDocker = errors.New("not found in the local Docker")
+
+// ErrPlatformNotInLocalDocker は、FetchLocal の参照のイメージがローカルの Docker にあるが、
+// 対象のプラットフォームのものがないことを表す。errors.Is で見分ける。案内は ErrNotInLocalDocker と同じく呼び出し側が付ける。
+var ErrPlatformNotInLocalDocker = errors.New("the local Docker does not have the image for the target platform")
+
+// localPlatformError は、findLocal が、ローカルの Docker のイメージに対象のプラットフォームのものがないことを返すエラーである。
+// 呼び出し側ごとに案内が異なるので、案内を差し込める形で情報を持つ（message）。
+type localPlatformError struct {
+	// local は、ローカルのイメージのプラットフォーム（<os>/<architecture>）である。分からなければ unknown である。
+	local string
+	// target は、対象のプラットフォーム（<os>/<architecture>）である。
+	target string
+	// stderr は、--platform を付けた docker image inspect の標準エラー出力である。空なら出力がなかった。
+	stderr string
+}
+
+// message は、案内 advice を差し込んだエラーメッセージを返す。advice が空なら案内を付けない。
+// docker の標準エラー出力は案内のあとに括弧で添え、利用者が失敗の理由（API の版が古いことなど）を読み取れるようにする。
+func (e *localPlatformError) message(advice string) string {
+	msg := fmt.Sprintf("the local Docker has the image for %s but not for the target platform %s", e.local, e.target)
+	if advice != "" {
+		msg += "; " + advice
+	}
+	if e.stderr != "" {
+		msg += fmt.Sprintf(" (docker image inspect --platform %s: %s)", e.target, e.stderr)
+	}
+	return msg
+}
+
+// Error は、案内を付けないメッセージを返す。
+func (e *localPlatformError) Error() string {
+	return e.message("")
+}
+
+// Is は、ErrPlatformNotInLocalDocker に対して true を返す。FetchLocal の呼び出し側が errors.Is で見分けられるようにするためである。
+func (e *localPlatformError) Is(target error) bool {
+	return target == ErrPlatformNotInLocalDocker
+}
+
+// FetchLocal は、参照 ref のイメージを f.Pull によらずローカルの Docker だけから読み、プラットフォームを確かめて返す。
+// docker compose がビルドしてローカルの Docker に置いたイメージ（compose.Service.ImageFromBuild）を読むのに使う。
+// 接頭辞は解釈しないので、ref は接頭辞なしの参照である。
+//
+// レジストリから取得しないのは、次の 2 つのためである。
+//   - docker compose も、image のないサービスのイメージをレジストリから取得しない。
+//   - 補った名前は Docker Hub の docker.io/library/<名前> と解釈され、利用者が用意したものとは無関係のイメージを取得しうる。
+//
+// ローカルにない場合は ErrNotInLocalDocker を、対象のプラットフォームがない場合は ErrPlatformNotInLocalDocker を包んだエラーを返す。
+// どちらも、--pull never の文言と --pull always の案内を含めない。ほかのエラーも、--pull always を勧めない。
+func (f *Fetcher) FetchLocal(ctx context.Context, ref string) (*Fetched, error) {
+	fetched, err := f.fetchLocal(ctx, ref)
+	if err != nil {
+		return nil, fmt.Errorf("fetch image %q: %w", ref, err)
+	}
+	return fetched, nil
+}
+
+// fetchLocal は FetchLocal の本体である。エラーに参照を含めるのは FetchLocal である。
+func (f *Fetcher) fetchLocal(ctx context.Context, ref string) (*Fetched, error) {
+	// 解析できない参照を、docker CLI を起動する前に fetchUnprefixed と同じエラーにする。
+	if _, err := name.ParseReference(ref); err != nil {
+		return nil, fmt.Errorf("parse reference: %w", err)
+	}
+	found, err := f.findLocal(ctx, ref, false)
+	switch {
+	case errors.Is(err, exec.ErrNotFound):
+		return nil, fmt.Errorf("%s: %w; reading an image built by docker compose needs the docker CLI", dockerNotFoundText, err)
+	case err != nil:
+		return nil, err
+	case !found:
+		return nil, ErrNotInLocalDocker
+	}
+	img, err := f.dockerSave(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	return &Fetched{Image: img, Source: SourceDocker}, nil
+}
+
 // findLocal は、ローカルの Docker に、参照 ref の対象のプラットフォームのイメージがあるかを調べる。
 //
 // ref のイメージがなければ false を返す。docker CLI が見つからなければ、exec.ErrNotFound を包んだエラーを返す。
-// イメージはあるが対象のプラットフォームのものがない場合と、ローカルの Docker を調べられない場合も、エラーを返す。
+// イメージはあるが対象のプラットフォームのものがない場合は、*localPlatformError を返す。
+// ローカルの Docker を調べられない場合もエラーを返す。registryAdvice が true なら、そのエラーに --pull always の案内を添える。
 //
 // 初めにプラットフォームを指定せずに調べるのは、次の 2 つのためである。
 //   - イメージがない場合と、対象のプラットフォームのものだけがない場合を区別する。
@@ -167,7 +258,7 @@ func (f *Fetcher) fetchUnprefixed(ctx context.Context, ref string) (*Fetched, er
 // 対象と異なるプラットフォームが返ったときだけ、--platform を付けて調べ直す。
 // containerd image store は 1 つの参照に複数のプラットフォームのイメージを持て、
 // プラットフォームを指定しなければホストのものを優先して返すためである。
-func (f *Fetcher) findLocal(ctx context.Context, ref string) (bool, error) {
+func (f *Fetcher) findLocal(ctx context.Context, ref string, registryAdvice bool) (bool, error) {
 	local, stderr, err := inspectPlatform(ctx, ref)
 	switch {
 	case err == nil:
@@ -180,7 +271,7 @@ func (f *Fetcher) findLocal(ctx context.Context, ref string) (bool, error) {
 		return false, nil
 	default:
 		advice := "start Docker or check the docker context"
-		if f.Pull == PullMissing {
+		if registryAdvice {
 			advice += ", or use --pull always to pull images from the registry"
 		}
 		if stderr != "" {
@@ -207,16 +298,7 @@ func (f *Fetcher) findLocal(ctx context.Context, ref string) (bool, error) {
 	if osName, arch, _ := strings.Cut(local, "/"); osName == "" || arch == "" {
 		local = "unknown"
 	}
-	msg := fmt.Sprintf("the local Docker has the image for %s but not for the target platform %s; "+
-		"pull it for the target platform with `docker pull --platform %s %s`", local, target, target, ref)
-	// --pull never を指定した利用者には、レジストリからの取得を勧めない。
-	if f.Pull == PullMissing {
-		msg += ", or use --pull always to pull it from the registry"
-	}
-	if stderr != "" {
-		msg += fmt.Sprintf(" (docker image inspect --platform %s: %s)", target, stderr)
-	}
-	return false, errors.New(msg)
+	return false, &localPlatformError{local: local, target: target, stderr: stderr}
 }
 
 // inspectPlatform は、docker image inspect でローカルのイメージ ref のプラットフォームを <os>/<architecture> の形で返す。

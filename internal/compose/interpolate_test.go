@@ -281,9 +281,9 @@ services:
 	})
 
 	t.Run("image が空になる", func(t *testing.T) {
-		// 展開した結果が空文字列の image は、書かなかったのと同じく image is required のエラーになる。
+		// 展開した結果が空文字列の image は、書かなかったのと同じく image or build is required のエラーになる。
 		_, err := parseInterpolated("services:\n  s:\n    image: ${NOIMG:-}\n", vars)
-		checkErrorString(t, err, `c.yml:3:5: services.s.image: image is required`)
+		checkErrorString(t, err, `c.yml:3:5: services.s.image: image or build is required`)
 	})
 }
 

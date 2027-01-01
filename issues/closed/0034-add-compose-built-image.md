@@ -2,7 +2,7 @@
 
 - Priority: Medium
 - Created: 2027-01-01
-- Completed: {YYYY-MM-DD}
+- Completed: 2027-01-01
 - Model: Claude
 - Branch: feature/add-compose-built-image
 - Polished: 2027-01-01
@@ -246,3 +246,35 @@ CI の `ubuntu-26.04` と `ubuntu-26.04-arm` のランナーに docker compose �
 - CHANGELOG.md の `## develop` の `UPDATE` に、次の趣旨のエントリがある：`build` を警告しなくなった。これまでは未対応のキーとして警告し、`--strict` ではエラーにしていた。
 
 ## 解決方法
+
+`build` を書き `image` を書かなかったサービスに `<プロジェクト名>-<サービス名>` を補い、ローカルの Docker だけから読むようにした。
+設計方針のとおりに実装し、方針から外れた点はない。
+
+### 変更した箇所
+
+- `internal/compose/compose.go`：`service` が `build` を読むキーにし、`image` がない（空文字列と展開の結果が空のものを含む）サービスを `Service.ImageFromBuild` にする。`build` も `image` もないサービスは `image or build is required` のエラーにする。`project` がトップレベルの `name` を `optionalString` で読む。`serviceHints` から `build` の案内を削除した。`Project` に `Name` と `NameSource`、`LoadOptions` に `ProjectName`、`ParseOptions` に `ProjectName`、`ProjectNameSource`、`DirName` を加えた。`LoadOptions.Environ` は `Interpolate` によらず `COMPOSE_PROJECT_NAME` を探すのに使う。
+- `internal/compose/projectname.go`（新規）：`normalizeProjectName`、`ValidateProjectName`、`projectNameCandidates`（`Load` が `-p`、`COMPOSE_PROJECT_NAME`、ディレクトリ名を決める）、`fillBuiltImages`（`Parse` がプロジェクト名を決めて `Image` を埋める）。`COMPOSE_PROJECT_NAME` は `--interpolate` なら `projectEnv.lookup` で、そうでなければ `Environ` だけから探す。`name` は、展開する前の値が空でなければ書いたものとして扱う（compose-go と同じ）。
+- `internal/image/pull.go`：`Fetcher.FetchLocal`、`ErrNotInLocalDocker`、`ErrPlatformNotInLocalDocker` を加えた。`findLocal` は対象のプラットフォームがない場合に `*localPlatformError` を返し、案内は呼び出し側が付ける。`fetchUnprefixed` のエラーの文言は変わらない。
+- `cmd/ocicompose/build.go`：`-p` と `--project-name` を加え、`compose.ValidateProjectName` で検査する。`checkPullAlways` が `--pull always` の組み合わせを終了コード 2 にする。`fetchBuilt` が `FetchLocal` で読み、ローカルにない場合はプロジェクト名の出どころと `docker compose build <サービス名>` を、プラットフォームがない場合は `platform` か `DOCKER_DEFAULT_PLATFORM` での `docker compose build` を案内する。
+- 単体テスト：`internal/compose/projectname_test.go`（新規。正規化を `loader.NormalizeProjectName` と突き合わせる表、優先順位、`.env` と `--interpolate`、エラーの位置）、`internal/image/fetch_test.go` の `TestFetchLocalDockerNotFound` と `TestFetchLocalInvalidReference`、`cmd/ocicompose/build_test.go` の `TestParseBuildArgsProjectName`、`TestBuildComposeBuiltImage`、`TestBuildErrors` のケース。
+- E2E テスト：`e2e/compose_build_test.go` の `TestComposeBuild`（ディレクトリ名、`-p`、`COMPOSE_PROJECT_NAME`、ローカルにない場合）と `e2e/testdata/compose-build`。`setup` で `docker compose version` を確かめる。
+- docs/compose.md の「build だけを書いたサービス」、docs/design.md の「イメージの取得」の「build だけを書いたサービス」、CODEBASE.md、CHANGELOG.md の `ADD` と `UPDATE`。
+- `go.mod` と `go.sum`：テストで `loader` を import するので、compose-go の間接の依存が増えた。ホスト用 CLI が import するのはこれまでどおり `template` だけである（`go list -deps ./cmd/ocicompose`）。
+
+### 検証結果
+
+2027-01-01 に、クラウドのコンテナ（Ubuntu 24.04、x86_64）、Go 1.27.5、Docker Engine 29.10.2（containerd image store）、Docker Compose v5.8.1 で確かめた。
+
+- `make vet` と `make test` が通った。
+- `golangci-lint run` は、この環境の 2.14.0 で main と同じ `internal/supervisor/supervisor_linux.go` の nolintlint 1 件だけが出た（版の違い）。`GOOS=darwin` では 0 件だった。arbitre はこの環境にない。
+- `make build` の `bin/ocicompose` で、ディレクトリ `My_App.Dir` の compose ファイルを `docker compose build` したあとにビルドし、`my_appdir-web` をローカルの Docker から読めた。`-p`、不正な `COMPOSE_PROJECT_NAME`、`--pull always`、`--platform linux/arm64`、docker CLI がない場合のエラーも手で確かめた。
+- E2E テストは、runner イメージを作れないので `make e2e` のとおりには実行できなかった。この環境では `examples/runner-debian` の `apt-get` が deb.debian.org に接続できないためである。mysql と redis のクライアントを入れない runner イメージ（一時的に書き換えた Dockerfile、コミットしていない）で E2E テスト全体を実行し、`TestComposeBuild` と `TestPull` を含めて、`mysql: not found` で失敗した `TestMySQLRedis` の 2 つと `TestBakeBinds` の 1 つのサブテストを除いて通った。
+
+2027-01-01 に、`4ebf94b`（解決方法を追記したコミット）で次のとおり確かめた。
+
+- CI（Actions の run 53120411802）で、`check` のジョブ（`ubuntu-26.04` と `macos-26` の `make check` と `make build`）と、`e2e` のジョブ（`ubuntu-26.04` と `ubuntu-26.04-arm` の `make e2e`）がすべて成功した。`e2e` のジョブの `docker version` は、どちらも Docker Engine 29.4.2 だった。`setup` の `docker compose version` が通ったので、どちらのランナーにも docker compose がある。
+- ユーザーが macOS 27.3.1（arm64）の Docker Desktop 4.103.0（Docker Engine 29.10.2、containerd image store）で `make e2e` を実行し、成功した。
+
+### PR とマージコミット
+
+- PR: https://github.com/Yasushi/ocicompose/pull/69

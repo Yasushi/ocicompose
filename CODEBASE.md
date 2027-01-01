@@ -72,6 +72,7 @@ E2E テストは、公式の mysql と redis を使う統合イメージを手�
 `make e2e` の前提は次のとおりである。
 
 - 手元で Docker（Docker Desktop か colima）が動いている。docker CLI が見つからない場合と `docker info` が失敗する場合は、テストを飛ばさずに失敗にする。
+- docker compose（`docker compose` のプラグイン）が入っている。`build` だけを書いたサービスの確認（`TestComposeBuild`）で `docker compose build` を使うためである。`docker compose version` が失敗する場合も、テストを飛ばさずに失敗にする。
 - Docker Hub に接続できる。初回は `debian:13-slim`、`mysql:8.4`、`redis:7`、`busybox` を取得する。`--pull always` などのレジストリから取得する経路も確かめるので、手元の Docker にイメージがある 2 回目以降も、`mysql:8.4`、`redis:7`、`busybox` を Docker Hub から取得する。2 回目以降の所要時間は、クラウドのコンテナ（Ubuntu 24.04、x86_64、Docker Engine 29.10.2）で 230 秒ほどである。
 - 統合イメージを起動して確かめるのは、ホストのアーキテクチャだけである。ほかのアーキテクチャのイメージは、`--pull` の確認でプラットフォームの不一致を起こすために作るだけで、起動しない。
 
@@ -240,11 +241,11 @@ Go のファイルと Makefile はタブでインデントし、それ以外は�
 
 | パス | 内容 |
 |---|---|
-| `cmd/ocicompose/` | ホスト用 CLI。`build`、`info`、`version` サブコマンドを実装している。`build` は、引数の解析、runner イメージの検査、サービスの起動設定の合成、統合イメージの書き出しを受け持ち、イメージの取得、平坦化、bind のソースの走査と焼き込み、統合イメージの組み立ては `internal/image` に任せる。`info` は不具合の報告に要る情報を集める。ホスト OS の情報の取り方は `info_linux.go`、`info_darwin.go`、`info_other.go` に分け、解析と判別はビルドタグのない `info.go` に置く |
+| `cmd/ocicompose/` | ホスト用 CLI。`build`、`info`、`version` サブコマンドを実装している。`build` は、引数の解析（`-p` を含む）、`--pull always` と `build` だけを書いたサービスの組み合わせの検査、runner イメージの検査、サービスの起動設定の合成、統合イメージの書き出しを受け持ち、イメージの取得、平坦化、bind のソースの走査と焼き込み、統合イメージの組み立ては `internal/image` に任せる。`info` は不具合の報告に要る情報を集める。ホスト OS の情報の取り方は `info_linux.go`、`info_darwin.go`、`info_other.go` に分け、解析と判別はビルドタグのない `info.go` に置く |
 | `cmd/ocicompose-init/` | イメージ内用バイナリ。統合イメージには `/.ocicompose/ocicompose` の名前で置き、`/oc` のシンボリックリンクからも呼べる。`init`、`run`、`wait`、`exec`、`version` サブコマンドを実装している。`init` は引数を `internal/supervisor` に、`run`、`wait`、`exec` は引数を `internal/runner` に渡し、その戻り値を終了コードにする |
 | `internal/embedded/` | イメージ内用バイナリの埋め込み |
 | `internal/version/` | バージョン文字列 |
-| `internal/compose/` | compose ファイルと、`env_file` に書いたファイルの解析と、`--interpolate` の変数展開。両者に書かれた値（展開した場合は展開した値）だけを表し、イメージの設定との合成は行わない。`env_file` のファイルと、展開に使う `.env` と `--env-file` のファイルを読むのは `Load` であり、`Parse` は compose ファイルの中身だけを扱う。`--bake-binds` では、`Parse` が `volumes` から焼き込む bind を選び、`Load` がそのソースのホストの絶対パスを解決して存在を確かめる。展開には compose-go の `template` パッケージを使う |
+| `internal/compose/` | compose ファイルと、`env_file` に書いたファイルの解析と、`--interpolate` の変数展開。両者に書かれた値（展開した場合は展開した値）だけを表し、イメージの設定との合成は行わない。`env_file` のファイルと、展開に使う `.env` と `--env-file` のファイルを読むのは `Load` であり、`Parse` は compose ファイルの中身だけを扱う。`--bake-binds` では、`Parse` が `volumes` から焼き込む bind を選び、`Load` がそのソースのホストの絶対パスを解決して存在を確かめる。`build` だけを書いたサービスには、`projectname.go` がプロジェクト名を docker compose と同じ規則で決め、イメージ名 `<プロジェクト名>-<サービス名>` を補う。プロジェクト名の候補（`-p`、`COMPOSE_PROJECT_NAME`、ディレクトリ名）は `Load` が決めて `Parse` に渡し、トップレベルの `name` は `Parse` が読む。展開には compose-go の `template` パッケージを使う。`loader` パッケージは、正規化の規則を突き合わせる単体テストだけが import する |
 | `internal/image/` | イメージの取得、サービスのイメージの 1 枚のレイヤーへの平坦化、レイヤーを重ねた結果の読み出し（`MergedFS`。runner イメージの検査に使う）、bind のソースの走査と焼き込みのレイヤーの作成、統合イメージの組み立て。一時ファイルは、呼び出し側が渡す作業ディレクトリの下にだけ作る |
 | `internal/spec/` | 統合イメージの起動設定 `services.json` と、init が決めたテストコマンドのユーザー `runner.json` の型と読み書き、統合イメージの中のパスの定数、init と `run` と `wait` が使う準備完了の待ち時間の既定値、環境変数の並びから値を引く `LookupEnv`。ホスト用 CLI とイメージ内用バイナリで共有する |
 | `internal/rootfs/` | chroot 先の rootfs を起点にした、シンボリックリンクの解決、PATH の探索、ユーザーの解決。chroot する前のプロセスが使う。rootfs の中のファイルだけを読み、Linux 固有の型を使わない。シンボリックリンクの解決の規則は `ResolveFunc` に切り出してあり、build も、bind の焼き込みのターゲットと、runner イメージの `/etc/passwd` と `/etc/group` を、イメージの中で解決するのに使う |

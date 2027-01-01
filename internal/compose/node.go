@@ -146,6 +146,14 @@ type decoder struct {
 	bakeBinds bool
 	// discardEnvValues は、environment の値を呼び出し側が捨てるかどうかである（ParseOptions.DiscardEnvValues）。
 	discardEnvValues bool
+	// projectName と projectNameSource は、明示したプロジェクト名とその出どころである（ParseOptions.ProjectName と ProjectNameSource）。
+	projectName       string
+	projectNameSource ProjectNameSource
+	// dirName は、compose ファイルのディレクトリの名前である（ParseOptions.DirName）。
+	dirName string
+	// buildKeys は、イメージ名を補うサービスの名前から、その build のキーのノードへの対応である。
+	// プロジェクト名を決められない場合のエラーの位置に使う（fillBuiltImages）。
+	buildKeys map[string]*yaml.Node
 }
 
 // newDecoder は、ファイル名 file の compose ファイルを、変数 vars で解析する decoder を作る。
@@ -159,6 +167,7 @@ func newDecoder(file string, vars Variables) *decoder {
 		interpolated:  map[*yaml.Node]bool{},
 		syntaxChecked: map[*yaml.Node]bool{},
 		used:          map[string]bool{},
+		buildKeys:     map[string]*yaml.Node{},
 	}
 }
 

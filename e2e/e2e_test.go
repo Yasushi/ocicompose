@@ -90,6 +90,10 @@ func setup() error {
 	if out, err := dockerOutput("info"); err != nil {
 		return fmt.Errorf("docker info が失敗した（Docker が起動していない）: %w\n%s", err, out)
 	}
+	// TestComposeBuild は、docker compose でビルドしたイメージを使うことを確かめるので、docker compose が要る。
+	if out, err := dockerOutput("compose", "version"); err != nil {
+		return fmt.Errorf("docker compose version が失敗した（docker compose がない）: %w\n%s", err, out)
+	}
 	// runner イメージは次の実行で再利用するために、テストの終了時に消さない。
 	// --load は、ビルドの結果をローカルのイメージとして必ず読み込ませるために付ける。
 	// 接続先が podman のときの buildx は docker-container ドライバーを使い、--load がなければ結果をビルドキャッシュにだけ残す。
