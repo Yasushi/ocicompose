@@ -1,0 +1,61 @@
+# GoReleaser の設定。
+#
+# GitHub Releases に、ホスト用 CLI の 4 種類のアーカイブと checksums.txt を公開する。
+# 公開は .github/workflows/release.yml をタグで開始したときだけ行う。
+# 手元とブランチでの確認は `make snapshot`（goreleaser release --snapshot --clean と成果物の検査）で行う。
+# バージョン番号の形式とリリースの手順は、docs/design.md の「リリース成果物」と CODEBASE.md の「リリース」に書いている。
+version: 2
+
+# アーカイブの名前の先頭。tools/checkdist の projectName と揃える。
+project_name: ocicompose
+
+before:
+  hooks:
+    # 手元に残った古いイメージ内用バイナリを埋め込まないように、先に消す。
+    - make clean
+    # イメージ内用バイナリを linux/amd64 と linux/arm64 向けにビルドし、internal/embedded/bin/ に置く。
+    # VERSION を渡して、ホスト用 CLI とイメージ内用バイナリのバージョン文字列を揃える。
+    - make init VERSION={{ .Version }}
+
+builds:
+  - id: ocicompose
+    main: ./cmd/ocicompose
+    binary: ocicompose
+    # Makefile の GO_BUILD と同じオプションでビルドする。理由は CODEBASE.md の「ビルドとテストのタスク」に書いている。
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+      - -buildvcs=false
+    ldflags:
+      - -s -w -X github.com/Yasushi/ocicompose/internal/version.Version={{ .Version }}
+    # tools/checkdist の platforms と揃える。
+    goos:
+      - darwin
+      - linux
+    goarch:
+      - amd64
+      - arm64
+
+archives:
+  - formats:
+      - tar.gz
+    # docs/design.md の「リリース成果物」の名前（ocicompose_<version>_<os>_<arch>.tar.gz）に揃える。
+    # 中身はバイナリと、GoReleaser が既定で含める README.md、LICENSE、CHANGELOG.md である。
+    name_template: "ocicompose_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+
+checksum:
+  name_template: checksums.txt
+
+# リリースノートには、release.yml が CHANGELOG.md から取り出したそのバージョンの節を --release-notes で渡す。
+# コミットの一覧ではなく、CHANGELOG.md の分類（UPDATE、ADD、CHANGE、FIX）で変更点を示すためである。
+changelog:
+  disable: true
+
+release:
+  # immutable releases を前提にする。GoReleaser は draft で作ってすべてのアセットを上げてから公開するので、draft は false のままでよい。
+  draft: false
+  preflight:
+    # トークンの権限と、タグがすでに immutable なリリースとして公開されていないかを、ビルドの前に確かめて止める。
+    # 既定では失敗しても警告だけで続けるので、true にする。
+    fail_on_error: true

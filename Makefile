@@ -1,6 +1,6 @@
 # ocicompose のビルドタスク。
 #
-# ツール（go、golangci-lint、arbitre、shellcheck）は mise.toml で版を固定している。
+# ツール（go、golangci-lint、arbitre、shellcheck、goreleaser）は mise.toml で版を固定している。
 # mise を有効にしたシェル（mise activate）か、`mise exec -- make <target>` で実行する。
 #
 # ビルドの順序は docs/design.md の「リリース成果物」に従う。
@@ -9,6 +9,8 @@
 
 # 出力先のディレクトリ。
 BIN_DIR := bin
+# GoReleaser の出力先のディレクトリ。.goreleaser.yaml の dist の既定値である。
+DIST_DIR := dist
 EMBED_DIR := internal/embedded/bin
 
 # イメージ内用バイナリを埋め込む対象のアーキテクチャ。internal/embedded.SupportedArchs と揃える。
@@ -28,7 +30,7 @@ GO_SOURCES := go.mod go.sum $(shell find . -name '*.go')
 
 INIT_BINARIES := $(addprefix $(EMBED_DIR)/ocicompose-init-linux-,$(INIT_ARCHS))
 
-.PHONY: all build init test e2e lint fmt vet check clean
+.PHONY: all build init test e2e lint fmt vet check snapshot clean
 
 # all: vet、lint、テスト、ビルドをすべて行う
 all: check build
@@ -70,6 +72,13 @@ vet:
 # check: vet、lint、テストをまとめて行う
 check: vet lint test
 
+# snapshot: 公開せずにリリースの成果物を dist/ に作り、tools/checkdist で検査する
+# goreleaser は、--clean で dist/ を消したあとに .goreleaser.yaml の before.hooks（make clean と make init）を実行し、
+# そのあとで dist/ を作り直して成果物を書き出す。そのため、make clean が dist/ を消しても成果物は失われない。
+snapshot:
+	goreleaser release --snapshot --clean
+	go run -buildvcs=false ./tools/checkdist $(DIST_DIR)
+
 # clean: ビルドの成果物を消す
 clean:
-	rm -rf $(BIN_DIR) $(INIT_BINARIES)
+	rm -rf $(BIN_DIR) $(DIST_DIR) $(INIT_BINARIES)
