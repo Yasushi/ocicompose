@@ -63,7 +63,19 @@ build: compose.yml:3:5: services.web.image: image is required
 - 接頭辞なしの参照は `internal/image/pull.go` の `(*Fetcher).fetchUnprefixed` が `--pull` に従って取得する。`missing` はローカルの Docker を先に探し、なければレジストリから取得する。`never` はローカルの Docker だけを探す。`always` は docker CLI を起動せずにレジストリから取得する。
 - ローカルの Docker にあるかは `findLocal` が `docker image inspect` で調べ、あれば `dockerSave` が `docker save` で読む。classic と containerd のどちらの image store でも動く（0018、0031）。
 - ローカルのイメージに対象のプラットフォームがない場合のエラーは、``pull it for the target platform with `docker pull --platform <target> <ref>` `` と案内する。
-- `cmd/ocicompose/build.go` の `fetchImages` は、サービスごとに `fetching image <ref> for service <name>` と `fetched ... from <取得元>` をログに書く。
+- `internal/image/fetch.go` の `Fetch` は参照の接頭辞で経路を分け、接頭辞なしの参照には `Fetcher.Pull` がビルド全体で効く。参照ごとに取得の仕方を変える手段はない。
+- `--pull never` でローカルにない場合のエラーは `not found in the local Docker, and --pull never does not pull from the registry; build or pull the image into the local Docker, or use --pull missing` である。
+- プラットフォームがない場合のエラーは、`Pull` が `PullMissing` のときだけ `, or use --pull always to pull it from the registry` を加える。
+- `cmd/ocicompose/build.go` の `fetchImages` は、サービスごとに `fetching image <ref> for service <name>` と `fetched ... from <取得元>` をログに書き、取得のエラーを `service <name>: ` で包む。
+
+### 引数と環境変数の渡し方
+
+- `parseBuildArgs` は標準ライブラリの `flag` で、`-f`、`-t`、`--load`、`-o`、`--platform`、`--pull`、`--strict`、`--interpolate`、`--bake-binds`、`--no-bake-env`、`--env-file` を受け付ける。`-p` はない。書式の行は定数 `buildSynopsis`、使い方は定数 `buildUsage` にある。
+- `build` は `--interpolate` を付けたときだけ `compose.LoadOptions.Environ` に `os.Environ()` を渡す。`Environ` のコメントは「Interpolate が false なら使わない」と定めている。
+- `--interpolate` では、`internal/compose/interpolate.go` の `loadProjectEnv` が `projectEnv` を作る。`projectEnv.lookup` はシェルの環境変数、`.env` か `--env-file` のファイルの順に探す。compose-go と同じ順序である。
+- `compose.Parse(data, filename, ParseOptions)` はほかのファイルを読まず、`ParseOptions` は `Vars`、`BakeBinds`、`DiscardEnvValues` を持つ。`internal/compose` のテストは `Parse` を直接呼ぶものが多い。
+- 文字列の値は `optionalString` が読む。`--interpolate` では `Parse` が読む前にファイル全体を展開し、`--interpolate` なしでは `checkSyntax` が変数の記法を警告する。
+- compose-go から import しているのは `template` パッケージだけである（`internal/compose/interpolate.go`）。docs/design.md の主な判断の表も「変数展開の実装」を「compose-go の `template` パッケージを使う」としている。
 
 ### docker compose のイメージ名
 
@@ -112,10 +124,34 @@ compose-go v2.17.0 と同じ優先順位で決める。
 - 1 と 2 の値が正規化した結果と一致しなければ、compose ファイルか引数の誤りとして終了コード 2 で終える。
 - 決まった名前が空文字列なら、同じく終了コード 2 で終える。
 - `COMPOSE_PROJECT_NAME` を `.env` から `--interpolate` のときだけ読むのは、0016 の「`.env` と `--env-file` は `--interpolate` を付けたときだけ読む」を保つためである。`.env` にだけ `COMPOSE_PROJECT_NAME` を書いたプロジェクトで `--interpolate` を付けないと、プロジェクト名がディレクトリ名になり docker compose と食い違う。この場合も、ローカルにないエラー（「取得」）がプロジェクト名の出どころを示すので、利用者は原因を探せる。
-- プロジェクト名はイメージ名を補うサービスが 1 つでもあるときだけ決める。`build` を使わない compose ファイルのビルドが、シェルに残った `COMPOSE_PROJECT_NAME` の誤りで失敗しないようにするためである。
-- 正規化は compose-go の `loader.NormalizeProjectName` を呼ぶ。compose-go は 0016 で依存に入っており、docker compose と規則を一致させ続けられるためである。
+- プロジェクト名はイメージ名を補うサービスが 1 つでもあるときだけ決める。`build` を使わない compose ファイルのビルドが、シェルに残った `COMPOSE_PROJECT_NAME` の誤りで失敗しないようにするためである。`-p` の値は利用者が明示したものなので、この条件によらず検査する（「実装の分担」）。
+- 正規化は、`internal/compose` に `NormalizeProjectName` と同じ 3 つの手順の関数（例：`normalizeProjectName`）を置いて行う。compose-go の `loader` パッケージは import しない。4 行の処理のために、YAML の読み込みを含む `loader` とその依存をホスト用 CLI に加えないためである。規則が compose-go と一致することは、単体テストが `loader.NormalizeProjectName` と結果を突き合わせて確かめる（テストだけが import する）。
 - トップレベルの `name` は未対応のキーの警告から外す。
 - docker compose の `--project-directory` に当たるオプションは加えない。プロジェクトディレクトリを変えたい場合は `-p` で名前を直接指定すればよく、ocicompose がプロジェクトディレクトリを使うのはプロジェクト名だけだからである。
+
+### 実装の分担
+
+`internal/compose`：
+
+- `LoadOptions` に `-p` の値を渡すフィールド（例：`ProjectName string`）を加える。
+- `LoadOptions.Environ` は、`Interpolate` によらず `COMPOSE_PROJECT_NAME` を探すのにも使うと改める。`build` は常に `os.Environ()` を渡す。
+- `Load` は、優先順位の 1 と 2（明示した名前）と 4（ディレクトリ名）を決めて `Parse` に渡す。`COMPOSE_PROJECT_NAME` は、`--interpolate` なら `projectEnv.lookup` で、そうでなければ `Environ` だけから探す。ディレクトリ名は `filepath.Abs(filepath.Dir(path))` の `filepath.Base` である。
+- `ParseOptions` に、明示した名前とその出どころ、ディレクトリ名を渡すフィールドを加える。
+- `Parse` はトップレベルの `name` を `optionalString` で読み、イメージ名を補うサービスがあれば優先順位で名前を決め、そのサービスの `Image` を埋める。`Parse` のあとに `Image` が空のサービスを残さず、`Service.Image` の「空にはならない」を保つためである。
+- `Project` に、決めたプロジェクト名とその出どころ（例：`Name` と `NameSource`）を加える。イメージ名を補うサービスがなければ空にする。
+- `COMPOSE_PROJECT_NAME` の誤りと、ディレクトリ名から空の名前になった場合は、名前を補う最初のサービス（サービス名の昇順）の `build` のキーの位置の `*Error` にする。`name` から空の名前になった場合は、`name` の位置の `*Error` にする。
+
+`internal/image`：
+
+- `Fetcher` に、`Pull` によらずローカルの Docker だけから読むメソッド（例：`FetchLocal(ctx, ref)`）を加える。中身は `findLocal` と `dockerSave` である。
+- ローカルにない場合と対象のプラットフォームがない場合は、`errors.Is` で見分けられるエラー（例：`ErrNotInLocalDocker` と `ErrPlatformNotInLocalDocker`）を返す。案内の文は `cmd/ocicompose` が付ける。`--pull never` の文言と `--pull always` の案内を含めないためである。
+- docker CLI が見つからない場合は、`dockerNotFoundText` に、docker compose がビルドしたイメージを読むには docker CLI が要ることを添えたエラーにする。
+
+`cmd/ocicompose`：
+
+- `parseBuildArgs` に `-p` と `--project-name` を同じ値を指す 2 つのフラグとして加える。値が正規化した結果と一致しなければ `usageError` にする。`-p` は利用者が明示した値なので、イメージ名を補うサービスがない compose ファイルでも検査する。
+- `--pull always` の検査は、`build` が警告を処理したあと、イメージ内用バイナリを読む前に行う。誤りは `usageError` で包む。
+- `fetchImages` は、`ImageFromBuild` のサービスに `FetchLocal` を使い、`ErrNotInLocalDocker` と `ErrPlatformNotInLocalDocker` に「取得」の案内を付ける。
 
 ### 取得
 
@@ -150,6 +186,16 @@ compose-go v2.17.0 と同じ優先順位で決める。
 - `build -h` の usage に `-p` を加える。
 - CODEBASE.md の `cmd/ocicompose/` と `internal/compose/` の説明に、プロジェクト名とイメージ名の補完を加える。
 
+## 変更対象
+
+- `internal/compose/compose.go`（`Project`、`Service`、`LoadOptions`、`ParseOptions`、`Load`、`project`、`service`、`serviceHints`、正規化の関数）
+- `internal/compose/compose_test.go`、`internal/compose/interpolate_test.go`、プロジェクト名のテストのファイル（新規）、`internal/compose/testdata`
+- `internal/image/pull.go`（`FetchLocal` とエラー）、`internal/image/fetch_test.go`
+- `cmd/ocicompose/build.go`（`-p`、`--pull always` の検査、`fetchImages`、`buildSynopsis`、`buildUsage`）、`cmd/ocicompose/build_test.go`
+- `e2e/e2e_test.go`（`setup` の docker compose の確認）、E2E テストのファイル（新規）、`e2e/testdata` の compose ファイルと Dockerfile（新規）
+- docs/compose.md、docs/design.md、CODEBASE.md、CHANGELOG.md
+- `go.mod` と `go.sum`（テストで compose-go の `loader` を import して依存が増える場合）
+
 ## テスト方針
 
 ### 単体テスト（`make check`）
@@ -158,13 +204,15 @@ compose-go v2.17.0 と同じ優先順位で決める。
 
 - `build` だけのサービスに `<プロジェクト名>-<サービス名>` が補われ、`ImageFromBuild` が true になる。`image` と `build` の両方なら `image` のまま false になる。
 - プロジェクト名の優先順位（`-p`、`COMPOSE_PROJECT_NAME`、`name`、ディレクトリ名）を、1 つずつ上位を足していく表で確かめる。
-- ディレクトリ名と `name` の正規化（大文字、`.`、先頭の `_`）の結果が compose-go の `NormalizeProjectName` と一致する。
+- 正規化の関数の結果が、大文字、`.`、空白、先頭の `_` と `-`、日本語を含む入力の表で、compose-go の `loader.NormalizeProjectName` と一致する。
 - `-p` と `COMPOSE_PROJECT_NAME` に正規化されていない値を渡すとエラーになる。
 - `build` を使わない compose ファイルでは不正な `COMPOSE_PROJECT_NAME` があってもエラーにならない。
 - `--interpolate` の有無で `name` の変数の展開と警告が変わる。
 - `.env` の `COMPOSE_PROJECT_NAME` が、`--interpolate` を付けたときだけ使われる。シェルの環境変数の `COMPOSE_PROJECT_NAME` は、`--interpolate` の有無によらず使われる。
 - イメージ名を補ったサービスと、`image` と `build` の両方を書いたサービスのどちらでも、`build` の警告が出ない。
 - `build` も `image` もないサービスのエラーの文言。
+
+`internal/image/fetch_test.go` に、`PATH` を空のディレクトリにしたときの `FetchLocal` のエラーのテストを加える。`docker-daemon:` の既存のテストと同じ方法である。
 
 `cmd/ocicompose/build_test.go` に次のテストを加える。
 
