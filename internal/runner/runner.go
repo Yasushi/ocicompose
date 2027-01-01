@@ -25,6 +25,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -37,7 +38,8 @@ import (
 const (
 	// ExitOK は正常終了を示す。
 	ExitOK = 0
-	// ExitFailure は、準備完了を待つ時間を超えたことと、Linux 以外で run か exec を実行したことを示す。
+	// ExitFailure は、準備完了を待つ時間を超えたことと、準備完了のファイルの有無を確かめられなかったことと、
+	// Linux 以外で run か exec を実行したことを示す。
 	ExitFailure = 1
 	// ExitUsage は、引数の誤りと、exec に渡したサービスが存在しないことを示す。
 	ExitUsage = 2
@@ -48,18 +50,30 @@ const (
 	ExitNotFound = 127
 )
 
-// DefaultTimeout は、準備完了を待つ時間の既定値である。
-const DefaultTimeout = 3 * time.Minute
-
 // pollInterval は、準備完了のファイルの有無を確かめる間隔である。
 const pollInterval = 200 * time.Millisecond
 
-// 各サブコマンドの使い方である。引数の誤りのときに標準エラー出力に書く。
-const (
-	runUsage  = "usage: ocicompose run [--no-wait] [--timeout 3m] -- cmd..."
-	waitUsage = "usage: ocicompose wait [--timeout 3m]"
+// 各サブコマンドの使い方である。引数の誤りのときと、ヘルプを求められたときに標準エラー出力に書く。
+// --timeout の既定値は、フラグの既定値と一致させるために spec.DefaultReadyTimeout から組み立てる。
+var (
+	runUsage  = "usage: ocicompose run [--no-wait] [--timeout " + shortDuration(spec.DefaultReadyTimeout) + "] -- cmd..."
+	waitUsage = "usage: ocicompose wait [--timeout " + shortDuration(spec.DefaultReadyTimeout) + "]"
 	execUsage = "usage: ocicompose exec <service> cmd... (debug only: runs as root with all capabilities; do not use for test commands)"
 )
+
+// shortDuration は、d を time.Duration.String の書式から、末尾の 0 の分と 0 の秒を除いた形で返す。
+// 3m0s は 3m、1h0m0s は 1h、1h30m0s は 1h30m になる。使い方に書く既定値を、利用者が --timeout に書く形に近づけるためである。
+// time.ParseDuration は、除いた後の形もそのまま解析できる。
+func shortDuration(d time.Duration) string {
+	s := d.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return s
+}
 
 // errUsage は、引数の誤りを表す。解析の関数はこれを包んだエラーを返す。
 var errUsage = errors.New("invalid arguments")
@@ -105,14 +119,14 @@ type execOptions struct {
 // newFlagSet は、エラーを出力せずに返すフラグの集合を作る。
 // エラーメッセージは、呼び出し側がサブコマンド名を付けて書く。
 func newFlagSet(name string) *flag.FlagSet {
-	fs := flag.NewFlagSet(name, flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	return fs
+	flags := flag.NewFlagSet(name, flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	return flags
 }
 
-// parseFlags は、fs で args を解析し、flag のエラーを errUsage か errHelp に包んで返す。
-func parseFlags(fs *flag.FlagSet, args []string) error {
-	if err := fs.Parse(args); err != nil {
+// parseFlags は、flags で args を解析し、flag のエラーを errUsage か errHelp に包んで返す。
+func parseFlags(flags *flag.FlagSet, args []string) error {
+	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return errHelp
 		}
@@ -134,16 +148,16 @@ func checkTimeout(d time.Duration) error {
 // run -- ls -la と run ls -la はどちらも ls -la をコマンドとする。
 func parseRunArgs(args []string) (runOptions, error) {
 	var opts runOptions
-	fs := newFlagSet("run")
-	fs.BoolVar(&opts.noWait, "no-wait", false, "do not wait for services to be ready")
-	fs.DurationVar(&opts.timeout, "timeout", DefaultTimeout, "time to wait for services to be ready")
-	if err := parseFlags(fs, args); err != nil {
+	flags := newFlagSet("run")
+	flags.BoolVar(&opts.noWait, "no-wait", false, "do not wait for services to be ready")
+	flags.DurationVar(&opts.timeout, "timeout", spec.DefaultReadyTimeout, "time to wait for services to be ready")
+	if err := parseFlags(flags, args); err != nil {
 		return runOptions{}, err
 	}
 	if err := checkTimeout(opts.timeout); err != nil {
 		return runOptions{}, err
 	}
-	opts.cmd = fs.Args()
+	opts.cmd = flags.Args()
 	if len(opts.cmd) == 0 {
 		return runOptions{}, fmt.Errorf("%w: no command specified", errUsage)
 	}
@@ -153,16 +167,16 @@ func parseRunArgs(args []string) (runOptions, error) {
 // parseWaitArgs は、wait の引数を解析する。フラグの後に引数があれば、引数の誤りとする。
 func parseWaitArgs(args []string) (waitOptions, error) {
 	var opts waitOptions
-	fs := newFlagSet("wait")
-	fs.DurationVar(&opts.timeout, "timeout", DefaultTimeout, "time to wait for services to be ready")
-	if err := parseFlags(fs, args); err != nil {
+	flags := newFlagSet("wait")
+	flags.DurationVar(&opts.timeout, "timeout", spec.DefaultReadyTimeout, "time to wait for services to be ready")
+	if err := parseFlags(flags, args); err != nil {
 		return waitOptions{}, err
 	}
 	if err := checkTimeout(opts.timeout); err != nil {
 		return waitOptions{}, err
 	}
-	if fs.NArg() > 0 {
-		return waitOptions{}, fmt.Errorf("%w: unexpected arguments: %q", errUsage, fs.Args())
+	if flags.NArg() > 0 {
+		return waitOptions{}, fmt.Errorf("%w: unexpected arguments: %q", errUsage, flags.Args())
 	}
 	return opts, nil
 }
@@ -178,11 +192,17 @@ func parseExecArgs(args []string) (execOptions, error) {
 
 // waitReady は、path のファイルができるまで interval ごとに確かめて待つ。
 // 最初の確認は待たずに行う。timeout を超えてもファイルがなければ、エラーを返す。
+// ない以外の理由でファイルの有無を確かめられなければ（権限がないなど）、待たずにそのエラーを返す。
+// 待ち続けても確かめられるようにはならず、待つ時間を使い切ってから原因の分からないエラーを返すことになるためである。
 func waitReady(path string, timeout, interval time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	for {
-		if _, err := os.Stat(path); err == nil {
+		_, err := os.Stat(path)
+		if err == nil {
 			return nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return err
 		}
 		remaining := time.Until(deadline)
 		if remaining <= 0 {
@@ -215,7 +235,7 @@ func exitCode(err error) int {
 // uid が 0 か home が空なら、env の写しをそのまま返す。
 func replaceHome(env []string, uid uint32, home string) []string {
 	if uid == 0 || home == "" {
-		return append([]string(nil), env...)
+		return slices.Clone(env)
 	}
 	out := make([]string, 0, len(env)+1)
 	replaced := false
@@ -258,18 +278,6 @@ func ignoredUserWarning(env string, u spec.RunnerUser) string {
 	}
 	return fmt.Sprintf("%s=%s is ignored: the test command user is decided by init at startup (uid %d, gid %d)",
 		spec.RunnerUserEnv, env, u.UID, u.GID)
-}
-
-// lookupEnv は、env の中で最初に現れる key の値を返す。
-// glibc の getenv と同じく、同じ名前が複数あれば最初のものを使う。
-func lookupEnv(env []string, key string) string {
-	prefix := key + "="
-	for _, kv := range env {
-		if v, ok := strings.CutPrefix(kv, prefix); ok {
-			return v
-		}
-	}
-	return ""
 }
 
 // findService は、s の中から名前が name のサービスを探す。
@@ -360,7 +368,7 @@ func Run(args []string, stderr io.Writer) int {
 }
 
 // Wait は wait サブコマンドを実行する。args はサブコマンド名を除いた引数である。
-// 準備完了なら ExitOK を、待つ時間を超えたら ExitFailure を返す。
+// 準備完了なら ExitOK を、待つ時間を超えたか、準備完了のファイルの有無を確かめられなければ ExitFailure を返す。
 func Wait(args []string, stderr io.Writer) int {
 	opts, err := parseWaitArgs(args)
 	if err != nil {

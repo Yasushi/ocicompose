@@ -55,7 +55,8 @@ func runCommand(u spec.RunnerUser, privileged bool, cmd []string) error {
 	}
 
 	env := replaceHome(os.Environ(), u.UID, u.Home)
-	path, err := rootfs.LookPath("/", cmd[0], lookupEnv(env, "PATH"))
+	pathEnv, _ := spec.LookupEnv(env, "PATH")
+	path, err := rootfs.LookPath("/", cmd[0], pathEnv)
 	if err != nil {
 		return err
 	}
@@ -72,7 +73,8 @@ func runCommand(u spec.RunnerUser, privileged bool, cmd []string) error {
 // exec に成功すればプロセスが置き換わるので、返るのは失敗したときだけである。
 func execInService(svc *spec.Service, env, cmd []string) error {
 	// chroot の前に探索する。rootfs.LookPath は、chroot する前のプロセスから rootfs のパスを起点に探すためである。
-	path, err := rootfs.LookPath(svc.Root, cmd[0], lookupEnv(env, "PATH"))
+	pathEnv, _ := spec.LookupEnv(env, "PATH")
+	path, err := rootfs.LookPath(svc.Root, cmd[0], pathEnv)
 	if err != nil {
 		return err
 	}
@@ -88,9 +90,11 @@ func execInService(svc *spec.Service, env, cmd []string) error {
 	return nil
 }
 
-// lastCap は、カーネルが知るケーパビリティの最大の番号を返す。読めなければ fallbackLastCap を返す。
-func lastCap() int {
-	data, err := os.ReadFile(capLastCapPath)
+// lastCap は、path（通常は capLastCapPath）から、カーネルが知るケーパビリティの最大の番号を読んで返す。
+// 読めない場合、前後の空白を除いた内容が 10 進の整数でない場合、負の数の場合は fallbackLastCap を返す。
+// /proc を mount していないコンテナでも、権限を落とす処理を止めないためである。
+func lastCap(path string) int {
+	data, err := os.ReadFile(path) //nolint:gosec // G304: 読むのは、呼び出し側が渡す capLastCapPath かテストのファイルである
 	if err != nil {
 		return fallbackLastCap
 	}
@@ -104,7 +108,7 @@ func lastCap() int {
 // dropBoundingSet は、bounding set から 0 から lastCap までのケーパビリティを落とす。
 // カーネルが知らない番号の EINVAL は無視する。
 func dropBoundingSet() error {
-	last := lastCap()
+	last := lastCap(capLastCapPath)
 	for c := 0; c <= last; c++ {
 		err := unix.Prctl(unix.PR_CAPBSET_DROP, uintptr(c), 0, 0, 0)
 		if err != nil && !errors.Is(err, unix.EINVAL) {

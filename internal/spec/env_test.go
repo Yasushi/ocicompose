@@ -123,3 +123,28 @@ func TestLoadServiceEnvErrors(t *testing.T) {
 		})
 	}
 }
+
+// TestLookupEnv は、同じ名前の環境変数が複数あれば最初のものを返し、名前が前方一致するだけの変数を使わないことを確かめる。
+// 値が空文字列の変数は定義されているものとし、存在しない変数と区別できることも確かめる。
+func TestLookupEnv(t *testing.T) {
+	env := []string{"PATHX=/x", "PATH=/first", "PATH=/second", "EMPTY="}
+	cases := []struct {
+		name   string
+		key    string
+		want   string
+		wantOK bool
+	}{
+		// PATHX は PATH で始まるが、別の変数なので使わない。
+		{name: "同じ名前が複数ある", key: "PATH", want: "/first", wantOK: true},
+		{name: "値が空文字列", key: "EMPTY", want: "", wantOK: true},
+		{name: "存在しない", key: "NONE", want: "", wantOK: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := LookupEnv(env, tc.key)
+			if got != tc.want || ok != tc.wantOK {
+				t.Errorf("%s の値が (%q, %t)、期待値は (%q, %t)", tc.key, got, ok, tc.want, tc.wantOK)
+			}
+		})
+	}
+}

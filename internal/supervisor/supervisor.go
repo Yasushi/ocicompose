@@ -50,9 +50,6 @@ const (
 // ReadyTimeoutEnv は、準備完了を待つ時間を指定する環境変数の名前である。
 const ReadyTimeoutEnv = "OCICOMPOSE_READY_TIMEOUT"
 
-// DefaultReadyTimeout は、ReadyTimeoutEnv が未設定か空文字列のときの、準備完了を待つ時間である。
-const DefaultReadyTimeout = 180 * time.Second
-
 // StopTimeoutEnv は、停止の処理を始めてから SIGKILL に切り替えるまでの待ち時間を指定する環境変数の名前である。
 const StopTimeoutEnv = "OCICOMPOSE_STOP_TIMEOUT"
 
@@ -122,9 +119,9 @@ func parseArgs(args []string) []string {
 }
 
 // parseReadyTimeout は、ReadyTimeoutEnv の値から準備完了を待つ時間を決める。
-// 規則は parseTimeout のとおりで、空文字列なら DefaultReadyTimeout を返す。
+// 規則は parseTimeout のとおりで、空文字列なら spec.DefaultReadyTimeout を返す。
 func parseReadyTimeout(v string) (time.Duration, error) {
-	return parseTimeout(ReadyTimeoutEnv, v, DefaultReadyTimeout)
+	return parseTimeout(ReadyTimeoutEnv, v, spec.DefaultReadyTimeout)
 }
 
 // parseStopTimeout は、StopTimeoutEnv の値から、停止の処理を始めてから SIGKILL に切り替えるまでの待ち時間を決める。
@@ -422,22 +419,11 @@ func copyLines(dst io.Writer, mu sync.Locker, prefix string, r io.Reader, maxLen
 	}
 }
 
-// lookupEnv は、env の中で最初に現れる key の値を返す。
-func lookupEnv(env []string, key string) (string, bool) {
-	prefix := key + "="
-	for _, kv := range env {
-		if v, ok := strings.CutPrefix(kv, prefix); ok {
-			return v, true
-		}
-	}
-	return "", false
-}
-
 // applyRuntimeEnv は、サービスの環境変数 env に、起動時のコンテナの環境変数 container のうち名前が runtimeEnv にあるものを適用した結果を返す。
 // docs/design.md の「起動時の環境変数」の init の動作にあたる。
 //
 // runtimeEnv の名前ごとに、次のとおりに扱う。
-//   - container から名前を探す。同じ名前が複数あれば、lookupEnv と同じく最初のものを使う。
+//   - container から名前を探す。同じ名前が複数あれば、spec.LookupEnv と同じく最初のものを使う。
 //   - 値が空文字列の変数も、定義されている変数として扱う。docker run -e NAME= で空文字列を渡せるようにするためである。
 //   - 定義されている変数は、env に同じ名前があればその位置で値を置き換え、なければ末尾に加える。
 //     env に同じ名前が複数あれば、最後のものを置き換える。build がイメージの ENV に compose の変数を重ねるときと同じ規則である。
@@ -455,7 +441,7 @@ func applyRuntimeEnv(env, runtimeEnv, container []string) (out, set, unset []str
 		index[name] = i
 	}
 	for _, name := range runtimeEnv {
-		v, ok := lookupEnv(container, name)
+		v, ok := spec.LookupEnv(container, name)
 		if !ok {
 			unset = append(unset, name)
 			continue
@@ -476,7 +462,7 @@ func applyRuntimeEnv(env, runtimeEnv, container []string) (out, set, unset []str
 // それ以外は env の写しをそのまま返す。
 func withHome(env []string, home string) []string {
 	out := slices.Clone(env)
-	if _, ok := lookupEnv(env, "HOME"); ok || home == "" {
+	if _, ok := spec.LookupEnv(env, "HOME"); ok || home == "" {
 		return out
 	}
 	return append(out, "HOME="+home)
@@ -575,13 +561,24 @@ func replaceFile(root, p string, data []byte, perm fs.FileMode) error {
 	if err != nil {
 		return err
 	}
-	if _, err = f.Write(data); err != nil {
+	// 作るときの権限は umask で狭まるので、設定し直す。
+	return writeAndClose(f, data, func() error { return f.Chmod(perm) })
+}
+
+// writeAndClose は、f に data を書き、続けて steps を順に行ってから f を閉じる。
+// 書き込みか steps のどれかが失敗したら、残りを行わずに f を閉じ、そのエラーを返す。
+// このとき閉じたときのエラーは捨てる。先に失敗した操作のエラーのほうが原因を表すためである。
+// すべて成功したら、閉じたときのエラーを返す。書き込みの失敗が、閉じるときに初めて分かることがあるためである。
+func writeAndClose(f *os.File, data []byte, steps ...func() error) error {
+	if _, err := f.Write(data); err != nil {
 		_ = f.Close()
 		return err
 	}
-	if err = f.Chmod(perm); err != nil {
-		_ = f.Close()
-		return err
+	for _, step := range steps {
+		if err := step(); err != nil {
+			_ = f.Close()
+			return err
+		}
 	}
 	return f.Close()
 }

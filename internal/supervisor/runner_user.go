@@ -50,6 +50,7 @@ func selectRunnerUser(env, image string) (source, userSpec string) {
 }
 
 // resolveRunnerUser は、指定 userSpec を /etc/passwd と /etc/group の内容で解決する。
+// 解決できなければ、出所 source を持つ *userSpecError を返す。
 //
 // 前回の起動で init が加えたエントリーは、除いてから解決する。
 // 初期状態を docker commit で焼き込んだイメージでは、そのエントリーが残っているためである。
@@ -60,7 +61,7 @@ func selectRunnerUser(env, image string) (source, userSpec string) {
 func resolveRunnerUser(source, userSpec string, passwd, group []byte) (u spec.RunnerUser, needEntry bool, err error) {
 	r, err := rootfs.ParseUser(userSpec, removeRuntimeEntry(passwd), group)
 	if err != nil {
-		return spec.RunnerUser{}, false, err
+		return spec.RunnerUser{}, false, &userSpecError{source: source, err: err}
 	}
 	u = spec.RunnerUser{
 		Source: source,
@@ -78,11 +79,30 @@ func resolveRunnerUser(source, userSpec string, passwd, group []byte) (u spec.Ru
 	return u, needEntry, nil
 }
 
-// runnerUserFailure は、指定の解決の失敗 err について、ログの文言と終了コードを返す。
-// OCICOMPOSE_USER の誤りは利用者が docker run に渡した値の誤りなので ExitUsage、
-// それ以外は統合イメージの設定の誤りなので ExitFailure にする。
-func runnerUserFailure(source string, err error) (msg string, code int) {
-	if source == spec.RunnerSourceEnv {
+// userSpecError は、テストコマンドのユーザーの指定を解決できなかったことを、指定の出所とともに表す。
+// runnerUserFailure が、出所から終了コードを決めるのに使う。
+type userSpecError struct {
+	source string // 指定の出所。spec.RunnerSourceEnv などである
+	err    error  // rootfs.ParseUser が返したエラー
+}
+
+// Error は、解決の失敗の理由を返す。出所は含めない。出所はログの接頭辞で示すためである。
+func (e *userSpecError) Error() string {
+	return e.err.Error()
+}
+
+// Unwrap は、rootfs.ParseUser が返したエラーを返す。
+func (e *userSpecError) Unwrap() error {
+	return e.err
+}
+
+// runnerUserFailure は、decideRunnerUser の失敗 err について、ログの文言と終了コードを返す。
+// OCICOMPOSE_USER の指定を解決できなかった場合は、利用者が docker run に渡した値の誤りなので ExitUsage にする。
+// それ以外（services.json の runner.user を解決できない場合と、/etc/passwd か /etc/group を読めない場合）は、
+// 統合イメージの設定か中身の誤りなので ExitFailure にする。
+func runnerUserFailure(err error) (msg string, code int) {
+	var se *userSpecError
+	if errors.As(err, &se) && se.source == spec.RunnerSourceEnv {
 		return fmt.Sprintf("%s: %v", spec.RunnerUserEnv, err), ExitUsage
 	}
 	return fmt.Sprintf("runner user: %v", err), ExitFailure
@@ -94,6 +114,9 @@ func runnerUserFailure(source string, err error) (msg string, code int) {
 func logRunnerUser(u spec.RunnerUser, privileged bool, log *logger) {
 	name, from := fmt.Sprintf("%q", u.Spec), u.Source
 	switch u.Source {
+	case spec.RunnerSourceEnv:
+		// 出所の値は環境変数の名前と同じ文字列だが、ログに書くのは環境変数の名前であることを明示する。
+		from = spec.RunnerUserEnv
 	case spec.RunnerSourceImage:
 		from = "the image"
 	case spec.RunnerSourceDefault:
@@ -114,11 +137,12 @@ func readOptional(path string) ([]byte, error) {
 	return b, err
 }
 
-// removeStale は、前回の実行で作ったファイル paths を順に消す。ないファイルは無視する。
+// removeStale は、前回の実行で作ったファイルとディレクトリ paths を順に消す。ディレクトリは中身ごと消す。ないものは無視する。
 // コンテナを再起動した場合と、初期状態を docker commit で焼き込んだイメージを起動した場合に、ファイルが残っている。
+// os.RemoveAll はシンボリックリンクをたどらず、リンク自身を消す。
 func removeStale(paths ...string) error {
 	for _, p := range paths {
-		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := os.RemoveAll(p); err != nil {
 			return err
 		}
 	}
@@ -192,13 +216,21 @@ func chownIfNeeded(p string, d fs.DirEntry, uid, gid uint32) error {
 func removeRuntimeEntry(passwd []byte) []byte {
 	var out []byte
 	for line := range bytes.Lines(passwd) {
-		f := strings.Split(strings.TrimRight(string(line), "\r\n"), ":")
-		if len(f) == passwdFields && f[passwdName] == runtimeUserName && f[passwdGECOS] == runtimeUserMark {
+		if f, ok := splitPasswdLine(line); ok && f[passwdName] == runtimeUserName && f[passwdGECOS] == runtimeUserMark {
 			continue
 		}
 		out = append(out, line...)
 	}
 	return out
+}
+
+// splitPasswdLine は、/etc/passwd の 1 行 line を、末尾の改行を除いて : で分けたフィールドを返す。
+// フィールドが passwdFields 個より少なければ、エントリーの行ではないものとして ok を false にする。
+// 多い行はエントリーの行として扱う。ユーザーの解決に使う rootfs.ParseUser が、フィールドが passwdFields 個以上の行をエントリーとして読むので、
+// 同じ行をユーザーとして扱うためである。
+func splitPasswdLine(line []byte) (fields []string, ok bool) {
+	fields = strings.Split(strings.TrimRight(string(line), "\r\n"), ":")
+	return fields, len(fields) >= passwdFields
 }
 
 // runtimeEntry は、uid と gid を持つエントリーの行を、改行を含めずに返す。
@@ -213,8 +245,7 @@ func runtimeEntry(uid, gid uint32) string {
 // 同じ名前のユーザーがすでにいれば、エラーを返す。
 func addRuntimeEntry(passwd []byte, uid, gid uint32) ([]byte, error) {
 	for line := range bytes.Lines(passwd) {
-		f := strings.Split(strings.TrimRight(string(line), "\r\n"), ":")
-		if len(f) >= passwdFields && f[passwdName] == runtimeUserName {
+		if f, ok := splitPasswdLine(line); ok && f[passwdName] == runtimeUserName {
 			return nil, fmt.Errorf("user name %q is already used by uid %s", runtimeUserName, f[passwdUID])
 		}
 	}
@@ -292,24 +323,15 @@ func replacePasswd(path string, data []byte) (err error) {
 			_ = os.Remove(tmp)
 		}
 	}()
-	if _, err = f.Write(data); err != nil {
-		_ = f.Close()
-		return err
-	}
+	var steps []func() error
 	if fi != nil {
 		if st, ok := fi.Sys().(*syscall.Stat_t); ok {
-			if err = f.Chown(int(st.Uid), int(st.Gid)); err != nil {
-				_ = f.Close()
-				return err
-			}
+			steps = append(steps, func() error { return f.Chown(int(st.Uid), int(st.Gid)) })
 		}
 	}
 	// 作るときのパーミッションは umask で狭まるので、設定し直す。
-	if err = f.Chmod(perm); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err = f.Close(); err != nil {
+	steps = append(steps, func() error { return f.Chmod(perm) })
+	if err = writeAndClose(f, data, steps...); err != nil {
 		return err
 	}
 	return os.Rename(tmp, path)

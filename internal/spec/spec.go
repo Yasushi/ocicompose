@@ -51,6 +51,12 @@ const (
 // ユーザーを決めるのは init だけである。run は、値が使われないことを警告するためにだけ読む。
 const RunnerUserEnv = "OCICOMPOSE_USER"
 
+// DefaultReadyTimeout は、準備完了を待つ時間の既定値である。
+// init が準備完了を待つ時間（環境変数 OCICOMPOSE_READY_TIMEOUT が未設定か空文字列のとき）と、
+// run と wait の --timeout の既定値に使う。init と run、wait で既定値を一致させるため、両者が使うこのパッケージで定義する。
+// OCICOMPOSE_READY_TIMEOUT を指定しても、run と wait の既定値は変わらない。
+const DefaultReadyTimeout = 3 * time.Minute
+
 // ServiceRoot は、サービス名 name のサービスの rootfs の位置（SvcDir/<name>）を返す。
 // name の検査はしない。サービス名は compose ファイルの解析で検査するためである。
 func ServiceRoot(name string) string {
