@@ -6,7 +6,7 @@
 - Model: Opus 5.5
 - Branch: feature/investigate-compose-reuse
 - Polished: 2026-12-20
-- Refreshed: 2026-12-30
+- Refreshed: 2027-01-01
 
 ## 関連 issue
 
@@ -17,6 +17,7 @@
 - `0020`（完了 2026-12-30）: runner イメージの要件をビルド時に検査する。`x-ocicompose.user` を名前で指定した場合の検査を含む。検討対象 B で外から渡した値も、同じ検査の対象になる。0020 の警告（runner イメージの `ENTRYPOINT`）は `--strict` でもエラーにしない。検討対象 A の対象に含めるかは、観点の「対象にする警告の範囲」で決める。
 - `0022`（完了 2026-12-30）: 利用者向けの文書。compose ファイルの書き方と build のオプションは docs/compose.md にある。採る方式に応じて、流用の手順をこの文書に書くことになる。
 - `0027`（完了 2026-12-30）: `--no-bake-env`。compose ファイルを書き換えずに、`environment` と `env_file` の値を焼き込まないようにする build のオプションである。「書き換えずに流用する」ための手段を build のオプションと `x-ocicompose` のどちらに置くかについて、検討対象 B と同じ問いを含む。
+- `0034`（完了 2027-01-01）: `build` だけを書いたサービスで、docker compose がビルドしたイメージ（`<プロジェクト名>-<サービス名>`）を使う。`build` とトップレベルの `name` は対応する項目になり、警告しなくなった。そのため、検討対象 A の対象から `build` と `name` の警告が外れる（`build` は 2027-01-01 のユーザーの判断）。`build` だけを書いたサービスのために `image` を書き足す手間がなくなるので、流用の手段の 1 つでもある。
 
 ## 目的
 
@@ -68,7 +69,7 @@ compose ファイルを書き換える必要があることは、流用という
 ### 警告と `--strict`（0011）
 
 - 警告は `internal/compose` の `Warning`（`File`、`Line`、`Column`、`Path`、`Reason`）であり、`Project.Warnings` に入る。
-- `(*decoder).unsupportedKey` が未対応のキーを警告する。`x-` で始まるキーは警告しない。案内は `topLevelHints`（`version`）と `serviceHints`（`ports`、`networks`、`build`、`pull_policy`）にある。
+- `(*decoder).unsupportedKey` が未対応のキーを警告する。`x-` で始まるキーは警告しない。案内は `topLevelHints`（`version`）と `serviceHints`（`ports`、`networks`、`pull_policy`）にある。`build` とトップレベルの `name` は、0034 で対応する項目になったので警告しない。
 - 未対応のキーのほかに、`internal/compose` は次のものを警告する（`(*decoder).warnf` を呼ぶ箇所）。どれも docs/design.md の「対応しない項目」と「対応する項目」に書かれている。
   - `x-ocicompose` の中の未知のキー（`(*decoder).xOcicompose`。「`x-ocicompose` の読み取り」を参照）。
   - `depends_on` の `condition: service_completed_successfully`（`(*decoder).dependencyEntry`、`condition %q is not supported by ocicompose and the dependency is ignored; ...`）。その依存は `Service.DependsOn` に入れない。
@@ -120,6 +121,7 @@ compose ファイルを書き換える必要があることは、流用という
   - `-f -` で標準入力から読める。
 - `name`、トップレベルの `networks`、サービスの `networks` の行の数は、既定で 3、`--no-normalize` で 1（`name` だけ）、`--no-interpolate` で 3、`--no-normalize --no-interpolate` で 0 だった。
 - `docker compose config` の出力を ocicompose の `build -f` に渡すと、既定の出力では `name`、トップレベルの `networks`、`services.db.networks`、`services.db.ports` の 4 件、`--no-normalize` の出力では `name` と `services.db.ports` の 2 件が警告になった。`user: 1000:1000`（引用符なしで出力される）は文字列として読めた。
+  - 0034 のあとの main（`0ca9065`）では `name` を警告しない。`ports` を書いたサービス `db` だけの compose ファイルの出力で確かめると、既定では `networks`、`services.db.networks`、`services.db.ports` の 3 件、`--no-normalize` では `services.db.ports` の 1 件になった（2027-01-01 に確かめた）。
 - docker buildx bake は、compose ファイルを読み、サービスの `build` の `x-bake` を設定として使う。HCL のファイルを `-f` で重ね、`--set` で値を上書きできる。`docker buildx bake --print -f compose.yml -f override.hcl --set app.args.A=1` で、3 つの出どころの値が合成されることを確かめた。
 
 確かめていないことは次のとおりである。
@@ -160,7 +162,7 @@ compose ファイルを書き換える必要があることは、流用という
 
 - 代表的な compose ファイルで、警告の件数と種類を数える。対象は、`examples/mysql-redis/compose.yml`、「現状」の 11 件の警告が出たファイル、D6 の `docker compose config` の出力の 3 種類とする。0016 と 0017 が完了したので、変数の記法を含むファイルと名前付きボリュームを含むファイルも加える。
 - 警告を次の 3 つに分類する。分類ごとに、警告を出さないことの是非を判断する。
-  - 分類 1：ocicompose では意味を持たず、無視すれば docker compose と同じ結果になるもの（例：`restart`、`container_name`、`name`、`version`）。
+  - 分類 1：ocicompose では意味を持たず、無視すれば docker compose と同じ結果になるもの（例：`restart`、`container_name`、`version`。トップレベルの `name` は 0034 から警告しない）。
   - 分類 2：無視すると、docker compose と動作が変わりうるもの（例：名前付きボリュームの `volumes`、`tmpfs`、`profiles`、`ports`）。`profiles` は、docker compose では有効にしないサービスを起動しないが、ocicompose はすべてのサービスを入れるので、ここに入る。
   - 分類 3：書き損じの疑いがあるもの（`x-ocicompose` の中の未知のキー、依存先がない `required: false` の依存）。
 - 警告を消したい理由として、次のどれが成り立つかを、件数と出力の形から判断する。CI のログでほかの出力が埋もれる、利用者が警告に慣れて読まなくなる、`--strict` を使いたいが分類 1 の警告で止まる。
