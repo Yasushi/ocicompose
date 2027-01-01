@@ -2,7 +2,7 @@
 
 - Priority: Medium
 - Created: 2026-11-16
-- Completed: {YYYY-MM-DD}
+- Completed: 2027-01-01
 - Model: Opus 5.5
 - Branch: feature/add-release
 - Polished: 2027-01-01
@@ -200,3 +200,34 @@ Pending 解除条件（`0001` の pending が解除されたこと）は満た�
 
 ## 解決方法
 
+2 つの PR で実装した。
+
+1 つ目の PR で、GoReleaser の設定、手動で開始するリリースのワークフロー、成果物の検査、文書を加えた。
+
+- `.goreleaser.yaml`：`before.hooks` で `make clean` と `make init VERSION={{ .Version }}` を実行し、ホスト用 CLI を darwin と linux の amd64、arm64 向けに Makefile と同じオプション（`CGO_ENABLED=0`、`-trimpath`、`-buildvcs=false`、`-s -w -X ...Version={{ .Version }}`）でビルドする。アーカイブは `ocicompose_{{ .Version }}_{{ .Os }}_{{ .Arch }}` の tar.gz、チェックサムは `checksums.txt` である。`changelog.disable` は true、`release.draft` は false、`release.preflight.fail_on_error` は true にした。
+- `.github/workflows/release.yml`：`on` は `workflow_dispatch` だけである。`github.ref_type` がブランチなら `snapshot` のジョブ（`contents: read`）が `make snapshot` を実行し、タグなら `release` のジョブ（`contents: write`）が、タグの形式、`origin/main` からの到達、CHANGELOG.md の見出しを検査してから、その節をリリースノートにして `GORELEASER_CURRENT_TAG` 付きで公開する。
+- 成果物の検査は Go のプログラム `tools/checkdist/` にした。macOS と Linux で `sha256sum` や `jq` の有無に左右されず、`make lint` の対象にもなるためである。テスト方針の 4 項目を確かめ、1 つでも満たさなければ終了コード 1 で終わる。
+- `release` のジョブの `jdx/mise-action` は `cache: false` にした。公開するジョブで、ほかの ref の実行が保存したキャッシュのツールを使わないためである。
+- `mise.toml` に goreleaser 2.20.7（2027-01-01 時点の最新）を固定し、Makefile に `snapshot` を加えて `clean` で `dist/` も消すようにし、`.gitignore` に `/dist/` を加えた。
+- docs/design.md の「リリース成果物」に手動での開始、バージョン番号の形式、immutable releases の前提を書き、「リポジトリの構成」と「OSS としての付帯ファイル」に `.goreleaser.yaml`、`release.yml`、`tools/checkdist/` を加えた。CODEBASE.md に「リリース」の節（`release.yml`、手元での確認、リリースの手順）を加え、ツールの表、`make` のターゲットの表、コードの配置、バージョン文字列を更新した。CHANGELOG.md の `## develop` の ADD に記載した。
+
+2 つ目の PR で、`release.yml` の結果を確かめ、CODEBASE.md の「リリース」に所要時間を書いた。
+
+### 検証結果
+
+- 手元（クラウドのコンテナ、Ubuntu 24.04、x86_64）で `make snapshot` が成功し、checkdist の検査をすべて通った。Go のビルドキャッシュがない状態で 48 秒だった。mise がないので、mise.toml と同じ版の goreleaser、golangci-lint、arbitre、shellcheck を別に導入して使った。
+- checkdist が失敗を検出することを確かめた。`before.hooks` を外してイメージ内用バイナリを埋め込まずにビルドすると、4 つのアーカイブでビルド情報の見出しとバージョン文字列が 1 つずつしかないとして失敗した。`checksums.txt` を書き換えたときも失敗した。
+- 使い捨てのクローンでローカルだけにタグ `2027.01.1` を付け、`--skip=publish,announce` で実行すると、成果物の名前と `ocicompose version` が `2027.01.1` になり、checkdist を通った。同じコミットに `2027.01.2` も付けて `GORELEASER_CURRENT_TAG=2027.01.1` を渡すと、`2027.01.1` で作られた。
+- `goreleaser check` が成功した。`go vet ./...`、`GOOS=linux` と `GOOS=darwin` の `golangci-lint run`、arbitre の既定のプロファイル（shellcheck による `run` のステップの検査を含む）で指摘はなく、`go test -race ./...` が成功した。
+- 1 つ目の PR のマージコミット（`75a9b85`）の `main` を指定して開始した `release.yml` で、`snapshot` のジョブが成功し（2 分 3 秒）、checkdist の検査をすべて通った。`release` のジョブは skipped だった。mise の導入は 11 秒、`make snapshot` は 1 分 47 秒だった。
+- 同じコミットに付けた一時的なタグ `test-0023` を指定して開始した `release.yml` で、`release` のジョブが「Check tag format」で `tag test-0023 does not match yyyy.mm.patch` を出して失敗し（9 秒）、以降のステップと `snapshot` のジョブは skipped だった。GitHub Releases のリリースは 0 件のままで、タグ `test-0023` は消してある。
+- Actions の実行の一覧で、`release.yml` の実行は `workflow_dispatch` の 2 回だけだった。1 つ目の PR のマージとタグの push では動いていない。
+- `gh api repos/Yasushi/ocicompose/immutable-releases` は `{"enabled":true,"enforced_by_owner":false}` を返した。
+- `release.yml` の開始とタグの作成はユーザーが行った。結果は GitHub の API でジョブの時間とログを読んで確かめた。
+- 公開までを行う `release` のジョブと、mise でのインストールは、まだ確かめていない。スコープ外のとおり、最初のリリースで確かめる。
+
+### PR とマージコミット
+
+- PR: https://github.com/Yasushi/ocicompose/pull/72
+- マージコミット: `75a9b85` (`0023 GoReleaser で GitHub Releases に配布する (#72)`)
+- PR: https://github.com/Yasushi/ocicompose/pull/73
