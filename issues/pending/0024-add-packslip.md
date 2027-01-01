@@ -10,7 +10,7 @@
 
 ## 前提となる issue
 
-- `0023`（未完了）: GitHub Releases での配布ができてから追加するため（docs/design.md の「mise でのインストール」）。
+- `0023`（完了 2027-01-01）: GitHub Releases での配布ができてから追加するため（docs/design.md の「mise でのインストール」）。
 
 ## 目的
 
@@ -22,8 +22,9 @@ docs/design.md は packslip に「可能な範囲で対応する」と定めて�
 
 ## 現状
 
-- リリースのワークフローは 0023 で作る予定である。0023 は、`workflow_dispatch` で手動で開始する `.github/workflows/release.yml` を作り、タグを選んで開始したときの `release` のジョブで GoReleaser を動かす方針である（0023 の「リリースのワークフロー」）。
-- 0023 は immutable releases を有効にしたリポジトリでのリリースを前提にする（0023 の「immutable releases」）。公開したリリースにはアセットを足せないので、`packslip.sigstore.json` は GoReleaser が draft のリリースを公開する前に上げる必要がある。
+- リリースのワークフローは 0023 で作った `.github/workflows/release.yml` である。`on` は `workflow_dispatch` だけで、タグを選んで開始したときの `release` のジョブ（`permissions` は `contents: write` だけ）が、タグの形式、`origin/main` からの到達、CHANGELOG.md の節を検査したあと、最後のステップの `goreleaser release --clean --release-notes <節のファイル>` で公開する。ブランチを選んだときの `snapshot` のジョブは `make snapshot` で公開せずに成果物を作って検査する。
+- リポジトリの immutable releases は有効であり、リリースはそれを前提にする（docs/design.md の「リリース成果物」）。公開したリリースにはアセットを足せない。GoReleaser（`.goreleaser.yaml`、`release.draft: false`）は draft のリリースにすべてのアセットを上げてから公開するので、`packslip.sigstore.json` は GoReleaser が draft のリリースを公開する前に上げる必要がある。
+- リポジトリにタグとリリースはまだない（2027-01-01 に確かめた）。
 
 ## 設計方針
 
@@ -43,7 +44,7 @@ docs/design.md は packslip に「可能な範囲で対応する」と定めて�
 ## pending にした理由
 
 前提の `0023`（GitHub Releases での配布）を pending にしているためである。
-0023 は、リリースのワークフローが前提とする `0001`（CI）を pending にしていたので pending にした。0001 は 2026-12-31 に完了し、0023 は 2027-01-01 に reopen したが、まだ完了していない。
+0023 は、リリースのワークフローが前提とする `0001`（CI）を pending にしていたので pending にした。0001 は 2026-12-31 に完了し、0023 は 2027-01-01 に reopen して同じ日に完了した。
 
 ## Pending 解除条件
 
