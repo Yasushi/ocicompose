@@ -33,7 +33,7 @@ GitHub Actions のジョブで使う mise 本体の版とチェックサム、mi
 - `release` のジョブでは、mise-action の入力 `github_token` の既定値 `github.token`（`contents: write`）が mise の導入に使われる。ピン留めした版の `action.yml` では、既定でこのトークンを後のステップに渡さない（`persist_github_token: false`）（レビューの記述）。
 - mise.toml で版を固定しているツールは、go（`1.27`、系列だけの指定）、golangci-lint、arbitre、shellcheck、goreleaser である。
 - ユーザーは 2027-01-01 に GitHub Actions の設定を次のようにした（ユーザーの報告）。この設定はこのアプリのセッションからは読めない（`actions/permissions` の API がプロキシで 403 になる）。
-  - Actions permissions：「Allow Yasushi, and select non-Yasushi, actions and reusable workflows」で、GitHub が作ったアクションと `jdx/mise-actions@*` を許可した。報告の文面の `jdx/mise-actions` は、ワークフローが使う `jdx/mise-action` と 1 文字違う。
+  - Actions permissions：「Allow Yasushi, and select non-Yasushi, actions and reusable workflows」で、GitHub が作ったアクションと `jdx/mise-action@*` を許可した。値はユーザーが 2027-01-01 に設定の画面で確かめた。
   - Approval for running fork pull request workflows from contributors：「Require approval for all external contributors」
   - Workflow permissions：「Read repository contents and packages permissions」
 - CODEBASE.md には GitHub Actions の設定についての記述がない。
@@ -65,7 +65,6 @@ go の版を上げるときは `mise.lock` を更新する手順を CODEBASE.md 
 
 CODEBASE.md の「CI」に、ユーザーが設定した 3 つの項目と理由を書く。
 ワークフローに新しいアクションを加えるときは、Actions permissions の許可の一覧にも加えることを書く。
-許可の一覧の `jdx/mise-action` の綴りは、実装の前にユーザーが確かめる（「現状」の 1 文字の違い）。
 
 ## 変更対象
 
