@@ -5,46 +5,173 @@
 - Completed: {YYYY-MM-DD}
 - Model: Opus 5.5
 - Branch: feature/add-release
-- Polished: {YYYY-MM-DD}
+- Polished: 2027-01-01
 - Refreshed: 2026-12-31
 
 ## 前提となる issue
 
-- `0001`（完了 2026-12-31）: CI の構成にリリースのワークフローを加えるため。
+- `0001`（完了 2026-12-31）: リリースのワークフローを、CI と同じく手動で開始するワークフローとして加えるため。
 - `0005`（完了 2026-11-18）: 配布する build サブコマンドを持たせるため。
+
+## 関連 issue
+
+- `0024`（pending）: packslip による署名付きの配布。この issue で作るリリースのワークフローに Action を加える。
+- `0021`（完了 2026-12-30）: README.md のインストールの節に mise の手順を加えるのを、この issue の範囲に送った。
 
 ## 目的
 
-docs/design.md の「配布」に従い、タグの push で GitHub Releases に成果物を公開し、`mise use github:Yasushi/ocicompose` でインストールできるようにする。
+docs/design.md の「配布」に従い、GitHub Releases に成果物を公開して、`mise use github:Yasushi/ocicompose` でインストールできるようにする。
+あわせて、リリースのバージョン番号の形式と、リリースの手順を決める。
 
 ## 優先度根拠
 
 公開の前提だが、機能がそろうまでリリースはしない。
+この issue の完了はリリースを行うことを含まない（「スコープ外」を参照）。
 
 ## 現状
 
-- `.goreleaser.yaml` とリリースのワークフローは存在しない。
+- `.goreleaser.yaml` とリリースのワークフローは存在しない。リポジトリにタグは 1 つもない（2027-01-01 に `gh api repos/Yasushi/ocicompose/tags` で確かめた）。
+- リリースのバージョン番号の形式は、issue、docs、CHANGELOG.md、Makefile、コードのどこにも定義されていない。
+  - docs/design.md の「リリース成果物」は、成果物の名前を `ocicompose_<version>_<os>_<arch>.tar.gz` とだけ書いている。
+  - Makefile は `VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)` を `internal/version.Version` に埋め込む。タグがない今はコミットの短縮ハッシュになる。
+  - `internal/version` の `resolve` は、埋め込んだ値、ビルド情報のメインモジュールのバージョン（`(devel)` を除く）、`dev` の順に使う。テストの `v1.2.3` などは入力の例であり、形式の定義ではない。
+- docs/design.md の「リリース成果物」は、タグの push で GitHub Actions が GoReleaser を動かすと書いている。
 - CI は `.github/workflows/ci.yml` にあり、`workflow_dispatch` で手動で開始したときだけ動く。`check`（`ubuntu-26.04`、`macos-26`）と `e2e`（`ubuntu-26.04`、`ubuntu-26.04-arm`）の 2 つのジョブがあり、`e2e` のジョブは `docker version` の出力をログに残す。2026-12-31 の実行では、両方の Ubuntu の Docker Engine は 29.4.2 だった。
+- docs/design.md の「動作環境」は、リリースのたびに CI で検証した Docker Engine の版を README と CHANGELOG に記載すると定めている。「テストと CI」は、macOS のホストでの E2E テストをリリース前に手動で確かめると定めている。
 - Makefile の `init` と `build` が、イメージ内用バイナリを先にビルドしてからホスト用 CLI に埋め込む。
+- README.md の「現状」は「最初のリリース前であり、配布物はまだない」と書き、「インストール」はソースからのビルドだけを書いている。0021 は、成果物がない間は mise の手順を書いても動かないので書かないとした。
+- CHANGELOG.md はリリース前の変更を `## develop` の下に書く。
+- リポジトリは private である。private リポジトリの GitHub Releases の成果物は、アクセス権のあるトークンがないと取得できない。
+- `.gitignore` に `dist/` はない。
 
 ## 設計方針
 
-- GoReleaser の `before` フックで、linux/amd64 と linux/arm64 のイメージ内用バイナリを `internal/embedded/bin/` にビルドする。
-- ホスト用 CLI を darwin と linux の amd64、arm64 向けにビルドし、`ocicompose_<version>_<os>_<arch>.tar.gz` と `checksums.txt` を公開する。
-- バージョン文字列は Makefile と同じ `internal/version.Version` に埋め込む。
-- `go install` には対応しない。
-- リリースのたびに、CI で検証した Docker Engine の版を README と CHANGELOG に記載する手順を CODEBASE.md に書く。
+### バージョン番号の形式
+
+ユーザーが 2027-01-01 に指定した形式 `yyyy.mm.patch` を使う。
+
+- `yyyy` は西暦の 4 桁、`mm` は月の 2 桁（1 月は `01`）、`patch` は同じ年月のリリースの連番である。
+- `patch` は 1 から始め、月が変わったら 1 に戻す。例：`2027.01.1`、`2027.01.2`、`2027.02.1`。
+- 年月はタグを作る日の日本時間で決める。
+- タグの名前はバージョン番号そのものとし、`v` を付けない。Go のツールは `v` で始まるタグをモジュールのバージョンとして扱い、`v2027.01.1` は major が 2 以上なのでモジュールのパスに `/v2027` を要求するためである。`go install` には対応しないので、Go のツールにタグを読ませる理由もない。
+- 形式は次の正規表現で検査する：`^[0-9]{4}\.(0[1-9]|1[0-2])\.[1-9][0-9]*$`
+- CHANGELOG.md のリリースの見出しは `## <バージョン>`（例：`## 2027.01.1`）とする。
+
+この形式は先頭に 0 のある `01` を含むので、semver としては正しくない。
+GoReleaser はタグを `github.com/Masterminds/semver/v3` の `NewVersion`（厳密でない解析）で読むので受け付ける。
+2027-01-01 に GoReleaser v2.20.7 の `internal/pipe/semver/semver.go` と `internal/pipe/git/git.go` を読み、次の 2 点を確かめた。
+
+- `NewVersion("2027.01.1")` は成功し、major 2027、minor 1、patch 1 になる。`StrictNewVersion` は「version segment starts with 0」で失敗するが、GoReleaser は使っていない。
+- テンプレートの `{{ .Version }}` はタグから `v` を取り除いた文字列であり、`2027.01.1` のまま 0 を保つ。試作の `.goreleaser.yaml` でタグ `2027.01.1` を付けて `goreleaser release --snapshot --clean` を実行し、成果物の名前と `ocicompose version` の出力が `2027.01.1-SNAPSHOT-<短縮ハッシュ>` になることを確かめた。
+
+### GoReleaser の設定
+
+`.goreleaser.yaml`（`version: 2`）に次を書く。
+
+- `before.hooks` で `make clean` と `make init VERSION={{ .Version }}` を実行し、linux/amd64 と linux/arm64 のイメージ内用バイナリを `internal/embedded/bin/` にビルドする。`make clean` は、手元に残った古いイメージ内用バイナリを埋め込まないためである。`VERSION` を渡すのは、ホスト用 CLI とイメージ内用バイナリのバージョン文字列を揃えるためである。
+- ホスト用 CLI（`./cmd/ocicompose`）を darwin と linux の amd64、arm64 向けにビルドする。`env` に `CGO_ENABLED=0`、`flags` に `-trimpath` と `-buildvcs=false`、`ldflags` に Makefile と同じ `-s -w -X github.com/Yasushi/ocicompose/internal/version.Version={{ .Version }}` を書く。
+- アーカイブは tar.gz とし、名前を `ocicompose_{{ .Version }}_{{ .Os }}_{{ .Arch }}` にする。中身はバイナリと、GoReleaser が既定で含める README.md、LICENSE、CHANGELOG.md である。
+- `checksum.name_template` を `checksums.txt` にする。
+- `changelog.disable` を true にし、リリースノートには CHANGELOG.md のそのバージョンの節を使う（次節）。コミットの一覧ではなく、CHANGELOG.md の分類（UPDATE、ADD、CHANGE、FIX）で変更点を示すためである。
+- `.gitignore` に `/dist/` を加える。GoReleaser は作業ツリーが汚れていると失敗するためである。
+
+GoReleaser はほかのツールと同じく `mise.toml` にパッチまで版を固定して加える。
+版は実装の時点の最新とし、CI 専用には版を書かない。
+手元では `make snapshot` で `goreleaser release --snapshot --clean` と成果物の検査（テスト方針を参照）を行う。
+
+### リリースのワークフロー
+
+`.github/workflows/release.yml` を作る。
+ユーザーの指定（2027-01-01）により、`on` には `workflow_dispatch` だけを書き、タグの push では動かさない。
+入力（`inputs`）は設けず、開始するときに選んだ ref の種類で動作を分ける。
+
+| 選んだ ref | ジョブ | 動作 | `permissions` |
+|---|---|---|---|
+| ブランチ | `snapshot` | `make snapshot`。公開しない | `contents: read` |
+| タグ | `release` | 形式と CHANGELOG.md の検査のあと、`goreleaser release --clean --release-notes <節のファイル>` で公開する | `contents: write` |
+
+- ジョブの選択は `if: github.ref_type == 'branch'` と `if: github.ref_type == 'tag'` で行う。公開する権限を、タグで開始したときのジョブにだけ与えるためである。ワークフローの既定の `permissions` は `contents: read` にする。
+- `release` のジョブは GoReleaser を動かす前に次を検査し、1 つでも満たさなければ失敗する。
+  - タグの名前がバージョン番号の形式に合う。
+  - タグのコミットが `origin/main` から辿れる。ブランチの途中のコミットを公開しないためである。
+  - CHANGELOG.md に `## <タグの名前>` の見出しがある。その見出しから次の `## ` の見出しの手前までを、リリースノートのファイルに書き出す。
+- 同じコミットに複数のタグがあっても選んだタグで公開するように、`GORELEASER_CURRENT_TAG` に `github.ref_name` を渡す。
+- 公開には `GITHUB_TOKEN` を使う。`actions/checkout` は `fetch-depth: 0` と `persist-credentials: false` を指定する。履歴は `origin/main` からの到達の検査と、GoReleaser が前のタグを探すのに要る。
+- ランナーは `ubuntu-26.04`、`timeout-minutes` は 15 とする。ツールは `jdx/mise-action` が `mise.toml` の版で導入する。アクションは ci.yml と同じくコミットハッシュで固定する。
+- 開始は `gh workflow run release.yml --ref <ブランチかタグ>` か、Actions の画面で行う。
+
+ブランチで開始したときにスナップショットを作るのは、公開せずにワークフローと `.goreleaser.yaml` を GitHub のランナーで確かめるためである。
+スナップショットを ci.yml のジョブにしなかったのは、CI を開始するたびに利用枠を消費するためである。
+
+### リリースの手順
+
+CODEBASE.md に「リリース」の節を加え、次の手順を書く。
+
+1. `main` の最新を取り込んだリリース用のブランチを作り、`gh workflow run ci.yml --ref <ブランチ>` で CI を開始する。すべてのジョブが成功したら、`e2e` の 2 つのジョブの `docker version` の出力から Docker Engine の版を読む。
+2. macOS のホストで `make e2e` を実行し、`build` が動くことを確かめる（docs/design.md の「テストと CI」）。
+3. 同じブランチで CHANGELOG.md の `## develop` を `## <バージョン>` に改め、その節に 1 の Docker Engine の版を書く。README.md の Docker の版の記載を 1 の版に改める。これを PR にしてマージする。
+4. マージしたコミットに `<バージョン>` のタグを付けて push する。
+5. `gh workflow run release.yml --ref <バージョン>` で公開する。
+6. GitHub Releases に 4 種類のアーカイブと `checksums.txt` があることと、`mise use github:Yasushi/ocicompose@<バージョン>` でインストールした `ocicompose version` がバージョンと一致することを確かめる。リポジトリが private の間は、mise に GitHub のトークンを渡す。
+
+最初のリリースの PR では、README.md の「現状」を改め、「インストール」に mise の手順を加える。
+0021 が、成果物がない間は書いても動かないとして見送った内容であり、この issue の完了の時点でもまだ成果物はないので、最初のリリースの PR で加える。
+
+### 実装の進め方
+
+`workflow_dispatch` のワークフローは、ファイルが `main` になければ開始できない。
+そのため、0001 と同じく 1 issue 1 PR の例外として、次の 2 つの PR に分ける。
+
+1. `.goreleaser.yaml`、`release.yml`、`mise.toml`、Makefile、`.gitignore`、文書を加える PR。手元で `make snapshot` と arbitre を実行して確かめる。issue は close しない。
+2. マージ後に `release.yml` を `main` で開始して確かめ、close する PR。失敗したら、この PR のブランチで直し、`--ref` でそのブランチを指定して開始し直す。CODEBASE.md の所要時間の記載と、`## 解決方法` の記入もこの PR で行う。
+
+## 変更対象
+
+- `.goreleaser.yaml`（新規）
+- `.github/workflows/release.yml`（新規）
+- `mise.toml`：GoReleaser を加える。
+- Makefile：`snapshot` のターゲットを加え、`clean` で `dist/` も消す。
+- `.gitignore`：`/dist/` を加える。
+- 成果物の検査のスクリプト（新規。置き場所は実装で決め、CODEBASE.md の「コードの配置」に書く）
+- docs/design.md：「リリース成果物」の開始の方法をタグの push から手動での開始に改め、バージョン番号の形式を加える。「リポジトリの構成」の木に `.goreleaser.yaml` と `release.yml` を加え、「次のファイルはまだない」の表から 0023 の行を消す。
+- CODEBASE.md：「開発ツールの導入」の表と `make` のターゲットの表に GoReleaser と `snapshot` を加え、「リリース」の節を加える。
+- CHANGELOG.md
 
 ## テスト方針
 
-- `goreleaser release --snapshot --clean` を CI で実行し、4 種類の成果物ができることと、各成果物の `ocicompose version` を確かめる。
-- 初回のタグで、`mise use github:Yasushi/ocicompose` でインストールできることを手元で確かめる。
+テストコードは加えない。
+成果物はスクリプトで次を検査する。`make snapshot` と `release.yml` の `snapshot` のジョブは、このスクリプトを実行する。
+
+- `dist/` に 4 種類のアーカイブと `checksums.txt` があり、`checksums.txt` のチェックサムが一致する。
+- 各アーカイブのバイナリに、Go のビルド情報の見出し（`\xff Go buildinf:`）が 3 つある。ホスト用 CLI の分と、埋め込んだ 2 つのイメージ内用バイナリの分である。埋め込みに失敗したホスト用 CLI は `embedded.ErrNotEmbedded` を返すだけでビルドは通るので、この数で確かめる。
+- 各アーカイブのバイナリに、`dist/metadata.json` の `version` の文字列が 3 つある。ホスト用 CLI とイメージ内用バイナリのバージョン文字列が揃っていることを確かめるためである。
+- ランナーと同じ OS とアーキテクチャのバイナリは、`ocicompose version` の出力が `dist/metadata.json` の `version` と一致する。
+
+上の 2 つ目と 3 つ目の数は、2027-01-01 の試作の 4 種類のバイナリのすべてで 3 だった。
+
+GitHub Actions の上では次を確かめる。
+
+- 1 つ目の PR をマージしたあと、`main` を指定して `release.yml` を開始し、`snapshot` のジョブが成功し、`release` のジョブが動かないこと。
+- 形式に合わない名前の一時的なタグ（例：`test-0023`）を `main` のコミットに付けて push し、それを指定して開始すると、`release` のジョブが GoReleaser を動かす前の検査で失敗し、GitHub Releases に何も公開されないこと。確かめたら、タグを消す。
 
 ## 完了条件
 
-- `.goreleaser.yaml` とリリースのワークフローがある。
-- スナップショットのビルドが CI で通る。
-- CODEBASE.md にリリースの手順を書いている。
+- バージョン番号の形式（`yyyy.mm.patch`、`v` を付けないタグ、CHANGELOG.md の見出し）が docs/design.md の「リリース成果物」に書いてある。
+- `.goreleaser.yaml` と `.github/workflows/release.yml` があり、`release.yml` の `on` が `workflow_dispatch` だけである。
+- `main` を指定して開始した `release.yml` で、`snapshot` のジョブが成功し、成果物の検査を通る。
+- 形式に合わないタグで開始した `release.yml` が、公開せずに失敗することを確かめている。
+- `make snapshot` が手元で成功する。
+- `mise.toml` に GoReleaser がパッチまで固定してあり、arbitre の既定のプロファイルで `release.yml` に指摘がない。
+- CODEBASE.md に、リリースの手順と、`release.yml` の所要時間（実測）を書いている。
+- CHANGELOG.md の `## develop` に、`ADD` として GitHub Releases への配布の用意を記載している。
+
+## スコープ外
+
+- リリースを行うこと。優先度根拠のとおり、機能がそろうまでリリースはしない。mise でのインストールは最初のリリースで確かめ、README.md の mise の手順もそのときに加える。
+- リポジトリの公開。0022 の優先度根拠のとおり、リリースとは別に判断する。
+- packslip による署名。0024 で扱う。
+- `go install` への対応。docs/design.md の「リリース成果物」のとおり対応しない。
+- プレリリースのバージョン（`-rc.1` など）。バージョン番号の形式に含めない。
 
 ## reopened にした理由
 
