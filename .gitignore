@@ -5,6 +5,6 @@
 /internal/embedded/bin/*
 !/internal/embedded/bin/.gitkeep
 
-# テストのカバレッジ
+# テストの成果物（カバレッジのプロファイルとテストバイナリ）
 *.out
 *.test

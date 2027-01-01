@@ -365,7 +365,7 @@ func TestDecodeErrors(t *testing.T) {
 			wantVersionErr: false,
 		},
 		{
-			// issue 0025 の再現手順の入力である。大文字と小文字の違い、キーの重複、未知の条件を含む。
+			// 大文字と小文字だけが違うキー、キーの重複、未知の条件を 1 つの入力に同時に含めて確かめる。
 			// "SCHEMAVERSION" は schemaVersion として扱わないので、版の検査の時点で、版がない場合としてエラーになる。
 			// 大文字と小文字の違い、キーの重複、未知の条件それぞれの検査は、ほかの場合で確かめる。
 			name:           "大文字と小文字の違い、重複、未知の条件を同時に含む",
@@ -593,7 +593,7 @@ func TestMarshalRejectsInvalidValues(t *testing.T) {
 
 // TestMarshalNilSlices は、argv と env が nil の Spec を書き出すと空の配列 [] になり、
 // それを読み込むと空のスライス（nil ではない）になることを確かめる。
-// issue 0002 の実装（encoding/json v1）は null を書き出していた。issue 0025 で encoding/json/v2 に移し、[] に変えた。
+// nil のスライスを null ではなく [] で書くので、読み手は argv と env が常に配列であることを前提にできる。
 func TestMarshalNilSlices(t *testing.T) {
 	s := &Spec{
 		SchemaVersion: SchemaVersion,

@@ -20,9 +20,8 @@ import (
 
 // このファイルは、--interpolate による変数展開（docs/design.md の「変数展開」）を受け持つ。
 //
-// 展開の処理そのものは compose-go の template パッケージに任せる。版は go.mod のとおりであり、
-// 実装した時点の最新の docker compose（v5.8.1）が使う compose-go v2.17.0 にそろえている。
-// 利用者が手元で使う docker compose と同じ展開をするためである。
+// 展開の処理そのものは go.mod の版の compose-go の template パッケージに任せる。
+// 利用者が手元で使う docker compose と同じ展開をするためである。docker compose も compose-go で展開する。
 
 // Variables は、compose ファイルの値の展開に使う変数である。ParseOptions.Vars に入れる。
 // ゼロ値は、展開しないこと（変数の記法を書いたとおりの文字列として使い、警告すること）を表す。

@@ -10,7 +10,7 @@ compose ファイルの `x-ocicompose.base` に、runner イメージを指定�
 
 ```yaml
 x-ocicompose:
-  base: ocicompose-e2e/runner-debian:latest
+  base: my-runner:latest
 ```
 
 runner イメージは統合イメージの `/` になる。

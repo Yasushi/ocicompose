@@ -52,7 +52,7 @@ func TestDiscardEnvInterpolate(t *testing.T) {
 		t.Fatalf("解析に失敗した: %v", err)
 	}
 	list, m := p.Services[0], p.Services[1]
-	// image と command はこれまでどおり展開する。
+	// 値を捨てない項目の image と command は展開する。
 	if list.Image != "x:1" || !slices.Equal(list.Command, []string{"run", ""}) {
 		t.Errorf("image と command が展開されていない: %q %q", list.Image, list.Command)
 	}
@@ -235,7 +235,7 @@ func TestDiscardEnvListName(t *testing.T) {
 }
 
 // TestDiscardEnvNoInterpolateWarnings は、展開しないときに、environment の値の記法だけを警告しないことを確かめる。
-// 捨てる値と共有した command は、これまでどおり警告する。
+// 捨てる値とアンカーで共有した command は値を捨てない項目なので、変数の記法を警告する。
 func TestDiscardEnvNoInterpolateWarnings(t *testing.T) {
 	p, err := parseDiscard(`services:
   s:

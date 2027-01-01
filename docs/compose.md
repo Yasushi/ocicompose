@@ -15,7 +15,7 @@ ocicompose build [-f compose.yml] -t <tag> (--load | -o <file.tar>) [--platform 
 | `-t <tag>` | 統合イメージのタグ。必須 |
 | `--load` | 統合イメージをローカルの Docker に読み込む |
 | `-o <file.tar>` | `docker load` で読める tar ファイルに書き出す。`--load` と `-o` は少なくとも一方が必須で、両方を付けてもよい |
-| `--platform linux/<arch>` | 統合イメージのプラットフォーム。`linux/amd64` か `linux/arm64`。既定はホストのアーキテクチャ |
+| `--platform linux/<arch>` | 統合イメージのプラットフォーム。`linux/amd64` か `linux/arm64`。`linux/arm64/v8` も受け付ける。既定はホストのアーキテクチャ |
 | `--pull <policy>` | イメージの取得元。既定は `missing`。「[イメージの参照と取得](#イメージの参照と取得)」を参照 |
 | `--interpolate` | `${VAR}` などの変数を展開する。「[変数展開](#変数展開)」を参照 |
 | `--env-file <path>` | 変数展開に使う変数を読むファイル。「[変数展開](#変数展開)」を参照 |
@@ -154,7 +154,7 @@ docker compose はこの要素を無視するので、同じ compose ファイ�
 
 ```yaml
 x-ocicompose:
-  base: ocicompose-e2e/runner-debian:latest
+  base: my-runner:latest
   user: "1000:1000"
   privileged: false
 ```
@@ -210,7 +210,7 @@ services:
     healthcheck:
       test: mysqladmin ping -h 127.0.0.1 --silent
 x-ocicompose:
-  base: ocicompose-e2e/runner-debian:latest
+  base: my-runner:latest
 ```
 
 ```sh

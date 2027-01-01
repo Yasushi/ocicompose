@@ -39,7 +39,8 @@ SELinux が有効なホスト（macOS の podman machine など）では、`--se
 
 ## 自分の runner イメージへの差し替え
 
-`compose.yml` の `x-ocicompose.base` は、手順 1 で作った runner イメージを指している。
+`compose.yml` の `x-ocicompose.base` は、手順 1 で作った runner イメージを `docker-daemon:ocicompose-e2e/runner-debian:latest` で指している。
+このタグは `compose.yml` を入力に使う E2E テストと揃えている。
 自分の runner イメージを使う場合は、そのタグに書き換える。
 
 ```yaml
@@ -47,5 +48,7 @@ x-ocicompose:
   base: <自分の runner イメージのタグ>
 ```
 
-`build` の既定の `--pull missing` は、手元の Docker にあるイメージを先に探し、なければレジストリから取得する。
-レジストリを探さずに手元の Docker だけから読ませたい場合は、`compose.yml` と同じように、タグの前に `docker-daemon:` を付ける。
+接頭辞なしのタグは `build` の `--pull` の値で取得元が決まる（[docs/compose.md](../../docs/compose.md#イメージの参照と取得)）。
+既定の `--pull missing` は、手元の Docker にあるイメージを先に探し、なければレジストリから取得する。
+`docker-daemon:` を付けたタグは `--pull` の値によらず手元の Docker だけから読む。
+手元で作った runner イメージを `--pull always` のビルドでも使う場合は、`compose.yml` と同じく `docker-daemon:` を付ける。

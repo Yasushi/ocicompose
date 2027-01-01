@@ -86,7 +86,8 @@ func writeSection(b *strings.Builder, title string, items []infoItem) {
 	b.WriteString("\n")
 }
 
-// writeDockerVersion は、docker version の標準出力を載せる節を書く。標準出力は、hideDirs が隠す値のほかは変えない。
+// writeDockerVersion は docker version の標準出力を載せる節を書く。
+// 標準出力は、hideDirs が隠す値と、runInfo が出力全体にかける hideHome が置き換えるホームディレクトリのほかは変えない。
 //
 // デーモンに接続できない場合も、docker version は Client の節を標準出力に書く。
 // クライアントの版と docker context は報告に役立つので、標準出力があれば載せ、その下に失敗の理由を書く。
@@ -161,7 +162,7 @@ func hideHome(s string) string {
 }
 
 // isNameRune は、r がパスの要素の名前の一部とみなす文字かどうかを返す。
-// "." は含めない。文の終わりの "." の前にあるホームディレクトリを、置き換えずに残さないためである。
+// "." は含めない。文の終わりの "." の前にあるホームディレクトリも置き換えるためである。
 func isNameRune(r rune) bool {
 	return r == '_' || r == '-' || unicode.IsLetter(r) || unicode.IsDigit(r)
 }

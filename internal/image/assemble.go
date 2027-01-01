@@ -66,7 +66,8 @@ type Assembly struct {
 // 焼き込みのレイヤーを平坦化したレイヤーと分けるのは、ホストのファイルを変えても、平坦化したレイヤーのダイジェストが変わらないようにするためである。
 // 制御用のレイヤーには、spec.Dir のディレクトリ、イメージ内用バイナリ（spec.BinPath）、起動設定（spec.SpecPath）、
 // spec.BinPath へのシンボリックリンク（spec.LinkPath）を置く。
-// runner イメージが spec.LinkPath を持つ場合は、制御用のレイヤーのシンボリックリンクがそれを置き換える。
+// runner イメージが spec.LinkPath を空のディレクトリとして持つ場合は、制御用のレイヤーのシンボリックリンクがそれを置き換える。
+// それ以外の形で持つ runner イメージは、build の検査（cmd/ocicompose の reservedPaths）がエラーにするので、ここには来ない。
 //
 // イメージの設定は、runner イメージの設定を複製して次のとおりに変える。それ以外の項目（Env、WorkingDir など）は runner イメージのものを残す。
 //   - Entrypoint を ["/.ocicompose/ocicompose", "init", "--"]、Cmd を空、User を空にする。init は root で起動する必要があるためである。

@@ -10,13 +10,10 @@ func TestResolve(t *testing.T) {
 		buildInfo string
 		want      string
 	}{
-		// リンク時に埋め込んだ値は、ビルド情報より優先する。
 		{name: "埋め込み値を優先する", embedded: "v1.2.3", buildInfo: "v0.0.1", want: "v1.2.3"},
-		// 埋め込み値がなければ、ビルド情報のモジュールバージョンを使う。
 		{name: "ビルド情報のバージョンを使う", embedded: "", buildInfo: "v0.0.1", want: "v0.0.1"},
 		// "(devel)" は版を表さないので、"dev" にする。
 		{name: "(devel) は dev にする", embedded: "", buildInfo: "(devel)", want: "dev"},
-		// どちらもなければ "dev" にする。
 		{name: "どちらもなければ dev にする", embedded: "", buildInfo: "", want: "dev"},
 	}
 	for _, tc := range cases {

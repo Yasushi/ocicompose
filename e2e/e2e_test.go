@@ -109,10 +109,10 @@ func setup() error {
 
 // result は、外部のコマンドの実行結果である。
 type result struct {
-	// stdout と stderr は、コマンドの標準出力と標準エラー出力である。
+	// stdout と stderr は別々に受け取った出力を、前後の空白や改行も含めて加工せずに保持する。
 	stdout string
 	stderr string
-	// code は終了コードである。
+	// code はコマンドが終わったときの終了コードである。シグナルで終わった場合は -1 になる（exec.ExitError.ExitCode の値）。
 	code int
 }
 

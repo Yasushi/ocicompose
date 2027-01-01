@@ -380,7 +380,7 @@ func TestLookPathNotFound(t *testing.T) {
 }
 
 // TestLookPathEmpty は、空のコマンド名でエラーになり、そのエラーが ErrNotFound ではないことを確かめる。
-// 0008 は ErrNotFound のときに終了コード 127 を選ぶので、コマンド名の誤りを ErrNotFound と区別する。
+// internal/runner は ErrNotFound のときに終了コード 127 を選ぶので、コマンド名の誤りを ErrNotFound と区別する。
 func TestLookPathEmpty(t *testing.T) {
 	_, err := LookPath(t.TempDir(), "", "")
 	if err == nil {

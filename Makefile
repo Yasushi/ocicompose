@@ -23,14 +23,14 @@ LDFLAGS := -s -w -X github.com/Yasushi/ocicompose/internal/version.Version=$(VER
 # バージョン文字列は上の LDFLAGS で埋め込むので、VCS スタンプに頼る必要がないためである。
 GO_BUILD := CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags '$(LDFLAGS)'
 
-# Go のソースが変わったら再ビルドする。
-GO_SOURCES := go.mod $(shell find . -name '*.go' -not -path './poc/*')
+# Go のソースか依存（go.mod、go.sum）が変わったら再ビルドする。
+GO_SOURCES := go.mod go.sum $(shell find . -name '*.go')
 
 INIT_BINARIES := $(addprefix $(EMBED_DIR)/ocicompose-init-linux-,$(INIT_ARCHS))
 
 .PHONY: all build init test e2e lint fmt vet check clean
 
-# all: lint、テスト、ビルドをすべて行う
+# all: vet、lint、テスト、ビルドをすべて行う
 all: check build
 
 # build: イメージ内用バイナリを埋め込んだホスト用 CLI をビルドする

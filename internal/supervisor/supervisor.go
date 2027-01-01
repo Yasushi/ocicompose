@@ -8,7 +8,8 @@
 // 引数の解析、OCICOMPOSE_READY_TIMEOUT と OCICOMPOSE_STOP_TIMEOUT の解析、依存の検査、起動できるサービスと止められるサービスの選択、
 // /etc/hosts に書く内容の生成、
 // 終了ステータスから終了コードへの変換、サービスの出力への接頭辞の付与、rootfs の中のディレクトリとファイルの用意、
-// 起動時のコンテナの環境変数の適用、テストコマンドのユーザーの決定、/etc/passwd の書き換えは OS に依存しない。
+// 起動時のコンテナの環境変数の適用、テストコマンドのユーザーの決定、/etc/passwd の書き換え、
+// 前回の実行で作ったファイルの削除、/proc/self/mountinfo の解析、ホームディレクトリの所有者の変更は OS に依存しない。
 // これらはビルドタグのないファイルに置き、macOS でもテストできるようにしている。
 // プロセスの起動、chroot、mount、mknod、ゾンビプロセスの回収、シグナルの受信は supervisor_linux.go に置く。
 // Linux 以外では、init は終了コード 1 で終わる。
@@ -37,8 +38,9 @@ import (
 const (
 	// ExitOK は、テストコマンドを指定せずに SIGTERM か SIGINT で停止したことを示す。
 	ExitOK = 0
-	// ExitFailure は、services.json の読み込み、依存の検査、services.json の runner.user の解決、起動の準備、サービスの起動、run の起動の失敗と、
-	// サービスのプロセスが終わったこと、準備完了の待ち時間を過ぎたこと、Linux 以外で実行したことを示す。
+	// ExitFailure は ExitUsage になる誤り以外で init が失敗したことを示す。
+	// たとえば services.json の読み込みや起動の準備の失敗、サービスのプロセスが終わったことや unhealthy になったこと、
+	// 準備完了の待ち時間を過ぎたこと、Linux 以外で実行したことである。
 	ExitFailure = 1
 	// ExitUsage は、OCICOMPOSE_READY_TIMEOUT か OCICOMPOSE_STOP_TIMEOUT が解析できないか 0 以下であることと、
 	// OCICOMPOSE_USER のユーザーを解決できないことを示す。
@@ -377,6 +379,7 @@ func outputPrefix(name string) string {
 // 1 行は mu を取ってから 1 回の Write で書く。複数のサービスの出力が 1 行の中で混ざらないようにするためである。
 // maxLen バイトを超える行は、maxLen バイトごとに分けて別の行として書く。長い行でも読み取りを止めず、パイプを詰まらせないためである。
 // 最後の行に改行がなければ、改行を補って書く。r が EOF になったら nil を返す。dst への書き込みの失敗は無視して読み続ける。
+// maxLen は 16 以上を渡す。bufio.NewReaderSize は 16 より小さい大きさを 16 にするので、それより小さいと maxLen バイトごとに分けられないためである。
 func copyLines(dst io.Writer, mu sync.Locker, prefix string, r io.Reader, maxLen int) error {
 	br := bufio.NewReaderSize(r, maxLen)
 	write := func(chunk []byte) {
@@ -402,7 +405,7 @@ func copyLines(dst io.Writer, mu sync.Locker, prefix string, r io.Reader, maxLen
 			}
 			split = false
 		case errors.Is(err, bufio.ErrBufferFull):
-			// バッファの大きさは maxLen なので、chunk は maxLen バイトである。
+			// maxLen が 16 以上ならバッファの大きさは maxLen なので、chunk は maxLen バイトである。
 			write(chunk)
 			split = true
 		case errors.Is(err, io.EOF):

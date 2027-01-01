@@ -57,7 +57,7 @@ func TestServiceEnv(t *testing.T) {
 		},
 		{
 			// environment に値なしで書いた変数は、env_file の値を焼き込まない。
-			// 0012 の出力 A で、docker compose も NULLOVR をコンテナに渡さなかった。
+			// issues/closed/0012-investigate-env-file.md の出力 A で、docker compose も NULLOVR をコンテナに渡さなかった。
 			name:        "値なしの environment",
 			envFile:     []compose.EnvFileVar{{Name: "NULLOVR", Value: sp("from-env-file")}, {Name: "A", Value: sp("a")}},
 			environment: []compose.EnvVar{{Name: "NULLOVR"}},

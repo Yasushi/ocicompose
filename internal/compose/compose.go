@@ -1,14 +1,11 @@
 // Package compose は compose ファイルを読み、ocicompose が対応する項目の値を取り出す。
 //
 // 取り出すのは、compose ファイルに書かれた値と、env_file に書いたファイルの中身だけである。
-// env_file のファイルを読むのは Load であり、Parse は compose ファイルの中身だけを扱う。
-// --bake-binds（LoadOptions.BakeBinds）では、Parse が volumes から焼き込む bind を選び、Load がそのソースのホストの絶対パスを解決して存在を確かめる。
-// ソースの中身の走査と焼き込みは build（internal/image）が行う。
-// 変数展開（--interpolate）は、Parse が compose ファイルの値を、Load が env_file の値を展開する。
-// 展開に使う .env と --env-file のファイルは Load が読み、Parse には変数の探索関数（Variables）として渡す。
-// 展開しないときは、変数の記法を含む値を書いたとおりに使い、警告する（docs/design.md の「変数展開」）。
+// Parse は compose ファイルの中身だけを解析し、Load は compose ファイルを読んで Parse に渡したうえで、ほかのファイル（env_file、.env、--env-file、bind のソース）を扱う。
+// 両者の分担の詳細は Load と Parse のコメントに書く。
+// bind のソースの中身の走査と焼き込みは internal/image が行う。
 // イメージの設定（ENTRYPOINT、CMD、ENV、WORKDIR、USER、HEALTHCHECK）との合成と、ヘルスチェックの既定値の適用は、
-// イメージを取得したあとでしかできないので、build（0005）が行う。
+// イメージを取得したあとでしかできないので、build（cmd/ocicompose）が行う。
 //
 // 解析が読むマップ（トップレベル、サービス、healthcheck、depends_on の各依存、x-ocicompose）の中で、
 // ports や networks のように ocicompose が対応しないキーは読み飛ばし、Project.Warnings に警告を加える。
@@ -73,7 +70,7 @@ type Service struct {
 	Image string
 	// Entrypoint は entrypoint の値である。文字列で書いた場合は、splitWords で単語に分けたものが入る。
 	// nil は書かなかったことを表し、長さ 0 の（nil でない）スライスは entrypoint: "" や entrypoint: [] と書いたことを表す。
-	// build（0005）は、nil ならイメージの ENTRYPOINT を使い、長さ 0 ならイメージの ENTRYPOINT を使わない。
+	// build（cmd/ocicompose）は、nil ならイメージの ENTRYPOINT を使い、長さ 0 ならイメージの ENTRYPOINT を使わない。
 	Entrypoint []string
 	// Command は command の値である。nil と長さ 0 の区別は Entrypoint と同じである。
 	Command []string
@@ -99,7 +96,7 @@ type Service struct {
 	// Healthcheck は healthcheck の値である。nil は書かなかったことを表す。
 	Healthcheck *Healthcheck
 	// Binds は、volumes のうち焼き込む bind である（ParseOptions.BakeBinds が true のときだけ）。
-	// 同じターゲットの要素を捨て、警告して除いた bind を除いたものを、compose ファイルに書いた順に並べる。
+	// 同じターゲットの要素は最後のものだけを残し、警告して無視した bind を除いて、compose ファイルに書いた順に並べる。
 	// BakeBinds が false の場合と、焼き込む bind がない場合は nil である。
 	// HostPath は Load が決めるので、Parse の結果では空である。
 	Binds []Bind
@@ -112,12 +109,14 @@ type EnvVar struct {
 	// Value は変数の値である。
 	// nil は、値を書かなかった変数（リストの - NAME、マップの NAME:）を表す。値の空文字列（- NAME=、NAME: ""）とは区別する。
 	// 値を書かなかった変数は、統合イメージを起動したときのコンテナの環境変数から値を取る。起動時に定義されていなければ、イメージの ENV の値を残す。
+	// この値なしの変数は --interpolate の有無によらず展開しない。env_file の値なしの変数（EnvFileVar.Value が nil）も同じ扱いである
+	// （docs/design.md の「起動時の環境変数」）。
 	Value *string
 }
 
 // Healthcheck は healthcheck の値である。
 type Healthcheck struct {
-	// Test はヘルスチェックのコマンドである。nil は test を書かなかったことを表し、build（0005）はイメージの HEALTHCHECK を使う。
+	// Test はヘルスチェックのコマンドである。nil は test を書かなかったことを表し、build（cmd/ocicompose）はイメージの HEALTHCHECK を使う。
 	// nil でなければ、先頭は次のどれかである。
 	//   - NONE：ヘルスチェックをしない。disable: true もこの形（["NONE"]）になる。
 	//   - CMD：2 つ目以降を、シェルを通さずにそのまま実行する。
@@ -928,7 +927,7 @@ var decimalPattern = regexp.MustCompile(`^(0|[1-9][0-9]*)$`)
 // 負の値、整数でない値（3.5、three、引用符で囲んだ "3"）、リストやマップ、int に収まらない値もエラーにする。
 //
 // 展開した値（展開する前に $ を含んでいた文字列）だけは、compose-go の loader と同じく strconv.Atoi で整数に変換する。
-// 0014 が !!int だけを受け付けると決めた理由（表記の解釈が YAML のライブラリで異なる）は、展開した文字列には当てはまらないためである。
+// 展開した文字列には、!!int だけを受け付ける理由（010 のような表記の解釈が YAML のライブラリで異なること。decimalPattern のコメントを参照）が当てはまらないためである。
 // 変換できない値はエラーにし、負の値は展開しない場合と同じくエラーにする。
 func (d *decoder) retries(n *yaml.Node, p string) (int, error) {
 	if isNull(n) {

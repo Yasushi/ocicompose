@@ -245,6 +245,7 @@ func (d *decoder) longVolume(c *yaml.Node, p string, v *volumeElem) error {
 		kp := joinKey(p, e.key)
 		switch e.key {
 		case "type":
+			// type は 1 つ目のループで読み済みである。
 		case "source":
 			if v.source, _, err = d.optionalString(e.value, kp); err != nil {
 				return err
@@ -408,8 +409,9 @@ func (d *decoder) classifyVolume(v *volumeElem) (*Bind, error) {
 // splitVolume は、短い書式の volumes の値 spec を、ソース、ターゲット、指定に分ける。spec は空でない。
 // 分けられなければ、理由を reason に入れて返す。
 //
-// 規則は compose-go v2.16.2 の format.ParseVolume と同じである。
-// format パッケージは types パッケージを通じて多くのモジュールに依存するので、同じ規則をここに実装する。
+// 規則は compose-go v2.17.0 の format.ParseVolume と同じである。
+// ocicompose が使う compose-go の template パッケージと異なり、format パッケージは types パッケージを通じて
+// go.mod にない多くのモジュール（distribution/reference、go-connections、mapstructure など）に依存するので、同じ規則をここに実装する。
 //   - 長さ（バイト数）が 1 か 2 の値は、そのまま匿名ボリュームのターゲットにする。
 //   - : で区切る。ただし、${...} の中の : と、1 文字の英字（unicode.IsLetter）だけの区間に続く :（Windows のドライブ文字）では区切らない。
 //   - 区間が 1 つなら、匿名ボリュームのターゲットにする（source は空）。2 つならソースとターゲット、3 つ目は指定である。
@@ -469,7 +471,7 @@ func splitVolume(spec string) (source, target string, options []string, reason s
 }
 
 // isFilePath は、短い書式のソース source が bind のソースかどうかを返す。
-// compose-go v2.16.2 の format パッケージの isFilePath と同じく、先頭が .、/、~ のもの、\\ で始まるもの（Windows の名前付きパイプ）、
+// compose-go v2.17.0 の format パッケージの isFilePath と同じく、先頭が .、/、~ のもの、\\ で始まるもの（Windows の名前付きパイプ）、
 // Windows のドライブ文字で始まるものを bind とする。
 func isFilePath(source string) bool {
 	if source == "" {
