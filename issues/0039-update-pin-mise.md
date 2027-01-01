@@ -5,7 +5,7 @@
 - Completed: {YYYY-MM-DD}
 - Model: Claude
 - Branch: feature/update-pin-mise
-- Polished: {YYYY-MM-DD}
+- Polished: 2027-01-01
 - Refreshed: {YYYY-MM-DD}
 
 ## 関連 issue
