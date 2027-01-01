@@ -103,7 +103,9 @@ jobs:
       # GoReleaser の設定によっては --release-notes が読まれず、本文が空のまま公開されるためである（2027.01.1 で起きた）。
       # 本文は公開した後も gh release edit で直せるので、失敗したらそれで直す。
       # 比べる前に、改行の CR と、先頭と末尾の空行を取り除く。
+      # gh api の失敗をパイプラインで隠さないように、pipefail を付ける shell: bash で実行する。
       - name: Check release notes
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
