@@ -231,3 +231,4 @@ Pending 解除条件（`0001` の pending が解除されたこと）は満た�
 - PR: https://github.com/Yasushi/ocicompose/pull/72
 - マージコミット: `75a9b85` (`0023 GoReleaser で GitHub Releases に配布する (#72)`)
 - PR: https://github.com/Yasushi/ocicompose/pull/73
+- マージコミット: `e806a46` (`0023 GoReleaser で GitHub Releases に配布する (#73)`)
