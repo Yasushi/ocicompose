@@ -251,3 +251,63 @@ func TestAPIVersionBefore(t *testing.T) {
 		}
 	}
 }
+
+// TestFetchLocalDockerNotFound は、PATH に docker がないときに、FetchLocal が --pull によらず
+// レジストリに切り替えず、docker CLI が要ることを示すエラーになることを確かめる。
+// FetchLocal は docker compose がビルドしたイメージを読むのに使うので、--pull never の文言も --pull always の案内も含めない。
+// docker CLI がある場合の動作（ローカルにない場合とプラットフォームがない場合）は、E2E テストの TestComposeBuild で確かめる。
+// PATH を書き換えるので、並列には実行しない。
+func TestFetchLocalDockerNotFound(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	for _, pull := range []PullPolicy{PullMissing, PullAlways, PullNever} {
+		t.Run(pull.String(), func(t *testing.T) {
+			workDir := t.TempDir()
+			f := &Fetcher{Platform: linuxAmd64, WorkDir: workDir, BaseDir: t.TempDir(), Pull: pull}
+			// 補った名前と同じ形の参照である。レジストリに取りに行けば closedPortRef と違って Docker Hub に接続しうるが、
+			// FetchLocal はレジストリに接続しないので、ネットワークには触れない。
+			const ref = "myproj-web"
+			_, err := f.FetchLocal(context.Background(), ref)
+			if err == nil {
+				t.Fatal("docker がない環境でエラーにならなかった")
+			}
+			if !errors.Is(err, exec.ErrNotFound) {
+				t.Errorf("exec.ErrNotFound を包んだエラーではない: %v", err)
+			}
+			// ローカルにないこととプラットフォームがないことは、docker CLI がなければ分からないので、どちらのエラーとも見分けない。
+			if errors.Is(err, ErrNotInLocalDocker) || errors.Is(err, ErrPlatformNotInLocalDocker) {
+				t.Errorf("ローカルにないことを表すエラーになっている: %v", err)
+			}
+			for _, s := range []string{ref, "docker command not found in PATH", "reading an image built by docker compose needs the docker CLI"} {
+				if !strings.Contains(err.Error(), s) {
+					t.Errorf("エラーメッセージに %q が含まれない: %v", s, err)
+				}
+			}
+			for _, s := range []string{"pull from registry", "--pull"} {
+				if strings.Contains(err.Error(), s) {
+					t.Errorf("エラーメッセージに %q が含まれる: %v", s, err)
+				}
+			}
+			assertEmptyDir(t, workDir)
+		})
+	}
+}
+
+// TestFetchLocalInvalidReference は、FetchLocal が解析できない参照を、docker CLI を起動する前に Fetch と同じエラーにすることを確かめる。
+// docker がない環境でも docker が見つからないエラーにならないことで、docker CLI を起動していないことを確かめる。
+// PATH を書き換えるので、並列には実行しない。
+func TestFetchLocalInvalidReference(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	f := &Fetcher{Platform: linuxAmd64, WorkDir: t.TempDir(), BaseDir: t.TempDir()}
+	// サービス名は大文字を含められるが、イメージの参照には使えないので、補った名前が解析できない参照になりうる。
+	const ref = "myproj-Web"
+	_, err := f.FetchLocal(context.Background(), ref)
+	if err == nil {
+		t.Fatalf("参照 %q がエラーにならなかった", ref)
+	}
+	if !strings.Contains(err.Error(), "parse reference") || !strings.Contains(err.Error(), ref) {
+		t.Errorf("エラーメッセージに parse reference と参照が含まれない: %v", err)
+	}
+	if errors.Is(err, exec.ErrNotFound) {
+		t.Errorf("docker CLI を起動しようとした: %v", err)
+	}
+}

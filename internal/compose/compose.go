@@ -18,6 +18,7 @@ package compose
 import (
 	"cmp"
 	"errors"
+	"fmt"
 	"os"
 	"path"
 	"regexp"
@@ -51,6 +52,48 @@ type Project struct {
 	// DiscardEnvValues で展開しなかった値だけに現れた変数も含まない。
 	// 展開しなかった場合と、展開に使った変数がない場合は nil である。build がビルドのログに出す。
 	InterpolatedVars []string
+	// Name は、イメージ名を補ったサービス（Service.ImageFromBuild）のために決めたプロジェクト名である。
+	// 決め方は docs/compose.md の「build だけを書いたサービス」のとおりで、docker compose と同じ規則である。
+	// イメージ名を補うサービスがなければ、プロジェクト名を決めないので空である。
+	Name string
+	// NameSource は、Name をどこから決めたかである。Name が空なら ProjectNameUnset である。
+	NameSource ProjectNameSource
+}
+
+// ProjectNameSource は、プロジェクト名をどこから決めたかである。
+// ローカルの Docker にイメージがない場合のエラーに含め、docker compose とプロジェクト名が食い違った原因を利用者が探せるようにする。
+type ProjectNameSource int
+
+const (
+	// ProjectNameUnset は、プロジェクト名を決めていないことを表す。
+	ProjectNameUnset ProjectNameSource = iota
+	// ProjectNameFlag は、build の -p（--project-name）から決めたことを表す。
+	ProjectNameFlag
+	// ProjectNameEnv は、環境変数 COMPOSE_PROJECT_NAME から決めたことを表す。
+	// --interpolate では、.env か --env-file のファイルの値も含む。
+	ProjectNameEnv
+	// ProjectNameTopLevel は、compose ファイルのトップレベルの name から決めたことを表す。
+	ProjectNameTopLevel
+	// ProjectNameDir は、compose ファイルのディレクトリの名前から決めたことを表す。
+	ProjectNameDir
+)
+
+// String は、エラーとログに書く出どころの説明を英語で返す。
+func (s ProjectNameSource) String() string {
+	switch s {
+	case ProjectNameUnset:
+		return "unset"
+	case ProjectNameFlag:
+		return "-p"
+	case ProjectNameEnv:
+		return "COMPOSE_PROJECT_NAME"
+	case ProjectNameTopLevel:
+		return `the top-level "name"`
+	case ProjectNameDir:
+		return "the directory of the compose file"
+	default:
+		return fmt.Sprintf("ProjectNameSource(%d)", int(s))
+	}
 }
 
 // XOcicompose はトップレベルの x-ocicompose の値である。書かなかった項目はゼロ値になる。
@@ -68,7 +111,13 @@ type Service struct {
 	// Name はサービス名である。
 	Name string
 	// Image はサービスのイメージの参照である（例：mysql:8）。空にはならない。
+	// build だけを書いて image を書かなかったサービスでは、docker compose と同じ <プロジェクト名>-<サービス名> を補った名前である。
 	Image string
+	// ImageFromBuild は、Image に docker compose がビルドしたイメージの名前を補ったかどうかである。
+	// build を書き、image を書かなかった（空文字列を書いた場合と、展開の結果が空文字列の場合を含む）サービスで true になる。
+	// build（cmd/ocicompose）は、true のサービスのイメージを --pull によらずローカルの Docker だけから読む。
+	// image と build の両方を書いたサービスは false であり、ほかのサービスと同じく --pull に従う。
+	ImageFromBuild bool
 	// Entrypoint は entrypoint の値である。文字列で書いた場合は、splitWords で単語に分けたものが入る。
 	// nil は書かなかったことを表し、長さ 0 の（nil でない）スライスは entrypoint: "" や entrypoint: [] と書いたことを表す。
 	// build（cmd/ocicompose）は、nil ならイメージの ENTRYPOINT を使い、長さ 0 ならイメージの ENTRYPOINT を使わない。
@@ -163,7 +212,6 @@ var (
 	serviceHints = map[string]string{
 		"ports":       `the integrated image inherits EXPOSE from each image, so publish ports with "docker run -P" or "-p"`,
 		"networks":    "all services share the network namespace of the container and reach each other by service name",
-		"build":       `build the image beforehand and refer to it with "image"`,
 		"pull_policy": `ocicompose chooses where to get images with "ocicompose build --pull missing|always|never" for all services`,
 	}
 )
@@ -180,8 +228,12 @@ type LoadOptions struct {
 	Interpolate bool
 	// Environ は、シェルの環境変数（KEY=VALUE の並び）である。build は os.Environ() を渡す。
 	// テストが t.Setenv を使わずに値を渡せるように、Load は os.Environ を直接読まない。
-	// 同じ名前が複数あれば、最初のものを使う。= を含まない要素は無視する。Interpolate が false なら使わない。
+	// 同じ名前が複数あれば、最初のものを使う。= を含まない要素は無視する。
+	// Interpolate が true なら変数展開に使う。Interpolate によらず、プロジェクト名を決めるために COMPOSE_PROJECT_NAME を探すのにも使う。
 	Environ []string
+	// ProjectName は、利用者が明示したプロジェクト名である（build の -p）。空なら明示していない。
+	// 空でなければ ValidateProjectName を満たさなければならない。build が先に検査する。
+	ProjectName string
 	// EnvFiles は、変数を読むファイルのパスである（build の --env-file）。指定順に読み、同じ名前ならあとのファイルの値が優先する。
 	// 空でなければ、compose ファイルと同じディレクトリの .env は読まない。相対パスは作業ディレクトリを起点に解決する。
 	// Interpolate が false なら空でなければならない。build が先に検査する。
@@ -201,6 +253,16 @@ type LoadOptions struct {
 type ParseOptions struct {
 	// Vars は、compose ファイルの値の展開に使う変数である。
 	Vars Variables
+	// ProjectName は、明示したプロジェクト名である。Load は、-p か、空でない環境変数 COMPOSE_PROJECT_NAME の値を入れる。
+	// 空なら明示していないので、トップレベルの name か DirName から決める。
+	// 明示した名前は正規化せずに使い、正規化した結果と一致しなければエラーにする。
+	// プロジェクト名はイメージ名を補うサービスがあるときだけ決めるので、ほかの場合は検査もしない。
+	ProjectName string
+	// ProjectNameSource は、ProjectName の出どころである。ProjectName が空でなければ、ProjectNameFlag か ProjectNameEnv である。
+	ProjectNameSource ProjectNameSource
+	// DirName は、プロジェクト名の最後の候補にする、compose ファイルのディレクトリの名前である（正規化する前のもの）。
+	// Load は、compose ファイルのディレクトリの絶対パスの最後の要素を入れる。
+	DirName string
 	// BakeBinds は、ホストのファイルやディレクトリを bind する volumes を焼き込むかどうかである。
 	// true なら、焼き込む bind を Service.Binds に入れ、焼き込みに固有の検査と警告を行う。
 	// false なら、bind を警告して無視する（volumes のコメントを参照）。
@@ -224,6 +286,11 @@ type ParseOptions struct {
 // env_file のファイルを読めない場合のエラーの File は path であり、位置はその宣言である。
 // env_file のファイルの中身の誤りと展開のエラーの File は解決した env_file のパスであり、Line はその定義が始まる行、Column は 0 である。
 //
+// Parse には、projectNameCandidates で決めたプロジェクト名の候補を渡す。
+// 明示した名前は opts.ProjectName（-p）か環境変数 COMPOSE_PROJECT_NAME である。
+// COMPOSE_PROJECT_NAME は、opts.Interpolate なら loadProjectEnv のプロジェクトの環境（シェルの環境変数と .env か --env-file のファイル）から、
+// そうでなければ opts.Environ だけから探す。.env と --env-file のファイルを --interpolate のときだけ読むためである。
+//
 // opts.BakeBinds なら、env_file のファイルを読んだあとに、resolveBindSources で各サービスの Binds のソースのパスを解決する。
 // ソースが存在しない場合などのエラーの File は path であり、位置は volumes の要素である。
 //
@@ -235,6 +302,12 @@ func Load(path string, opts LoadOptions) (*Project, error) {
 	if !opts.Interpolate && len(opts.EnvFiles) > 0 {
 		return nil, errors.New("compose: LoadOptions.EnvFiles is set, but LoadOptions.Interpolate is false")
 	}
+	// -p の値も build が先に検査するので、同じくプログラムの誤りとして扱う。
+	if opts.ProjectName != "" {
+		if err := ValidateProjectName(opts.ProjectName); err != nil {
+			return nil, fmt.Errorf("compose: LoadOptions.ProjectName: %w", err)
+		}
+	}
 	data, err := os.ReadFile(path) //nolint:gosec // G304: 利用者が指定した compose ファイルを読むため。
 	if err != nil {
 		return nil, &Error{File: path, Reason: "cannot read file: " + pathErrorReason(err), Err: err}
@@ -242,11 +315,19 @@ func Load(path string, opts LoadOptions) (*Project, error) {
 	var penv *projectEnv
 	var envWarnings []Warning
 	popts := ParseOptions{BakeBinds: opts.BakeBinds, DiscardEnvValues: opts.DiscardEnvValues}
+	// lookupEnv は、COMPOSE_PROJECT_NAME を探す関数である。
+	// .env と --env-file のファイルは --interpolate のときだけ読むので（docs/design.md の「変数展開」）、
+	// --interpolate なしではシェルの環境変数だけから探す。
+	lookupEnv := environLookup(opts.Environ)
 	if opts.Interpolate {
 		if penv, envWarnings, err = loadProjectEnv(path, opts); err != nil {
 			return nil, err
 		}
 		popts.Vars = Variables{Interpolate: true, Lookup: penv.lookup}
+		lookupEnv = penv.lookup
+	}
+	if popts.ProjectName, popts.ProjectNameSource, popts.DirName, err = projectNameCandidates(path, opts.ProjectName, lookupEnv); err != nil {
+		return nil, err
 	}
 	p, err := Parse(data, path, popts)
 	if err != nil {
@@ -271,6 +352,10 @@ func Load(path string, opts LoadOptions) (*Project, error) {
 // env_file は、書き方を確かめて宣言を Service.EnvFiles に記録するだけで、ファイルを読まない（Service.EnvFileVars は nil である）。
 // .env と --env-file のファイルも読まず、opts.Vars の探索関数で変数を探す。
 //
+// build を書き、image を書かなかったサービスには、fillBuiltImages が opts のプロジェクト名の候補とトップレベルの name から
+// プロジェクト名を決めて、docker compose と同じ <プロジェクト名>-<サービス名> を Service.Image に補う。
+// そのため、Parse が返すサービスの Image は空にならない。
+//
 // opts.Vars.Interpolate が true なら、decoder が値を読む前に、interpolate でファイル全体の値を展開する。
 // opts.DiscardEnvValues なら、サービスの environment だけは展開しない。
 // false なら展開せず、decoder が読む値に変数の記法があれば checkSyntax で警告する。
@@ -278,6 +363,9 @@ func Parse(data []byte, filename string, opts ParseOptions) (*Project, error) {
 	d := newDecoder(filename, opts.Vars)
 	d.bakeBinds = opts.BakeBinds
 	d.discardEnvValues = opts.DiscardEnvValues
+	d.projectName = opts.ProjectName
+	d.projectNameSource = opts.ProjectNameSource
+	d.dirName = opts.DirName
 	root, err := d.loadDocument(data)
 	if err != nil {
 		return nil, err
@@ -316,7 +404,8 @@ func (d *decoder) unsupportedKey(e entry, p string, hints map[string]string) {
 	d.warnf(e.keyNode, p, "%q is not supported by ocicompose and is ignored", e.key)
 }
 
-// project は、トップレベルのマップから services と x-ocicompose を読む。それ以外のキーは読み飛ばし、unsupportedKey で警告する。
+// project は、トップレベルのマップから services、name、x-ocicompose を読む。それ以外のキーは読み飛ばし、unsupportedKey で警告する。
+// name は、イメージ名を補うサービスがあるときだけプロジェクト名に使う（fillBuiltImages）。
 func (d *decoder) project(root *yaml.Node) (*Project, error) {
 	top, err := d.mapping(root, "")
 	if err != nil {
@@ -324,10 +413,19 @@ func (d *decoder) project(root *yaml.Node) (*Project, error) {
 	}
 	p := &Project{}
 	var servicesNode *yaml.Node
+	// nameNode と topName は、トップレベルの name の値のノードと文字列である。イメージ名を補うサービスのプロジェクト名に使う。
+	var nameNode *yaml.Node
+	var topName string
 	for _, e := range top {
 		switch e.key {
 		case "services":
 			servicesNode = e.value
+		case "name":
+			// --interpolate なしでは、ほかの値と同じく変数の記法を警告し、書いたまま使う。
+			if topName, _, err = d.optionalString(e.value, e.key); err != nil {
+				return nil, err
+			}
+			nameNode = e.value
 		case "x-ocicompose":
 			if p.X, err = d.xOcicompose(e.value); err != nil {
 				return nil, err
@@ -340,6 +438,9 @@ func (d *decoder) project(root *yaml.Node) (*Project, error) {
 		return nil, d.errorf(root, "", "services is required")
 	}
 	if p.Services, err = d.services(servicesNode); err != nil {
+		return nil, err
+	}
+	if err = d.fillBuiltImages(p, nameNode, topName); err != nil {
 		return nil, err
 	}
 	return p, nil
@@ -389,11 +490,19 @@ func (d *decoder) service(name string, n *yaml.Node, p string) (Service, []depen
 	}
 	var deps []dependency
 	var imageSet bool
+	// buildKey は、null でない build のキーのノードである。書かなかったなら nil である。
+	var buildKey *yaml.Node
 	for _, e := range es {
 		kp := joinKey(p, e.key)
 		switch e.key {
 		case "image":
 			s.Image, imageSet, err = d.optionalString(e.value, kp)
+		case "build":
+			// ocicompose はビルドせず、docker compose がビルドしたイメージだけを使うので、build の値は文字列とマップのどちらでもよく、中身を読まない。
+			// null は、compose-go と同じく書かなかったものとして扱う。
+			if !isNull(e.value) {
+				buildKey = e.keyNode
+			}
 		case "entrypoint":
 			s.Entrypoint, err = d.argv(e.value, kp)
 		case "command":
@@ -419,8 +528,16 @@ func (d *decoder) service(name string, n *yaml.Node, p string) (Service, []depen
 			return s, nil, err
 		}
 	}
+	// 空文字列の image（展開の結果を含む）は、書かなかったものとして扱う。
+	// docker compose の api.GetImageNameOrDefault と mustPull が、空の image を書かなかった場合と区別しないためである。
 	if !imageSet || s.Image == "" {
-		return s, nil, d.errorf(n, joinKey(p, "image"), "image is required")
+		if buildKey == nil {
+			return s, nil, d.errorf(n, joinKey(p, "image"), "image or build is required")
+		}
+		// 名前はプロジェクト名が決まってから fillBuiltImages が入れる。
+		s.Image = ""
+		s.ImageFromBuild = true
+		d.buildKeys[name] = buildKey
 	}
 	return s, deps, nil
 }

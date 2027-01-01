@@ -416,18 +416,7 @@ func (e *projectEnv) lookup(name string) (string, bool) {
 // ファイルの中身の誤りと展開のエラーは、File をそのファイルのパス、Line を定義が始まる行とする *Error にする。
 // 未定義の変数の警告も、同じ位置にする。ファイルの変数はどのキーにも属さないので、Path は空である。
 func loadProjectEnv(composePath string, opts LoadOptions) (*projectEnv, []Warning, error) {
-	e := &projectEnv{shell: map[string]string{}, files: map[string]string{}}
-	for _, kv := range opts.Environ {
-		name, value, ok := strings.Cut(kv, "=")
-		if !ok {
-			continue
-		}
-		// 同じ名前が複数あれば、最初のものを使う。os.Getenv と同じ扱いである。
-		if _, dup := e.shell[name]; dup {
-			continue
-		}
-		e.shell[name] = value
-	}
+	e := &projectEnv{shell: environMap(opts.Environ), files: map[string]string{}}
 
 	var warnings []Warning
 	files := opts.EnvFiles

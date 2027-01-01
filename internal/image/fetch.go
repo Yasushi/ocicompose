@@ -1,12 +1,13 @@
 // Package image は、統合イメージを作るためのイメージとレイヤーの処理を提供する。
 //   - compose ファイルに書かれた参照のイメージを、ローカルの Docker、docker save 形式の tar、レジストリのどれかから取得する処理（Fetcher.Fetch）
+//   - docker compose がビルドしたイメージを、ローカルの Docker だけから読む処理（Fetcher.FetchLocal）
 //   - サービスのイメージを統合イメージの 1 枚のレイヤーに平坦化する処理（Flatten）
 //   - bind のソースを走査し（ScanBindSource）、平坦化したサービスのレイヤーの上に焼き込むレイヤーを作る処理（BakeLayer）
 //   - レイヤーを展開せずに全レイヤーを重ねた最終的なファイルシステムを読む処理（ReadMergedFS と MergedFS）
 //   - runner イメージとサービスのレイヤーから統合イメージを組み立てる処理（Assemble）
 //
 // 一時ファイルは、呼び出し側が渡す作業ディレクトリの下にだけ作る。
-// 一時ファイルを作るのは、docker-daemon: と接頭辞なしの参照の取得（Fetcher.Fetch）、平坦化（Flatten）、焼き込み（BakeLayer）である。
+// 一時ファイルを作るのは、docker-daemon: と接頭辞なしの参照の取得（Fetcher.Fetch と Fetcher.FetchLocal）、平坦化（Flatten）、焼き込み（BakeLayer）である。
 // いずれも返す v1.Image または v1.Layer を読み出すたびに、その一時ファイルを開く。
 // そのため、作業ディレクトリは統合イメージを書き出し終えるまで消してはならない。
 // 作業ディレクトリの作成と削除は呼び出し側が受け持つ。
@@ -63,7 +64,7 @@ type Fetcher struct {
 	WorkDir string
 	// BaseDir は docker-archive: の相対パスの起点である。compose ファイルのあるディレクトリを渡す。
 	BaseDir string
-	// Pull は接頭辞なしの参照の取得元の決め方である。docker-daemon: と docker-archive: の参照には効かない。
+	// Pull は接頭辞なしの参照の取得元の決め方である。docker-daemon: と docker-archive: の参照と、FetchLocal には効かない。
 	Pull PullPolicy
 }
 

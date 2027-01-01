@@ -65,8 +65,8 @@ services:
   unknown-keys:
     image: busybox
     ports: ["8080:80"]
-    build:
-      context: .
+    logging:
+      driver: none
     healthcheck:
       start_interval: 1s
     depends_on:

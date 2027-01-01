@@ -14,6 +14,7 @@
 - UPDATE
   - サービスの `volumes` の警告を、名前付きボリュームなどの bind 以外のもの、`--bake-binds` なしの bind、焼き込みで無視する `:ro` と `read_only` に分けた。これまでは `volumes` を 1 つの未対応のキーとして警告していた
   - mount を拒否されたとき（EACCES）の init の案内に、SELinux が有効なホスト向けの `--security-opt label=disable` を加えた。これまでは AppArmor 向けの `--security-opt apparmor=unconfined` だけを案内していた
+  - `build` を警告しなくなった。これまでは未対応のキーとして警告し、`--strict` ではエラーにしていた。`image` と `build` の両方を書いたサービスはこれまでどおり `image` を使う。トップレベルの `name` もプロジェクト名に使うので警告しなくなった
 - ADD
   - 統合イメージの起動設定 `/.ocicompose/services.json` の型と読み書きを `internal/spec` に定義した
   - compose ファイルの解析を `internal/compose` に実装した。試作で対応していた項目（`image`、`entrypoint`、`command`、`environment`、`user`、`working_dir`、`depends_on`、`healthcheck`、`x-ocicompose`）を読み、誤りを位置つきのエラーとして返す
@@ -43,6 +44,7 @@
   - Apache License 2.0 の LICENSE と、README.md、CONTRIBUTING.md、SECURITY.md、issue のテンプレート（不具合の報告と機能の要望）を追加した
   - 利用者向けの文書 docs/background.md（背景と起動方式の比較）、docs/compose.md（compose の対応範囲とビルドのオプション）、docs/runner.md（runner イメージの作り方）、docs/run.md（統合イメージの起動と初期状態の焼き込み）を追加した
   - 手動で開始する GitHub Actions の CI を追加した。`ubuntu-26.04` と `macos-26` で `make check` と `make build` を、`ubuntu-26.04` と `ubuntu-26.04-arm` で `make e2e` を実行する。push、プルリクエスト、merge では自動で動かさない。あわせて、`go.mod` の依存と GitHub Actions のアクションの更新を週 1 回追う Dependabot の設定を追加し、`make lint` でワークフローと dependabot.yml を arbitre で検査するようにした
+  - `build` だけを書いたサービスで、docker compose がビルドしたイメージ（`<プロジェクト名>-<サービス名>`）をローカルの Docker から使うようにした。これまでは `image is required` のエラーにしていた。プロジェクト名は docker compose と同じ規則で、`-p`、環境変数 `COMPOSE_PROJECT_NAME`、トップレベルの `name`、compose ファイルのディレクトリの名前の順に決める。`build` に `-p`（`--project-name`）を加えた。`COMPOSE_PROJECT_NAME` はシェルの環境変数から常に読み、`.env` と `--env-file` からは `--interpolate` のときだけ読む。このイメージは `--pull missing` でもレジストリから取得せず、`--pull always` では取得する前に終了コード 2 で終わる
 - FIX
   - コンテナの `/etc/resolv.conf` を「存在しない」以外の理由で読めないとき、init がその理由をログに出すようにした。サービスはこれまでどおりイメージの `resolv.conf` を使う。サービスの出力を読めなくなったときも、init がその理由をログに出す
   - init の代替モードで、`/dev/null` などの名前に文字デバイス以外のもの（通常のファイル、シンボリックリンク、空のディレクトリ）があれば、消してからデバイスを作るようにした。これまでは作れなかったことをログに出すだけで、通常のファイルなどが残っていた。コンテナの `/dev` がまだ mount されたままの場合は消さない

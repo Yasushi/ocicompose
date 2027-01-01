@@ -6,12 +6,13 @@
 ## build の書式とオプション
 
 ```text
-ocicompose build [-f compose.yml] -t <tag> (--load | -o <file.tar>) [--platform linux/<arch>] [--pull missing|always|never] [--interpolate] [--env-file <path>]... [--bake-binds] [--no-bake-env] [--strict]
+ocicompose build [-f compose.yml] [-p <project>] -t <tag> (--load | -o <file.tar>) [--platform linux/<arch>] [--pull missing|always|never] [--interpolate] [--env-file <path>]... [--bake-binds] [--no-bake-env] [--strict]
 ```
 
 | オプション | 意味 |
 |---|---|
 | `-f <file>` | compose ファイル。既定は `compose.yml`。`env_file` などの相対パスはこのファイルのあるディレクトリを起点にする |
+| `-p <project>`、`--project-name <project>` | プロジェクト名。`build` だけを書いたサービスのイメージ名に使う。「[build だけを書いたサービス](#build-だけを書いたサービス)」を参照 |
 | `-t <tag>` | 統合イメージのタグ。必須 |
 | `--load` | 統合イメージをローカルの Docker に読み込む |
 | `-o <file.tar>` | `docker load` で読める tar ファイルに書き出す。`--load` と `-o` は少なくとも一方が必須で、両方を付けてもよい |
@@ -35,7 +36,8 @@ build: init binary is not embedded: linux/amd64; build ocicompose with `make bui
 
 ## 対応する項目
 
-compose ファイルのトップレベル要素のうち、`services` と `x-ocicompose` に対応する。
+compose ファイルのトップレベル要素のうち、`services`、`name`、`x-ocicompose` に対応する。
+`name` は `build` だけを書いたサービスのイメージ名を決めるのに使う（「[build だけを書いたサービス](#build-だけを書いたサービス)」）。
 `x-ocicompose` は ocicompose に固有の設定であり、「[x-ocicompose](#x-ocicompose)」で説明する。
 `networks` や `volumes` などほかのトップレベル要素の扱いは「[対応しない項目と代わりの方法](#対応しない項目と代わりの方法)」にある。
 
@@ -43,7 +45,8 @@ compose ファイルのトップレベル要素のうち、`services` と `x-oci
 
 | 項目 | docker compose と違う点と注意 |
 |---|---|
-| `image` | 必須。「[イメージの参照と取得](#イメージの参照と取得)」を参照 |
+| `image` | `build` を書かないサービスでは必須。「[イメージの参照と取得](#イメージの参照と取得)」を参照 |
+| `build` | ocicompose はビルドせず、docker compose がビルドしたイメージを使う。値の中身は読まない。「[build だけを書いたサービス](#build-だけを書いたサービス)」を参照 |
 | `entrypoint`、`command` | 違いはない。`entrypoint` を書くと、イメージの `CMD` は使わない |
 | `environment` | 値を書いた変数はビルド時に焼き込み、値なしの変数は起動時に値を受け取る。「[環境変数](#環境変数)」を参照 |
 | `env_file` | ビルド時に読んで焼き込む。「[環境変数](#環境変数)」を参照 |
@@ -99,7 +102,6 @@ build: the compose file has 1 warning(s), which are errors with --strict
 |---|---|
 | `ports` | `docker run -p` か `-P` で公開する（[run.md の「サービスへの接続とポート」](run.md#サービスへの接続とポート)） |
 | `networks` | 不要。全サービスが 1 つのネットワーク名前空間を共有し、サービス名で互いに接続できる |
-| `build` | 事前に `docker build` で作り、`image` にそのタグを書く。既定の `--pull missing` はローカルの Docker のイメージを使う |
 | `pull_policy` | `ocicompose build --pull` ですべてのイメージについて指定する |
 | 名前付きボリューム、`tmpfs` | サービスのデータはコンテナの中に置かれ、コンテナを消すとなくなる。初期化済みのデータから始めたい場合は [run.md の「初期状態の焼き込み」](run.md#初期状態の焼き込み)を使う |
 | ホストを bind する `volumes` | `--bake-binds` で焼き込む（「[bind の焼き込み](#bind-の焼き込み)」） |
@@ -146,6 +148,81 @@ docker コマンドはあるがデーモンに接続できない場合は、エ�
 ```text
 build: service a: fetch image "busybox": the local Docker has the image for linux/amd64 but not for the target platform linux/arm64; pull it for the target platform with `docker pull --platform linux/arm64 busybox`, or use --pull always to pull it from the registry (docker image inspect --platform linux/arm64: Error response from daemon: image with reference busybox was found but does not provide the specified platform (linux/arm64))
 ```
+
+## build だけを書いたサービス
+
+`build` を書き `image` を書かなかったサービスでは、docker compose がビルドしてローカルの Docker に置いたイメージを使う。
+`image` に空文字列を書いた場合（変数展開の結果を含む）も書かなかったものとして扱う。
+ocicompose はビルドしないので、先に `docker compose build` を実行しておく。
+
+```sh
+docker compose build
+ocicompose build -t example/it:latest --load
+```
+
+イメージ名は docker compose と同じ `<プロジェクト名>-<サービス名>` である。
+タグは付けないので `latest` になる。
+`image` と `build` の両方を書いたサービスはほかのサービスと同じく `image` のイメージを使う。
+docker compose もそのタグでビルドするので、同じイメージを指す。
+どちらのサービスでも `build` は警告しないので、`--strict` を付けてもビルドできる。
+
+### プロジェクト名の決め方
+
+プロジェクト名は docker compose と同じ規則で、次の順に最初に決まったものを使う。
+
+1. `-p`（`--project-name`）
+2. 環境変数 `COMPOSE_PROJECT_NAME`。シェルの環境変数からは常に読む。`.env` と `--env-file` のファイルからは `--interpolate` を付けたときだけ読む
+3. トップレベルの `name`。`--interpolate` を付けていれば変数を展開する。付けていなければ変数の記法を警告し、書いたまま使う
+4. compose ファイルのディレクトリの名前。シンボリックリンクは解決しない
+
+`name` とディレクトリの名前は docker compose と同じく正規化して使う。
+小文字にし、英小文字、数字、`_`、`-` 以外の文字を取り除き、先頭の `_` と `-` を取り除く。
+たとえばディレクトリ `My_App.Dir` のプロジェクト名は `my_appdir` になる。
+`-p` と `COMPOSE_PROJECT_NAME` の値は正規化せずに使い、正規化した結果と一致しなければ終了コード 2 で終わる。
+正規化した結果が空文字列になる場合も終了コード 2 で終わる。
+
+```text
+build: invalid -p value: invalid project name "My.App": must consist only of lowercase alphanumeric characters, hyphens, and underscores as well as start with a letter or number
+```
+
+プロジェクト名は `build` だけを書いたサービスがあるときだけ決める。
+そのため、このサービスがない compose ファイルではシェルの `COMPOSE_PROJECT_NAME` が不正でもエラーにならない。
+`-p` の値はこのサービスがなくても検査する。
+
+`.env` にだけ `COMPOSE_PROJECT_NAME` を書いたプロジェクトで `--interpolate` を付けないと、プロジェクト名がディレクトリの名前になり、docker compose と食い違う。
+この場合は `--interpolate` か `-p` を付ける。
+
+### 取得元
+
+`build` だけを書いたサービスのイメージは `--pull` の値によらずローカルの Docker だけを探す。
+`--pull missing` でもレジストリからは取得しない。
+docker compose も `image` のないサービスのイメージをレジストリから取得せず、補った名前は Docker Hub の無関係のイメージを指しうるためである。
+どこから取得したかはビルドのログで確かめられる。
+
+```text
+fetching image my_appdir-web for service web (built by docker compose for project my_appdir)
+fetched image my_appdir-web for service web (built by docker compose for project my_appdir) from the local Docker
+```
+
+ローカルの Docker にない場合はプロジェクト名をどこから決めたかを添えてエラーにする。
+`docker compose build` を実行するか、docker compose と同じプロジェクト名を `-p` か `COMPOSE_PROJECT_NAME` で指定する。
+
+```text
+build: service web: fetch image "other-web": not found in the local Docker; the image name is filled in for a service with only "build" from the project name "other", which comes from -p; build the image with `docker compose build web`, or set the same project name as docker compose with -p or COMPOSE_PROJECT_NAME
+```
+
+ローカルのイメージが `--platform` と違うプラットフォームの場合は、compose ファイルのサービスの `platform` か環境変数 `DOCKER_DEFAULT_PLATFORM` で対象のプラットフォームを指定して、`docker compose build` し直す。
+
+`--pull always` では `build` だけを書いたサービスがあると、イメージを取得する前に終了コード 2 で終わる。
+`--pull always` は docker CLI を起動せずにレジストリから取得するので、ローカルの Docker にしかないイメージを取得できないためである。
+
+```text
+build: the images of services with only "build" are built by docker compose and exist only in the local Docker, so --pull always cannot get them: web (my_appdir-web); use --pull missing or --pull never
+```
+
+イメージが Dockerfile より古いかどうかは調べない。
+`--build` を付けない `docker compose up` と同じく、ローカルにあるイメージをそのまま使う。
+イメージのラベル（`com.docker.compose.project` など）も検査しない。
 
 ## x-ocicompose
 

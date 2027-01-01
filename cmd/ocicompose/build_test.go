@@ -1012,6 +1012,100 @@ func TestBuildPullNeverArchive(t *testing.T) {
 	}
 }
 
+// TestParseBuildArgsProjectName は、-p と --project-name の 2 通りの書き方と、既定値を確かめる。
+// 正規化されていない値の誤りと終了コードは TestBuildErrors で確かめる。
+func TestParseBuildArgsProjectName(t *testing.T) {
+	cases := []struct {
+		name string
+		args []string
+		want string
+	}{
+		// 既定では明示しないので空であり、プロジェクト名は compose.Load が COMPOSE_PROJECT_NAME、name、ディレクトリ名から決める。
+		{name: "既定", want: ""},
+		{name: "-p", args: []string{"-p", "proj"}, want: "proj"},
+		{name: "--project-name", args: []string{"--project-name=proj_2"}, want: "proj_2"},
+		// 2 つは同じ値を指すので、あとに指定したほうが使われる。
+		{name: "両方を指定", args: []string{"-p", "first", "--project-name", "second"}, want: "second"},
+		// 空の値は、compose-go と同じく指定しなかったものとして扱う。
+		{name: "空の値", args: []string{"-p", ""}, want: ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			opts, err := parseBuildArgs(append([]string{"-t", "example/it:1", "--load"}, tc.args...))
+			if err != nil {
+				t.Fatalf("引数の解析に失敗した: %v", err)
+			}
+			if opts.projectName != tc.want {
+				t.Errorf("-p の値が %q、期待値は %q", opts.projectName, tc.want)
+			}
+		})
+	}
+}
+
+// TestBuildComposeBuiltImage は、build だけを書いたサービスのイメージ名を補ったビルドを、docker CLI を使わずに確かめられる範囲で確かめる。
+// docker compose がビルドしたイメージをローカルの Docker から読む動作は、E2E テストの TestComposeBuild で確かめる。
+//
+// シェルの COMPOSE_PROJECT_NAME の影響を受けないように、空にして実行する（空の値は指定しなかったものとして扱う）。
+func TestBuildComposeBuiltImage(t *testing.T) {
+	t.Setenv("COMPOSE_PROJECT_NAME", "")
+	const builtCompose = "services:\n  web:\n    build: .\n"
+
+	t.Run("docker CLI がない", func(t *testing.T) {
+		// 補った名前のイメージは --pull によらずローカルの Docker だけから読むので、docker CLI がなければレジストリに切り替えずに失敗する。
+		// 既定の --pull missing でも --pull never でも同じである。
+		for _, pull := range []string{"missing", "never"} {
+			t.Run(pull, func(t *testing.T) {
+				e := newBuildEnv(t)
+				t.Setenv("PATH", t.TempDir())
+				composePath := writeCompose(t, e.src, builtCompose)
+				code, _, stderr := e.runBuildCmd(t, "-f", composePath, "-p", "proj", "-t", "example/it:1",
+					"-o", filepath.Join(e.out, "image.tar"), "--platform", "linux/amd64", "--pull", pull)
+				if code != exitFailure {
+					t.Errorf("終了コードが %d、期待値は %d。標準エラー出力: %s", code, exitFailure, stderr)
+				}
+				// 取得のログは、補った名前であることと、プロジェクト名が分かる形にする。
+				checkOutput(t, "標準エラー出力", stderr,
+					"fetching image proj-web for service web (built by docker compose for project proj)\n")
+				checkOutput(t, "標準エラー出力", stderr,
+					`build: service web: fetch image "proj-web": docker command not found in PATH`)
+				checkOutput(t, "標準エラー出力", stderr, "reading an image built by docker compose needs the docker CLI")
+				for _, s := range []string{"registry", "--pull"} {
+					if strings.Contains(stderr, s) {
+						t.Errorf("標準エラー出力に %q が含まれる: %s", s, stderr)
+					}
+				}
+				e.checkOutDirEmpty(t)
+			})
+		}
+	})
+
+	t.Run("COMPOSE_PROJECT_NAME", func(t *testing.T) {
+		// -p がなければ、シェルの COMPOSE_PROJECT_NAME を --interpolate なしでも使う。
+		e := newBuildEnv(t)
+		t.Setenv("PATH", t.TempDir())
+		t.Setenv("COMPOSE_PROJECT_NAME", "fromenv")
+		composePath := writeCompose(t, e.src, builtCompose)
+		_, _, stderr := e.runBuildCmd(t, "-f", composePath, "-t", "example/it:1",
+			"-o", filepath.Join(e.out, "image.tar"), "--platform", "linux/amd64")
+		checkOutput(t, "標準エラー出力", stderr, "fetching image fromenv-web for service web (built by docker compose for project fromenv)\n")
+	})
+
+	t.Run("image と build の両方を書いたサービスは --strict でも警告しない", func(t *testing.T) {
+		// image と build の両方を書いたサービスは、docker compose がビルドしたイメージを image の名前でそのまま使うので、無視する設定がない。
+		// そのため --strict でもビルドでき、イメージは image のとおりに取得する（ここでは docker-archive:）。
+		e := newBuildEnv(t)
+		writeTestImage(t, e.src, "svc.tar", linuxAmd64, v1.Config{Cmd: []string{"/bin/svc"}},
+			testLayer(t, testFile("bin/svc", "svc")))
+		composePath := writeCompose(t, e.src, "services:\n  both:\n    build:\n      context: .\n    image: docker-archive:svc.tar\n")
+		log := e.mustBuild(t, "-f", composePath, "-t", "example/it:1", "-o", filepath.Join(e.out, "image.tar"),
+			"--platform", "linux/amd64", "--strict")
+		if strings.Contains(log, "warning") || strings.Contains(log, "built by docker compose") {
+			t.Errorf("image を書いたサービスのビルドのログに、警告か補った名前の取得が出ている\n%s", log)
+		}
+		checkOutput(t, "標準エラー出力", log, "fetched image docker-archive:svc.tar for service both from a docker save archive\n")
+	})
+}
+
 // TestBuildErrors は、ビルドに失敗する場合の終了コードと標準エラー出力のメッセージを確かめる。
 // あわせて、-o の書き出し先とその一時ファイルが残らず、作業ディレクトリも残らないことを確かめる。
 func TestBuildErrors(t *testing.T) {
@@ -1063,6 +1157,27 @@ func TestBuildErrors(t *testing.T) {
 			wantCode: exitUsage, wantStderr: "unexpected arguments"},
 		{name: "未知のフラグ", compose: okCompose, args: []string{"-t", "example/it:1", "-o", "{out}", "--nope"},
 			wantCode: exitUsage, wantStderr: "flag provided but not defined"},
+		// -p と --project-name は、正規化した結果と一致しなければ引数の誤りである。
+		// イメージ名を補うサービスがない compose ファイルでも、利用者が明示した値なので検査する。
+		{name: "-p が正規化されていない", compose: okCompose, args: []string{"-p", "My.Proj", "-t", "example/it:1", "-o", "{out}"},
+			wantCode: exitUsage, wantStderr: `invalid -p value: invalid project name "My.Proj"`, notStderr: "fetching"},
+		{name: "--project-name が正規化されていない", compose: okCompose,
+			args:     []string{"--project-name", "_proj", "-t", "example/it:1", "-o", "{out}"},
+			wantCode: exitUsage, wantStderr: `invalid -p value: invalid project name "_proj"`, notStderr: "fetching"},
+		// --pull always では、docker compose がビルドしたイメージを取得できないので、イメージを取得する前に止まる。
+		// イメージ名を補ったすべてのサービスを挙げ、image と build の両方を書いたサービス（ここでは both）は挙げない。
+		{name: "--pull always と build だけのサービス",
+			compose: "services:\n  only:\n    image: docker-archive:svc.tar\n  web:\n    build: .\n  worker:\n    build: .\n" +
+				"  both:\n    build: .\n    image: docker-archive:svc.tar\n",
+			args:     []string{"-p", "proj", "-t", "example/it:1", "-o", "{out}", "--pull", "always"},
+			wantCode: exitUsage,
+			wantStderr: `build: the images of services with only "build" are built by docker compose and exist only in the local Docker, ` +
+				`so --pull always cannot get them: web (proj-web), worker (proj-worker); use --pull missing or --pull never`,
+			notStderr: "fetching"},
+		// build も image もないサービスは、compose ファイルの誤りである。
+		{name: "build も image もないサービス", compose: "services:\n  only:\n    user: x\n",
+			args:     []string{"-t", "example/it:1", "-o", "{out}"},
+			wantCode: exitUsage, wantStderr: "compose.yml:3:5: services.only.image: image or build is required", notStderr: "fetching"},
 		// --env-file は --interpolate なしでは使う場面がないので、引数の誤りである。
 		{name: "--interpolate なしの --env-file", compose: okCompose, args: []string{"-t", "example/it:1", "-o", "{out}", "--env-file", "vars.env"},
 			wantCode: exitUsage, wantStderr: "--env-file requires --interpolate", notStderr: "fetching"},

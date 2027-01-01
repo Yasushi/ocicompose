@@ -111,6 +111,7 @@ func formatService(s Service) string {
 	}
 	return strings.Join([]string{
 		"image=" + s.Image,
+		"image_from_build=" + strconv.FormatBool(s.ImageFromBuild),
 		"entrypoint=" + formatArgs(s.Entrypoint),
 		"command=" + formatArgs(s.Command),
 		"environment=" + strings.Join(env, ","),
@@ -345,8 +346,7 @@ func TestLoadForms(t *testing.T) {
 			`ocicompose treats an exited service as a failure, so it cannot wait for a service to complete`,
 		`testdata/forms.yml:67:5: services.unknown-keys.ports: "ports" is not supported by ocicompose and is ignored; ` +
 			`the integrated image inherits EXPOSE from each image, so publish ports with "docker run -P" or "-p"`,
-		`testdata/forms.yml:68:5: services.unknown-keys.build: "build" is not supported by ocicompose and is ignored; ` +
-			`build the image beforehand and refer to it with "image"`,
+		`testdata/forms.yml:68:5: services.unknown-keys.logging: "logging" is not supported by ocicompose and is ignored`,
 		`testdata/forms.yml:71:7: services.unknown-keys.healthcheck.start_interval: "start_interval" is not supported by ocicompose and is ignored`,
 		// command に書いた $HOME は変数の記法である。docker compose なら展開するので、--interpolate なしでは警告になる。
 		// 警告は値の最初の記法だけを挙げるので、同じ値の $x は挙げない。
@@ -530,17 +530,17 @@ func TestParseErrors(t *testing.T) {
 		{
 			name: "image がない",
 			yaml: "services:\n  a:\n    user: x\n",
-			want: "c.yml:3:5: services.a.image: image is required",
+			want: "c.yml:3:5: services.a.image: image or build is required",
 		},
 		{
 			name: "image が空文字列",
 			yaml: "services:\n  a:\n    image: \"\"\n",
-			want: "c.yml:3:5: services.a.image: image is required",
+			want: "c.yml:3:5: services.a.image: image or build is required",
 		},
 		{
 			name: "サービスが null",
 			yaml: "services:\n  a:\n",
-			want: "c.yml:2:5: services.a.image: image is required",
+			want: "c.yml:2:5: services.a.image: image or build is required",
 		},
 		{
 			name: "サービスが文字列",
@@ -951,12 +951,12 @@ func TestParseWarnings(t *testing.T) {
 	}{
 		{
 			// トップレベルの未対応のキーには、案内を添えない。トップレベルの volumes も、未対応のキーとして警告する。version だけは案内を添える。
+			// トップレベルの name はプロジェクト名に使うキーなので、イメージ名を補うサービスがなくても警告しない。
 			name: "トップレベルの未対応のキー",
 			yaml: "version: \"3.8\"\nname: p\nservices:\n  a:\n    image: x\nvolumes:\n  data: {}\nnetworks: {}\nconfigs: {}\nsecrets: {}\n",
 			want: []string{
 				`c.yml:1:1: version: "version" is not supported by ocicompose and is ignored; ` +
 					`the top-level "version" is obsolete in the compose specification and can be removed`,
-				`c.yml:2:1: name: "name" is not supported by ocicompose and is ignored`,
 				`c.yml:6:1: volumes: "volumes" is not supported by ocicompose and is ignored`,
 				`c.yml:8:1: networks: "networks" is not supported by ocicompose and is ignored`,
 				`c.yml:9:1: configs: "configs" is not supported by ocicompose and is ignored`,

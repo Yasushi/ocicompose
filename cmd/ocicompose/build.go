@@ -39,7 +39,7 @@ const envInitBinary = "OCICOMPOSE_INIT_BINARY"
 
 // buildSynopsis は build サブコマンドの書式の行である。
 // 引数なしの実行で表示する usage と、build の使い方の buildUsage の食い違いを防ぐため、両方がこの定数を使う。
-const buildSynopsis = `ocicompose build [-f compose.yml] -t <tag> (--load | -o <file.tar>) [--platform linux/<arch>] [--pull missing|always|never] [--interpolate] [--env-file <path>]... [--bake-binds] [--no-bake-env] [--strict]`
+const buildSynopsis = `ocicompose build [-f compose.yml] [-p <project>] -t <tag> (--load | -o <file.tar>) [--platform linux/<arch>] [--pull missing|always|never] [--interpolate] [--env-file <path>]... [--bake-binds] [--no-bake-env] [--strict]`
 
 // buildUsage は build サブコマンドの使い方である。
 const buildUsage = `Usage:
@@ -47,6 +47,9 @@ const buildUsage = `Usage:
 
 Options:
   -f <file>             compose file (default "compose.yml")
+  -p <project>          project name for the images that docker compose built for services with only "build";
+                        also --project-name (default: COMPOSE_PROJECT_NAME, the top-level "name",
+                        or the name of the directory of the compose file)
   -t <tag>              tag of the integrated image (required)
   --load                load the integrated image into the local Docker with "docker load"
   -o <file.tar>         write the integrated image as a tar file that "docker load" can read
@@ -69,6 +72,9 @@ Environment:
 type buildOptions struct {
 	// file は compose ファイルのパスである。
 	file string
+	// projectName は、-p（--project-name）で明示したプロジェクト名である。空なら明示していない。
+	// 空でなければ compose.ValidateProjectName を満たす（parseBuildArgs が検査する）。
+	projectName string
 	// tag は統合イメージのタグである。
 	tag name.Tag
 	// load が true なら、統合イメージを docker load で読み込む。
@@ -103,6 +109,9 @@ func parseBuildArgs(args []string) (*buildOptions, error) {
 	// 使い方は -h では標準出力に、引数の誤りでは標準エラー出力に書くためである。
 	flags.SetOutput(io.Discard)
 	file := flags.String("f", "compose.yml", "")
+	// -p と --project-name は同じ値を指す。docker compose と同じ 2 つの書き方を受け付けるためである。
+	projectName := flags.String("p", "", "")
+	flags.StringVar(projectName, "project-name", "", "")
 	tag := flags.String("t", "", "")
 	load := flags.Bool("load", false, "")
 	output := flags.String("o", "", "")
@@ -153,8 +162,14 @@ func parseBuildArgs(args []string) (*buildOptions, error) {
 	if len(envFiles) > 0 && !*interpolate {
 		return nil, usageError{errors.New("--env-file requires --interpolate")}
 	}
+	// -p は利用者が明示した値なので、イメージ名を補うサービスがない compose ファイルでも検査する。
+	// docker compose（compose-go）と同じく、明示した名前は正規化せずに使うので、正規化した結果と一致しなければ誤りにする。
+	// 空の値は、compose-go と同じく指定しなかったものとして扱う。
+	if err := compose.ValidateProjectName(*projectName); err != nil {
+		return nil, usageError{fmt.Errorf("invalid -p value: %w", err)}
+	}
 	return &buildOptions{
-		file: *file, tag: t, load: *load, output: *output, platform: p, pull: pullPolicy, strict: *strict,
+		file: *file, projectName: *projectName, tag: t, load: *load, output: *output, platform: p, pull: pullPolicy, strict: *strict,
 		interpolate: *interpolate, envFiles: envFiles, bakeBinds: *bakeBinds, noBakeEnv: *noBakeEnv,
 	}, nil
 }
@@ -241,16 +256,17 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 
 // build は compose ファイルから統合イメージを組み立てて書き出す。進行状況は log に英語で書く。
 //
-// compose ファイルの誤りと、Argv が空になるサービスと、runner イメージで解決できないテストコマンドのユーザーは、usageError で包んで返す。
+// compose ファイルの誤りと、--pull always と build だけを書いたサービスの組み合わせと、Argv が空になるサービスと、
+// runner イメージで解決できないテストコマンドのユーザーは、usageError で包んで返す。
 // compose ファイルの警告は reportWarnings で log に書く。--strict で警告があれば、reportWarnings が返すエラーを usageError で包んで返す。
 // --interpolate では、展開に使った変数の名前を、警告のあとに interpolated variables: の 1 行で log に書く。値は書かない。
 // 作業ディレクトリは、成功、失敗、中断のどの場合も、戻る前に消す。
 func build(ctx context.Context, opts *buildOptions, log io.Writer) (err error) {
+	// シェルの環境変数は、--interpolate によらず渡す。
+	// --interpolate では変数展開に使い、イメージ名を補うサービスのプロジェクト名を決めるために COMPOSE_PROJECT_NAME も探すためである。
 	loadOpts := compose.LoadOptions{
-		Interpolate: opts.interpolate, EnvFiles: opts.envFiles, BakeBinds: opts.bakeBinds, DiscardEnvValues: opts.noBakeEnv,
-	}
-	if opts.interpolate {
-		loadOpts.Environ = os.Environ()
+		Interpolate: opts.interpolate, Environ: os.Environ(), EnvFiles: opts.envFiles, ProjectName: opts.projectName,
+		BakeBinds: opts.bakeBinds, DiscardEnvValues: opts.noBakeEnv,
 	}
 	project, err := compose.Load(opts.file, loadOpts)
 	if err != nil {
@@ -270,6 +286,11 @@ func build(ctx context.Context, opts *buildOptions, log io.Writer) (err error) {
 	// 未定義だった変数は、警告で別に出るので含めない（Project.InterpolatedVars のコメントを参照）。
 	if len(project.InterpolatedVars) > 0 {
 		fmt.Fprintf(log, "interpolated variables: %s\n", strings.Join(project.InterpolatedVars, ", "))
+	}
+	// docker compose がビルドしたイメージを --pull always で取得できないことは、イメージ内用バイナリを読む前に確かめる。
+	// イメージと無関係に判定でき、compose ファイルと引数の組み合わせの誤りだからである。
+	if err = checkPullAlways(project, opts.pull); err != nil {
+		return usageError{err}
 	}
 	// イメージ内用バイナリは、イメージを取得する前に読む。
 	// その誤りは入力のイメージと無関係に判定できるので、取得と平坦化を終えてから失敗すると、それまでの時間が無駄になるためである。
@@ -338,6 +359,28 @@ func build(ctx context.Context, opts *buildOptions, log io.Writer) (err error) {
 	return writeImage(ctx, opts, img, log)
 }
 
+// checkPullAlways は、--pull always と、イメージ名を補ったサービス（compose.Service.ImageFromBuild）の組み合わせをエラーにする。
+//
+// 補った名前のイメージは docker compose がビルドしてローカルの Docker に置いたものなので、レジストリにはない。
+// --pull always の「docker CLI を起動しない」動作を例外なく保つために、ローカルから読むこともせず、イメージを取得する前にエラーにする。
+// エラーには、イメージ名を補ったすべてのサービスの名前と補った名前を、サービス名の昇順で含める。
+func checkPullAlways(project *compose.Project, pull image.PullPolicy) error {
+	if pull != image.PullAlways {
+		return nil
+	}
+	var names []string
+	for _, svc := range project.Services {
+		if svc.ImageFromBuild {
+			names = append(names, fmt.Sprintf("%s (%s)", svc.Name, svc.Image))
+		}
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	return fmt.Errorf("the images of services with only \"build\" are built by docker compose and exist only in the local Docker, "+
+		"so --pull always cannot get them: %s; use --pull missing or --pull never", strings.Join(names, ", "))
+}
+
 // fetchedImages は、fetchImages が取得したイメージである。
 type fetchedImages struct {
 	// runner は runner イメージである。x-ocicompose.base がなければ empty.Image である。
@@ -397,11 +440,45 @@ func fetchImages(ctx context.Context, project *compose.Project, fetcher *image.F
 	out.services = make([]v1.Image, len(project.Services))
 	for i := range project.Services {
 		svc := &project.Services[i]
+		if svc.ImageFromBuild {
+			if out.services[i], err = fetchBuilt(ctx, project, svc, fetcher, log); err != nil {
+				return nil, fmt.Errorf("service %s: %w", svc.Name, err)
+			}
+			continue
+		}
 		if out.services[i], err = fetch("image "+svc.Image+" for service "+svc.Name, svc.Image); err != nil {
 			return nil, fmt.Errorf("service %s: %w", svc.Name, err)
 		}
 	}
 	return out, nil
+}
+
+// fetchBuilt は、イメージ名を補ったサービス svc（compose.Service.ImageFromBuild）のイメージを、--pull によらずローカルの Docker だけから読む。
+// 取得の開始と取得元を、補った名前であることが分かる形で log に書く。
+//
+// ローカルにない場合と対象のプラットフォームがない場合は、エラーに docker compose でビルドし直す方法を添える。
+// ローカルにない場合は、プロジェクト名をどこから決めたかも添える。
+// プロジェクト名が docker compose と食い違ったときに、利用者が原因を探せるようにするためである。
+func fetchBuilt(ctx context.Context, project *compose.Project, svc *compose.Service, fetcher *image.Fetcher, log io.Writer) (v1.Image, error) {
+	what := fmt.Sprintf("image %s for service %s (built by docker compose for project %s)", svc.Image, svc.Name, project.Name)
+	fmt.Fprintf(log, "fetching %s\n", what)
+	fetched, err := fetcher.FetchLocal(ctx, svc.Image)
+	switch {
+	case errors.Is(err, image.ErrNotInLocalDocker):
+		return nil, fmt.Errorf("%w; the image name is filled in for a service with only \"build\" from the project name %q, "+
+			"which comes from %s; build the image with `docker compose build %s`, "+
+			"or set the same project name as docker compose with -p or COMPOSE_PROJECT_NAME",
+			err, project.Name, project.NameSource, svc.Name)
+	case errors.Is(err, image.ErrPlatformNotInLocalDocker):
+		target := fetcher.Platform.OS + "/" + fetcher.Platform.Architecture
+		return nil, fmt.Errorf("%w; build the image for the target platform with `docker compose build %s`, "+
+			"setting \"platform: %s\" for the service in the compose file or the DOCKER_DEFAULT_PLATFORM environment variable",
+			err, svc.Name, target)
+	case err != nil:
+		return nil, err
+	}
+	fmt.Fprintf(log, "fetched %s from %s\n", what, fetched.Source)
+	return fetched.Image, nil
 }
 
 // writeImage は、統合イメージ img を、-o の指定があれば tar ファイルに書き出し、--load の指定があれば docker load で読み込む。
