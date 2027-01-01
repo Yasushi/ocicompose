@@ -5,7 +5,7 @@
 - Completed: {YYYY-MM-DD}
 - Model: Claude
 - Branch: feature/add-release-tagging
-- Polished: {YYYY-MM-DD}
+- Polished: 2027-01-01
 - Refreshed: {YYYY-MM-DD}
 
 ## 前提となる issue
