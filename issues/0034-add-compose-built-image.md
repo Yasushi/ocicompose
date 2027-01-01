@@ -5,16 +5,16 @@
 - Completed: {YYYY-MM-DD}
 - Model: Claude
 - Branch: feature/add-compose-built-image
-- Polished: {YYYY-MM-DD}
+- Polished: 2027-01-01
 - Refreshed: {YYYY-MM-DD}
 
 ## 関連 issue
 
 - `0011`（完了 2026-11-22）: 未対応のキーの警告。`build` の警告とその案内（`serviceHints`）はこの issue が変える。トップレベルの `name` も今は未対応のキーとして警告される。
-- `0016`（完了 2026-12-28）: 変数展開。`.env` と `--env-file` は `--interpolate` を付けたときだけ読む。トップレベルの `name` と `COMPOSE_PROJECT_NAME` の扱いがこの規則に関わる（判断待ちの Q3）。
+- `0016`（完了 2026-12-28）: 変数展開。`.env` と `--env-file` は `--interpolate` を付けたときだけ読む。この issue も、トップレベルの `name` の変数は `--interpolate` のときだけ展開し、`COMPOSE_PROJECT_NAME` を `.env` と `--env-file` から読むのは `--interpolate` のときだけにする（2027-01-01 のユーザーの判断）。
 - `0018`（完了 2026-12-29）: `--pull`。この issue は、イメージ名を補ったサービスについて `--pull` の効き方を変える。
 - `0022`（完了 2026-12-30）: 利用者向けの文書。docs/compose.md の「対応しない項目」の表の `build` の行を書き直す。
-- `0026`（open）: docker compose 用の compose ファイルを書き換えずに流用する方法の検討。この issue は、`build` だけを書いたサービスのために `image` を書き足す手間をなくすので、流用の手段の 1 つになる。0026 の検討対象 A（警告を出さない動作）の対象から `build` の警告が外れるかは、判断待ちの Q1 で決まる。
+- `0026`（open）: docker compose 用の compose ファイルを書き換えずに流用する方法の検討。この issue は、`build` だけを書いたサービスのために `image` を書き足す手間をなくすので、流用の手段の 1 つになる。この issue が `build` の警告をなくすので、0026 の検討対象 A（警告を出さない動作）の対象から `build` の警告が外れる（2027-01-01 のユーザーの判断）。
 - `0031`（完了 2026-12-30）: docker CLI の接続先が podman の場合のローカルのイメージの読み出し。イメージ名の補い方は docker compose に合わせるので、podman-compose がビルドしたイメージは対象にしない（スコープ外）。
 
 ## 目的
@@ -105,12 +105,13 @@ docker compose v5.8.1 のソースで確かめた。
 compose-go v2.17.0 と同じ優先順位で決める。
 
 1. `build` に新しく加える `-p`（`--project-name`）
-2. 環境変数 `COMPOSE_PROJECT_NAME`。出どころは判断待ちの Q3 で決める
+2. 環境変数 `COMPOSE_PROJECT_NAME`。シェルの環境変数からは常に読み、`.env` と `--env-file` からは `--interpolate` を付けたときだけ読む（2027-01-01 のユーザーの判断）
 3. トップレベルの `name`。`--interpolate` を付けていれば変数を展開する。付けていなければ、ほかの値と同じく変数の記法を警告し、書かれたまま使う。そのあと `NormalizeProjectName` と同じ規則で正規化する
 4. `-f` で指定した compose ファイルのディレクトリの絶対パスの最後の要素を正規化したもの。シンボリックリンクは解決しない
 
 - 1 と 2 の値が正規化した結果と一致しなければ、compose ファイルか引数の誤りとして終了コード 2 で終える。
 - 決まった名前が空文字列なら、同じく終了コード 2 で終える。
+- `COMPOSE_PROJECT_NAME` を `.env` から `--interpolate` のときだけ読むのは、0016 の「`.env` と `--env-file` は `--interpolate` を付けたときだけ読む」を保つためである。`.env` にだけ `COMPOSE_PROJECT_NAME` を書いたプロジェクトで `--interpolate` を付けないと、プロジェクト名がディレクトリ名になり docker compose と食い違う。この場合も、ローカルにないエラー（「取得」）がプロジェクト名の出どころを示すので、利用者は原因を探せる。
 - プロジェクト名はイメージ名を補うサービスが 1 つでもあるときだけ決める。`build` を使わない compose ファイルのビルドが、シェルに残った `COMPOSE_PROJECT_NAME` の誤りで失敗しないようにするためである。
 - 正規化は compose-go の `loader.NormalizeProjectName` を呼ぶ。compose-go は 0016 で依存に入っており、docker compose と規則を一致させ続けられるためである。
 - トップレベルの `name` は未対応のキーの警告から外す。
@@ -121,7 +122,9 @@ compose-go v2.17.0 と同じ優先順位で決める。
 - イメージ名を補ったサービスは、`--pull missing` でもローカルの Docker だけを探し、なければエラーにする（`--pull never` と同じ動作）。
   - docker compose が `image` のないサービスをレジストリから取得しないためである（`mustPull`）。
   - 補った名前は Docker Hub の `docker.io/library/<名前>` と解釈され、利用者が用意したものとは無関係のイメージを取得しうるためである。
-- `--pull always` のときの扱いは判断待ちの Q2 で決める。
+- `--pull always` を指定した場合は、イメージ名を補ったサービスが 1 つでもあれば、イメージを取得する前にエラーにして終了コード 2 で終える（2027-01-01 のユーザーの判断）。エラーは、そのサービス名と、補った名前のイメージはローカルの Docker にしかないので `--pull always` では取得できないことを示し、`--pull missing` か `never` を使うよう案内する。
+  - `--pull always` の「docker CLI を起動しない」動作を例外なく保つためである。
+  - `build` だけのサービスを持つ compose ファイルは、`--pull always` では使えない。
 - `image` と `build` の両方を書いたサービスは今と同じく `--pull` に従う。docker compose もローカルになければ取得を試みるためである。
 - ローカルの Docker にない場合のエラーは、補ったイメージ名と、プロジェクト名をどこから決めたか（`-p`、`COMPOSE_PROJECT_NAME`、`name`、ディレクトリ名のどれか）を含め、`docker compose build <サービス名>` でビルドするよう案内する。プロジェクト名が docker compose と食い違ったときに、利用者が原因を探せるようにするためである。
 - ローカルのイメージに対象のプラットフォームがない場合は、`docker pull --platform` ではなく、compose ファイルの `platform` か環境変数 `DOCKER_DEFAULT_PLATFORM` を使って `docker compose build` し直すよう案内する。
@@ -133,13 +136,17 @@ compose-go v2.17.0 と同じ優先順位で決める。
 
 ### 警告
 
-`build` の警告の扱いは判断待ちの Q1 で決める。
-どちらを採っても、`serviceHints` の `build` の案内（「`image` にそのタグを書く」）は、この issue の動作に合わせて書き直す。
+イメージ名を補ったサービスと、`image` と `build` の両方を書いたサービスの両方で、`build` を警告しない（2027-01-01 のユーザーの判断）。
+
+- どちらも docker compose がビルドしたイメージをそのまま使うので、無視している設定がないためである。
+- `--strict` を付けても `build` を書いた compose ファイルをビルドできる。
+- `serviceHints` から `build` の案内を削除する。
+- 代わりに、補った名前の取得のログ（「取得」）で、docker compose がビルドしたイメージを使うことが分かるようにする。
 
 ### 文書
 
-- docs/compose.md：「対応しない項目」の表から `build` の行を外すか書き直し（Q1 による）、`build` だけを書いたサービスの扱い、プロジェクト名の決め方、`-p`、ローカルの Docker だけを探すこと、先に `docker compose build` が要ることを書く。build の書式とオプションに `-p` を加える。
-- docs/design.md：build の書式とオプション、「対応しない項目」、「イメージの取得」を同じ内容に合わせる。
+- docs/compose.md：「対応しない項目」の表から `build` の行を外し、`build` だけを書いたサービスの扱い、プロジェクト名の決め方、`-p`、ローカルの Docker だけを探すこと、先に `docker compose build` が要ることを書く。build の書式とオプションに `-p` を加える。
+- docs/design.md：build の書式とオプションと「イメージの取得」を同じ内容に合わせ、「対応しない項目」の一覧から `build` を外す。
 - `build -h` の usage に `-p` を加える。
 - CODEBASE.md の `cmd/ocicompose/` と `internal/compose/` の説明に、プロジェクト名とイメージ名の補完を加える。
 
@@ -155,9 +162,14 @@ compose-go v2.17.0 と同じ優先順位で決める。
 - `-p` と `COMPOSE_PROJECT_NAME` に正規化されていない値を渡すとエラーになる。
 - `build` を使わない compose ファイルでは不正な `COMPOSE_PROJECT_NAME` があってもエラーにならない。
 - `--interpolate` の有無で `name` の変数の展開と警告が変わる。
+- `.env` の `COMPOSE_PROJECT_NAME` が、`--interpolate` を付けたときだけ使われる。シェルの環境変数の `COMPOSE_PROJECT_NAME` は、`--interpolate` の有無によらず使われる。
+- イメージ名を補ったサービスと、`image` と `build` の両方を書いたサービスのどちらでも、`build` の警告が出ない。
 - `build` も `image` もないサービスのエラーの文言。
 
-`cmd/ocicompose/build_test.go` に、`-p` の引数の解析と usage のテストを加える。
+`cmd/ocicompose/build_test.go` に次のテストを加える。
+
+- `-p` の引数の解析と usage。
+- `--pull always` と `build` だけのサービスの組み合わせが、イメージを取得する前に終了コード 2 と案内つきのエラーで終わる。
 
 ### E2E テスト（`make e2e`）
 
@@ -166,7 +178,6 @@ compose-go v2.17.0 と同じ優先順位で決める。
 - `docker compose build` のあと `ocicompose build --load` で統合イメージを作って起動し、そのサービスが起動して準備完了になる。
 - `-p` と `COMPOSE_PROJECT_NAME` でプロジェクト名を変えた場合に、docker compose と同じイメージを使う。
 - ローカルの Docker にない場合に、`--pull missing` でもレジストリに取りに行かず、案内つきのエラーで終わる。
-- `--pull always` の場合の動作（Q2 の回答による）。
 
 E2E テストの準備に docker compose（`docker compose version`）の確認を加え、ない場合は飛ばさずに失敗にする。
 CI の `ubuntu-26.04` と `ubuntu-26.04-arm` のランナーに docker compose が入っていることは未確認なので、実装時に確かめる。
@@ -184,24 +195,6 @@ CI の `ubuntu-26.04` と `ubuntu-26.04-arm` のランナーに docker compose �
 - `make check` と `make e2e` を実行した環境（ホストの OS とアーキテクチャ、Docker と docker compose の版）を `## 解決方法` に書いている。
 - docs/compose.md、docs/design.md、CODEBASE.md、`build -h` の usage が、設計方針の「文書」のとおりに変わっている。
 - CHANGELOG.md の `## develop` の `ADD` に、次の趣旨のエントリがある：`build` だけを書いたサービスで、docker compose がビルドしたイメージ（`<プロジェクト名>-<サービス名>`）をローカルの Docker から使うようにした。プロジェクト名は docker compose と同じ規則で決め、`build` に `-p`（`--project-name`）を加えた。
-- `build` の警告を変えた場合は、CHANGELOG.md の `## develop` の `UPDATE` にもエントリがある。
-
-## 判断待ち
-
-- Q1: `build` の警告をどうするか。
-  - A（推奨）: イメージ名を補ったサービスと、`image` と `build` の両方を書いたサービスの両方で、`build` を警告しない。どちらも docker compose がビルドしたイメージをそのまま使うので、無視している設定がないためである。`--strict` でも `build` を書いた compose ファイルをビルドできる。代わりに、補った名前の取得のログで、docker compose がビルドしたイメージを使うことが分かるようにする。
-  - B: 今と同じく警告する。案内の文を「docker compose でビルドしたイメージを使う」旨に書き直す。`--strict` では `build` を書いた compose ファイルがエラーになる。
-  - 影響: 設計方針の「警告」、文書、テスト方針、完了条件の `UPDATE` のエントリ、0026 の検討対象 A の対象
-  - 回答:
-- Q2: イメージ名を補ったサービスで `--pull always` を指定したときにどうするか。
-  - A: そのサービスだけローカルの Docker から取得する。補った名前のイメージはローカルにしかないためである。ただし `--pull always` の「docker CLI を起動しない」動作が崩れる。
-  - B（推奨）: ビルドの初めに、`--pull always` では補った名前のイメージを取得できない旨のエラーにし、`--pull missing` か `never` を使うよう案内する。`--pull always` の動作を例外なく保てるためである。`build` だけのサービスを持つ compose ファイルは `--pull always` で使えなくなる。
-  - 影響: 設計方針の「取得」、E2E テスト、文書
-  - 回答:
-- Q3: `COMPOSE_PROJECT_NAME` をどこから読むか。
-  - A（推奨）: シェルの環境変数からは常に読み、`.env` と `--env-file` からは `--interpolate` を付けたときだけ読む。0016 の「`.env` は `--interpolate` のときだけ読む」を保てるためである。`.env` にだけ `COMPOSE_PROJECT_NAME` を書いたプロジェクトでは、`--interpolate` を付けないとプロジェクト名がディレクトリ名になり、docker compose と食い違う。この場合も、ローカルにないエラーでプロジェクト名の出どころを示す。
-  - B: `--interpolate` の有無によらず、`.env`（`--env-file` は `--interpolate` が要るので対象外）から `COMPOSE_PROJECT_NAME` だけを読む。docker compose と一致しやすくなるが、`--interpolate` なしで `.env` を読む例外ができる。
-  - 影響: 設計方針の「プロジェクト名の決め方」、単体テスト、文書
-  - 回答:
+- CHANGELOG.md の `## develop` の `UPDATE` に、次の趣旨のエントリがある：`build` を警告しなくなった。これまでは未対応のキーとして警告し、`--strict` ではエラーにしていた。
 
 ## 解決方法
