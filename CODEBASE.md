@@ -232,6 +232,21 @@ GoReleaser は `.goreleaser.yaml` の `before.hooks` で `make clean` と `make 
 GoReleaser は版によって `.goreleaser.yaml` の解釈が変わりうるので、パッチまで版を固定している。
 版を上げるときは、`mise.toml` と「開発ツールの導入」の表の版を変え、`goreleaser check` と `make snapshot` を実行する。
 
+### 所要時間と利用枠の消費
+
+`release.yml` のジョブも、`ci.yml` と同じくアカウントの利用枠から引かれる（「CI」の「所要時間と利用枠の消費」）。
+
+| ジョブ | 1 分の単価 | 所要時間 | 切り上げた時間 | 額 |
+|---|---|---|---|---|
+| `snapshot` | 0.006 ドル | 2 分 3 秒 | 3 分 | 0.018 ドル |
+| `release`（タグの形式の検査で失敗） | 0.006 ドル | 9 秒 | 1 分 | 0.006 ドル |
+
+所要時間は、2027-01-01 の最初の実行で測った、ジョブの開始から終了までの時間である。
+`snapshot` は `main` を、`release` は形式に合わない一時的なタグ `test-0023` を指定して開始した。
+`snapshot` のうち、`jdx/mise-action` のステップは mise のキャッシュがない状態で 11 秒、`make snapshot` は 1 分 47 秒だった。
+公開までを行う `release` のジョブの所要時間は、最初のリリースで測る。
+`release` のジョブは mise のキャッシュを使わないので、毎回ツールを導入する。
+
 ### リリースの手順
 
 1. `gh api repos/Yasushi/ocicompose/immutable-releases` で `enabled` が true であることを確かめる。false なら、リリースの前に有効にする。設定はリポジトリの Settings の「Releases」にある「Enable release immutability」で切り替わる。
