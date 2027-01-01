@@ -9,6 +9,11 @@
 - FIX
   - バグ修正
 
+## develop
+
+- FIX
+  - GitHub Releases のリリースノートに CHANGELOG.md のそのバージョンの節が入るようにした。2027.01.1 は本文が空のまま公開していた。`.goreleaser.yaml` の `changelog.disable` を true にしていたため、GoReleaser が `--release-notes` のファイルを読まなかった。リリースのワークフローは、公開したあとに本文が CHANGELOG.md の節と一致するかを確かめる
+
 ## 2027.01.1
 
 このリリースの CI で検証した Docker Engine の版は 29.4.2 である（GitHub Actions の `ubuntu-26.04` と `ubuntu-26.04-arm` の E2E テスト）。

@@ -84,6 +84,11 @@ jobs:
             echo "::error::CHANGELOG.md has no section for $TAG"
             exit 1
           fi
+          # 見出しだけで中身のない節を、空のリリースノートとして公開しない。
+          if ! grep -q '[^[:space:]]' "$RUNNER_TEMP/release-notes.md"; then
+            echo "::error::CHANGELOG.md section for $TAG is empty"
+            exit 1
+          fi
       # 公開するジョブでは、ほかの ref の実行が保存したキャッシュを使わない。
       - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
@@ -94,3 +99,21 @@ jobs:
           # 同じコミットに複数のタグがあっても、選んだタグで公開する。
           GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
         run: goreleaser release --clean --release-notes "$RUNNER_TEMP/release-notes.md"
+      # 公開したリリースの本文が、CHANGELOG.md から取り出した節と一致するかを確かめる。
+      # GoReleaser の設定によっては --release-notes が読まれず、本文が空のまま公開されるためである（2027.01.1 で起きた）。
+      # 本文は公開した後も gh release edit で直せるので、失敗したらそれで直す。
+      # 比べる前に、改行の CR と、先頭と末尾の空行を取り除く。
+      - name: Check release notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          normalize() {
+            tr -d '\r' | sed '/[^[:space:]]/,$!d' | sed -e :a -e '/^[[:space:]]*$/{$d;N;ba' -e '}'
+          }
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .body | normalize > "$RUNNER_TEMP/published-notes.md"
+          normalize < "$RUNNER_TEMP/release-notes.md" > "$RUNNER_TEMP/expected-notes.md"
+          if ! diff -u "$RUNNER_TEMP/expected-notes.md" "$RUNNER_TEMP/published-notes.md"; then
+            echo "::error::release notes of $TAG do not match CHANGELOG.md"
+            exit 1
+          fi

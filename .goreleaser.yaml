@@ -49,8 +49,9 @@ checksum:
 
 # リリースノートには、release.yml が CHANGELOG.md から取り出したそのバージョンの節を --release-notes で渡す。
 # コミットの一覧ではなく、CHANGELOG.md の分類（UPDATE、ADD、CHANGE、FIX）で変更点を示すためである。
-changelog:
-  disable: true
+# changelog.disable は true にしない。GoReleaser は --release-notes のファイルを changelog の処理の中で読むので、
+# disable にするとその処理ごと飛ばし、リリースノートが空になる（2027.01.1 で起きた）。
+# --release-notes を渡せば、GoReleaser はコミットの一覧を作らずにそのファイルの中身をリリースノートにする。
 
 release:
   # immutable releases を前提にする。GoReleaser は draft で作ってすべてのアセットを上げてから公開するので、draft は false のままでよい。
