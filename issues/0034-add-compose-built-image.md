@@ -269,7 +269,11 @@ CI の `ubuntu-26.04` と `ubuntu-26.04-arm` のランナーに docker compose �
 - `golangci-lint run` は、この環境の 2.14.0 で main と同じ `internal/supervisor/supervisor_linux.go` の nolintlint 1 件だけが出た（版の違い）。`GOOS=darwin` では 0 件だった。arbitre はこの環境にない。
 - `make build` の `bin/ocicompose` で、ディレクトリ `My_App.Dir` の compose ファイルを `docker compose build` したあとにビルドし、`my_appdir-web` をローカルの Docker から読めた。`-p`、不正な `COMPOSE_PROJECT_NAME`、`--pull always`、`--platform linux/arm64`、docker CLI がない場合のエラーも手で確かめた。
 - E2E テストは、runner イメージを作れないので `make e2e` のとおりには実行できなかった。この環境では `examples/runner-debian` の `apt-get` が deb.debian.org に接続できないためである。mysql と redis のクライアントを入れない runner イメージ（一時的に書き換えた Dockerfile、コミットしていない）で E2E テスト全体を実行し、`TestComposeBuild` と `TestPull` を含めて、`mysql: not found` で失敗した `TestMySQLRedis` の 2 つと `TestBakeBinds` の 1 つのサブテストを除いて通った。
-- CI の `make check` と `make e2e` は未確認である。CI のランナーに docker compose があることも未確認である。
+
+2027-01-01 に、`4ebf94b`（解決方法を追記したコミット）で次のとおり確かめた。
+
+- CI（Actions の run 53120411802）で、`check` のジョブ（`ubuntu-26.04` と `macos-26` の `make check` と `make build`）と、`e2e` のジョブ（`ubuntu-26.04` と `ubuntu-26.04-arm` の `make e2e`）がすべて成功した。`e2e` のジョブの `docker version` は、どちらも Docker Engine 29.4.2 だった。`setup` の `docker compose version` が通ったので、どちらのランナーにも docker compose がある。
+- ユーザーが macOS 27.3.1（arm64）の Docker Desktop 4.103.0（Docker Engine 29.10.2、containerd image store）で `make e2e` を実行し、成功した。
 
 ### PR とマージコミット
 
