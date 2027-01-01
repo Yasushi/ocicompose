@@ -11,9 +11,10 @@ ocicompose は compose.yml に書いた複数の OCI イメージを 1 つのイ
 
 ## 現状
 
-最初のリリース前であり、配布物はまだない。
-CLI のオプションと統合イメージの構造はリリースまでに変わりうる。
-実装済みの変更は [CHANGELOG.md](CHANGELOG.md) の `## develop` にある。
+2027.01.1 から GitHub Releases で配布している。
+各リリースの変更点は [CHANGELOG.md](CHANGELOG.md) にあり、後方互換のない変更は CHANGE に分類する。
+バージョン番号は `yyyy.mm.patch`（リリースした日本時間の年月と、その月の連番）であり、semver ではない。
+番号からは後方互換の有無を読めないので、CHANGELOG.md で確かめる。
 
 ## 動作環境
 
@@ -32,12 +33,27 @@ macOS では Linux コンテナを動かす環境（Docker Desktop か colima）
 手元の Docker を調べるときと `--load` で統合イメージを読み込むときに docker CLI を使う。
 docker CLI がない環境でも、イメージをすべてレジストリから取得して `-o` で tar に書き出すビルドはできる。
 
-正式対応する Docker の版はリリースのときに記載する。
+正式対応する Docker Engine の版は 29.4.2 である。
+2027.01.1 の CI で E2E テストを実行した GitHub Actions の Ubuntu のランナー（amd64 と arm64）の版であり、それより古い版と新しい版は非保証とする。
 
 ## インストール
 
-ソースからビルドする。
-開発ツールの導入に [mise](https://mise.jdx.dev/) を使う。
+[mise](https://mise.jdx.dev/) の github バックエンドで GitHub Releases の成果物をインストールする。
+
+```sh
+mise use github:Yasushi/ocicompose
+```
+
+`mise use` はカレントディレクトリの mise.toml に追記する。
+どのディレクトリでも使うときは `mise use -g` にする。
+版を固定するときは `github:Yasushi/ocicompose@2027.01.1` のように指定する。
+成果物は macOS と Linux の amd64 と arm64 向けである。
+
+リリースは immutable releases で公開しており、`gh release verify <バージョン> -R Yasushi/ocicompose` でリリースを確かめられる。
+
+### ソースからのビルド
+
+開発ツールの導入に mise を使う。
 
 ```sh
 git clone https://github.com/Yasushi/ocicompose.git
@@ -128,7 +144,7 @@ mysql と redis の準備が完了すると `it.sh` が動き、`IT OK` を出�
 - [CONTRIBUTING.md](CONTRIBUTING.md)：不具合の報告と機能の要望の出し方
 - [SECURITY.md](SECURITY.md)：安全性を保証しない範囲と脆弱性の報告方法
 - [CHANGELOG.md](CHANGELOG.md)：変更履歴
-- [docs/design.md](docs/design.md)：設計書。未実装のもの（GitHub Releases での配布など）を含むので、実装済みかどうかは CHANGELOG.md で確かめる
+- [docs/design.md](docs/design.md)：設計書。未実装のもの（packslip での配布など）を含むので、実装済みかどうかは CHANGELOG.md で確かめる
 
 ## ライセンス
 

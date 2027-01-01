@@ -41,4 +41,3 @@ https://github.com/Yasushi/ocicompose/security/advisories/new
 ## 対象の版
 
 最新のリリースだけを対象にし、古いリリースには修正を適用しない。
-最初のリリースまでは `main` を対象にする。
