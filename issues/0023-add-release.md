@@ -6,7 +6,7 @@
 - Model: Opus 5.5
 - Branch: feature/add-release
 - Polished: 2027-01-01
-- Refreshed: 2026-12-31
+- Refreshed: 2027-01-01
 
 ## 前提となる issue
 
@@ -43,7 +43,7 @@ docs/design.md の「配布」に従い、GitHub Releases に成果物を公開�
 - CHANGELOG.md はリリース前の変更を `## develop` の下に書く。
 - リポジトリは private である。private リポジトリの GitHub Releases の成果物は、アクセス権のあるトークンがないと取得できない。
 - `.gitignore` に `dist/` はない。
-- リポジトリの immutable releases は無効である（2027-01-01 に `gh api repos/Yasushi/ocicompose/immutable-releases` が `{"enabled":false,"enforced_by_owner":false}` を返した）。private のリポジトリでも設定できる。
+- リポジトリの immutable releases は有効である。ユーザーが 2027-01-01 に有効にし、同じ日に `gh api repos/Yasushi/ocicompose/immutable-releases` が `{"enabled":true,"enforced_by_owner":false}` を返すことを確かめた。private のリポジトリでも設定できる。
 
 ## 設計方針
 
@@ -70,7 +70,7 @@ GoReleaser はタグを `github.com/Masterminds/semver/v3` の `NewVersion`（�
 ユーザーの指定（2027-01-01）により、GitHub の immutable releases を有効にしたリポジトリでリリースすることを前提にする。
 
 - 公開したリリースのアセットとタグは変えられず、消せない。公開の時点で、GitHub がタグ、コミット、アセットを記録した release attestation を作る。リリースは `gh release verify <タグ>` で、手元のファイルがアセットと一致するかは `gh release verify-asset <タグ> <ファイル>` で確かめられる。
-- 有効にすると、それ以後に公開するリリースにだけ効く。そのため、最初のリリースの前に有効にする（リリースの手順の 1）。有効にする操作はユーザーが行う。リポジトリの Settings の「Releases」にある「Enable release immutability」で有効にできる。
+- 有効にすると、それ以後に公開するリリースにだけ効く。このリポジトリはリリースの前に有効にしてある（「現状」）。設定はリポジトリの Settings の「Releases」にある「Enable release immutability」で切り替わるので、リリースのたびに有効なままかを確かめる（リリースの手順の 1）。
 - 公開の後にアセットを足せないので、すべてのアセットを draft のリリースに上げてから公開する。GoReleaser v2.20.7 は、設定を足さなくてもこの順で動く。2027-01-01 に `internal/client/github.go` の `CreateRelease` と `PublishRelease`、`internal/pipe/release/release.go` の `doPublish` を読み、次を確かめた。
   - `CreateRelease` は `release.draft` の値によらず、リリースを常に draft で作る（コメント「Always start with a draft release while uploading artifacts.」）。
   - `doPublish` はすべてのアーティファクトを上げ終えてから `PublishRelease` を呼ぶ。`PublishRelease` は `release.draft` が false なら draft を外す。
@@ -189,7 +189,6 @@ GitHub Actions の上では次を確かめる。
 - packslip による署名。0024 で扱う。
 - `go install` への対応。docs/design.md の「リリース成果物」のとおり対応しない。
 - プレリリースのバージョン（`-rc.1` など）。バージョン番号の形式に含めない。
-- リポジトリの immutable releases を有効にする操作。ユーザーが最初のリリースの前に行う。
 - artifact attestations（`actions/attest` による build provenance）。GitHub Free、Pro、Team では public のリポジトリでしか使えず、このリポジトリは private である。packslip と同じく OIDC の身元による sigstore の署名なので、リポジトリを公開するときに 0024 と合わせて判断する。
 
 ## reopened にした理由
