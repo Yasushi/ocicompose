@@ -3,7 +3,7 @@
 # Dependabot の PR でも CI は自動で動かない。確かめるには PR ごとに CI を手動で開始するので、
 # 開始の回数を抑えるために、エコシステムごとに更新を 1 つの PR にまとめる。
 # 公開された直後の版を取り込まないように、どちらも cooldown で 7 日待つ。乗っ取られた版や壊れた版は、多くが数日で取り下げられるためである。
-# mise.toml の版（go、golangci-lint、arbitre、shellcheck）は対象にしない。golangci-lint の版は CODEBASE.md の手順で上げる。
+# mise.toml の版（go、golangci-lint、arbitre、shellcheck）と、go.mod の compose-go は対象にしない。golangci-lint の版は CODEBASE.md の手順で上げる。
 version: 2
 updates:
   # go.mod の依存ライブラリ。
@@ -17,6 +17,10 @@ updates:
       gomod:
         patterns:
           - "*"
+    # compose-go の版は、最新の docker compose が使う版に揃える（issues/closed/0016-add-interpolate.md の「compose-go の版」）。
+    # compose-go の最新版とは揃えないので、Dependabot の更新の対象から外す。版は CODEBASE.md の「Dependabot」の手順で上げる。
+    ignore:
+      - dependency-name: github.com/compose-spec/compose-go/v2
   # .github/workflows/ のアクションのコミットハッシュと版のコメント。
   - package-ecosystem: github-actions
     directory: /
