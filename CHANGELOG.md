@@ -9,7 +9,9 @@
 - FIX
   - バグ修正
 
-## develop
+## 2027.01.1
+
+このリリースの CI で検証した Docker Engine の版は 29.4.2 である（GitHub Actions の `ubuntu-26.04` と `ubuntu-26.04-arm` の E2E テスト）。
 
 - UPDATE
   - サービスの `volumes` の警告を、名前付きボリュームなどの bind 以外のもの、`--bake-binds` なしの bind、焼き込みで無視する `:ro` と `read_only` に分けた。これまでは `volumes` を 1 つの未対応のキーとして警告していた
@@ -45,7 +47,7 @@
   - 利用者向けの文書 docs/background.md（背景と起動方式の比較）、docs/compose.md（compose の対応範囲とビルドのオプション）、docs/runner.md（runner イメージの作り方）、docs/run.md（統合イメージの起動と初期状態の焼き込み）を追加した
   - 手動で開始する GitHub Actions の CI を追加した。`ubuntu-26.04` と `macos-26` で `make check` と `make build` を、`ubuntu-26.04` と `ubuntu-26.04-arm` で `make e2e` を実行する。push、プルリクエスト、merge では自動で動かさない。あわせて、`go.mod` の依存と GitHub Actions のアクションの更新を週 1 回追う Dependabot の設定を追加し、`make lint` でワークフローと dependabot.yml を arbitre で検査するようにした
   - `build` だけを書いたサービスで、docker compose がビルドしたイメージ（`<プロジェクト名>-<サービス名>`）をローカルの Docker から使うようにした。これまでは `image is required` のエラーにしていた。プロジェクト名は docker compose と同じ規則で、`-p`、環境変数 `COMPOSE_PROJECT_NAME`、トップレベルの `name`、compose ファイルのディレクトリの名前の順に決める。`build` に `-p`（`--project-name`）を加えた。`COMPOSE_PROJECT_NAME` はシェルの環境変数から常に読み、`.env` と `--env-file` からは `--interpolate` のときだけ読む。このイメージは `--pull missing` でもレジストリから取得せず、`--pull always` では取得する前に終了コード 2 で終わる
-  - GitHub Releases への配布を用意した。GoReleaser の設定（`.goreleaser.yaml`）と、手動で開始するリリースのワークフロー（`.github/workflows/release.yml`）を加えた。ワークフローは、ブランチで開始すると公開せずに成果物を作って検査し（`make snapshot` と同じ）、タグで開始するとタグの形式、`main` からの到達、CHANGELOG.md の節を検査してから公開する。バージョン番号は `yyyy.mm.patch`（例：`2027.01.1`）とし、タグには `v` を付けない。リリースは immutable releases を有効にしたリポジトリで行い、公開したリリースは `gh release verify` で確かめられる。リリースそのものはまだ行っていない
+  - GitHub Releases で配布するようにした。mise の github バックエンド（`mise use github:Yasushi/ocicompose`）でインストールできる。GoReleaser の設定（`.goreleaser.yaml`）と、手動で開始するリリースのワークフロー（`.github/workflows/release.yml`）を加えた。ワークフローは、ブランチで開始すると公開せずに成果物を作って検査し（`make snapshot` と同じ）、タグで開始するとタグの形式、`main` からの到達、CHANGELOG.md の節を検査してから公開する。バージョン番号は `yyyy.mm.patch`（例：`2027.01.1`）とし、タグには `v` を付けない。リリースは immutable releases を有効にしたリポジトリで行い、公開したリリースは `gh release verify` で確かめられる
 - FIX
   - コンテナの `/etc/resolv.conf` を「存在しない」以外の理由で読めないとき、init がその理由をログに出すようにした。サービスはこれまでどおりイメージの `resolv.conf` を使う。サービスの出力を読めなくなったときも、init がその理由をログに出す
   - init の代替モードで、`/dev/null` などの名前に文字デバイス以外のもの（通常のファイル、シンボリックリンク、空のディレクトリ）があれば、消してからデバイスを作るようにした。これまでは作れなかったことをログに出すだけで、通常のファイルなどが残っていた。コンテナの `/dev` がまだ mount されたままの場合は消さない
