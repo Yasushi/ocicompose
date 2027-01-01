@@ -278,3 +278,4 @@ CI の `ubuntu-26.04` と `ubuntu-26.04-arm` のランナーに docker compose �
 ### PR とマージコミット
 
 - PR: https://github.com/Yasushi/ocicompose/pull/69
+- マージコミット: `0ca9065` (`0034 build だけを書いたサービスで docker compose がビルドしたイメージを使う (#69)`)
