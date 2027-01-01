@@ -386,9 +386,6 @@ var dotenvEscape = regexp.MustCompile(`(\\(?:[abcfnrtv$"\\]|0\d{0,3}))`)
 //     env_file では起動時に値を取り（EnvVar.Value を参照）、.env と --env-file では loadProjectEnv が compose-go と同じく値を探す。
 //   - 空白を含む変数名をエラーにする。compose-go は空白のうち ' ' を含む名前だけを拒み、タブなどを含む名前を受け付ける。
 //     空の変数名は、compose-go v2.17.0 もエラーにする（key cannot be empty）。
-//   - export だけの行（export の後ろに空白だけが続く行を含む）を変数名 export の値なしの変数とする。
-//     compose-go v2.17.0 は export と、後ろの改行を含む空白を取り除き、変数名を空として key cannot be empty のエラーにする。
-//     ocicompose はこの行をエラーにせず、export を変数名として読む。
 //   - 誤りの行の番号を、定義が始まる行にする。compose-go は、閉じていない引用符を、閉じ引用符を探して読み進めたファイルの末尾の行として報告する。
 type dotenvParser struct {
 	src string
@@ -453,11 +450,13 @@ func (p *dotenvParser) statement() (envEntry, *envSyntaxError) {
 	start := p.pos
 	line := p.lineAt(start)
 	rest := p.src[p.pos:]
-	// 行頭の export は取り除く。compose-go の exportRegex（^export\s+）と同じく、後ろに空白が続く場合だけである。
-	// ただし、空白の後ろが行末なら取り除かず、export を変数名として読む（compose-go との違いは dotenvParser のコメントを参照）。
-	if after, ok := strings.CutPrefix(rest, "export"); ok && after != "" && strings.ContainsRune("\t\f\r ", rune(after[0])) {
-		if trimmed := strings.TrimLeftFunc(after, isEnvSpace); trimmed != "" && trimmed[0] != '\n' {
-			rest = trimmed
+	// 行頭の export は取り除く。compose-go の exportRegex（^export\s+）と同じく、後ろに空白か改行が続く場合だけである。
+	// 取り除いたあとに変数名がない行（export だけの行と、export の後ろに空白だけが続く行）は、compose-go と同じくエラーにする。
+	// ファイルが export で終わる場合は exportRegex に当たらないので、変数名 export の値なしの変数になる。
+	if after, ok := strings.CutPrefix(rest, "export"); ok && after != "" && strings.ContainsRune("\t\n\f\r ", rune(after[0])) {
+		rest = strings.TrimLeftFunc(after, isEnvSpace)
+		if rest == "" || rest[0] == '\n' {
+			return envEntry{}, &envSyntaxError{line: line, reason: `variable name must not be empty after "export"`}
 		}
 	}
 

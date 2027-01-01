@@ -250,13 +250,20 @@ func TestParseDotenvForms(t *testing.T) {
 		},
 		{
 			// export の後ろに空白が続かなければ、変数名の一部である。
-			// export だけの行と、export の後ろに空白だけが続く行は、値なしの変数 export である。
+			// export だけの行はエラーにする（TestParseDotenvErrors を参照）。
 			name: "export の扱い",
-			src:  "export\tA=1\nexportB=2\nexport.C=3\nexport\nexport  \nexport=v\n",
+			src:  "export\tA=1\nexportB=2\nexport.C=3\nexport=v\n",
 			want: []envEntry{
 				ent("A", "1", true, 1), ent("exportB", "2", true, 2), ent("export.C", "3", true, 3),
-				inh("export", 4), inh("export", 5), ent("export", "v", true, 6),
+				ent("export", "v", true, 4),
 			},
+		},
+		{
+			// 改行で終わらない最後の行が export だけなら、compose-go と同じく値なしの変数 export である。
+			// 行頭の export を取り除くのは、後ろに空白か改行が続く場合だけだからである。
+			name: "ファイルの末尾の export",
+			src:  "A=1\nexport",
+			want: []envEntry{ent("A", "1", true, 1), inh("export", 2)},
 		},
 		{
 			// 変数名には、文字、数字、_、.、-、[、] を使える。compose-go は ASCII 以外の文字も受け付ける。
@@ -343,6 +350,22 @@ func TestParseDotenvErrors(t *testing.T) {
 			name: "空の変数名",
 			src:  "=v\n",
 			want: "line 1: variable name must not be empty",
+		},
+		{
+			// compose-go v2.17.0 はこの 3 つを key cannot be empty か zero length string のエラーにする。
+			name: "export だけの行",
+			src:  "A=1\nexport\nB=2\n",
+			want: `line 2: variable name must not be empty after "export"`,
+		},
+		{
+			name: "export の後ろに空白だけが続く行",
+			src:  "export \t\nB=2\n",
+			want: `line 1: variable name must not be empty after "export"`,
+		},
+		{
+			name: "ファイルの末尾の export と空白",
+			src:  "A=1\nexport  ",
+			want: `line 2: variable name must not be empty after "export"`,
 		},
 		{
 			name: ": の前が空",
