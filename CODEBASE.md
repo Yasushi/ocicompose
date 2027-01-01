@@ -192,15 +192,17 @@ amd64 と arm64 の Ubuntu は、同じ版に揃える。
 | ブランチ | `snapshot` | `make snapshot`。公開しない | `contents: read` |
 | タグ | `release` | 次の検査のあと、`goreleaser release --clean --release-notes <節のファイル>` で公開する | `contents: write` |
 
-`release` のジョブは、GoReleaser を動かす前に次を検査し、1 つでも満たさなければ失敗する。
+`release` のジョブは GoReleaser を動かす前に次を検査し、1 つでも満たさなければ失敗する。
 
 - タグの名前がバージョン番号の形式に合う。
 - タグのコミットが `origin/main` から辿れる。ブランチの途中のコミットを公開しないためである。
 - CHANGELOG.md に `## <タグの名前>` の見出しがある。その見出しから次の `## ` の見出しの手前までを、リリースノートにする。
 
+そのほかの設定は次のとおりである。
+
 - 同じコミットに複数のタグがあっても選んだタグで公開するように、`GORELEASER_CURRENT_TAG` に選んだタグの名前を渡す。
 - 公開には `GITHUB_TOKEN` を使う。
-- `actions/checkout` には `fetch-depth: 0` と `persist-credentials: false` を指定する。履歴は、`origin/main` からの到達の検査と、GoReleaser が前のタグを探すのに要る。
+- `actions/checkout` には `fetch-depth: 0` と `persist-credentials: false` を指定する。履歴は `origin/main` からの到達の検査と、GoReleaser が前のタグを探すのに要る。
 - `release` のジョブでは `jdx/mise-action` のキャッシュを使わない。ほかの ref の実行が保存したキャッシュのツールで公開しないためである。
 - ランナーは `ubuntu-26.04`、`timeout-minutes` は 15 である。アクションは `ci.yml` と同じくコミットハッシュで固定している。
 
@@ -211,12 +213,12 @@ gh workflow run release.yml --ref <ブランチかタグ>
 ```
 
 `workflow_dispatch` のワークフローは、`main` にあるものだけが Actions の画面に出る。
-`release.yml` や `.goreleaser.yaml` を変えたときは、公開する前に、そのブランチを `--ref` で指定して `snapshot` のジョブで確かめる。
+`release.yml` や `.goreleaser.yaml` を変えたときは、公開する前にそのブランチを `--ref` で指定して `snapshot` のジョブで確かめる。
 ブランチでのスナップショットを `ci.yml` のジョブにしていないのは、CI を開始するたびに利用枠を消費するためである。
 
 ### 手元での確認
 
-`make snapshot` は、公開せずに `dist/` に成果物を作り、`tools/checkdist` で次を検査する。
+`make snapshot` は公開せずに `dist/` に成果物を作り、`tools/checkdist` で次を検査する。
 
 - `dist/` に 4 種類のアーカイブと `checksums.txt` があり、`checksums.txt` のチェックサムが一致する。
 - 各アーカイブのホスト用 CLI に、Go のビルド情報の見出しが 3 つある。ホスト用 CLI の分と、埋め込んだ 2 つのイメージ内用バイナリの分である。埋め込みに失敗したホスト用 CLI も `embedded.ErrNotEmbedded` を返すだけでビルドは通るので、この数で確かめる。
@@ -225,9 +227,9 @@ gh workflow run release.yml --ref <ブランチかタグ>
 
 GoReleaser は `.goreleaser.yaml` の `before.hooks` で `make clean` と `make init VERSION=<版>` を実行する。
 手元に残った古いイメージ内用バイナリを埋め込まないためと、ホスト用 CLI とイメージ内用バイナリのバージョン文字列を揃えるためである。
-`make snapshot` の所要時間は、クラウドのコンテナ（Ubuntu 24.04、x86_64）で、モジュールのキャッシュがない状態から 50 秒ほどである。
+`make snapshot` の所要時間は、Go のビルドキャッシュがない状態のクラウドのコンテナ（Ubuntu 24.04、x86_64）で 50 秒ほどである。
 
-GoReleaser は、版によって `.goreleaser.yaml` の解釈が変わりうるので、パッチまで版を固定している。
+GoReleaser は版によって `.goreleaser.yaml` の解釈が変わりうるので、パッチまで版を固定している。
 版を上げるときは、`mise.toml` と「開発ツールの導入」の表の版を変え、`goreleaser check` と `make snapshot` を実行する。
 
 ### リリースの手順
