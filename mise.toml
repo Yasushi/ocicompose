@@ -8,3 +8,5 @@ golangci-lint = "2.16.0"
 arbitre = "3.2.0"
 # arbitre が run のステップのシェルスクリプトを検査するのに使う。PATH になければ arbitre は検査を飛ばすので、どの環境でも同じ検査になるように固定する。
 shellcheck = "0.12.0"
+# リリースの成果物のビルドと公開に使う。.goreleaser.yaml の解釈が版ごとに変わりうるので、パッチまで固定する。
+goreleaser = "2.20.7"

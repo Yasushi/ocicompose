@@ -1,0 +1,96 @@
+# 手動で開始するリリース。
+#
+# タグの push では自動で動かさない。開始は、GitHub の Actions の画面で ref を選ぶか、
+# `gh workflow run release.yml --ref <ブランチかタグ>` で行う。
+# 入力（inputs）は設けず、選んだ ref の種類で動作を分ける。
+#
+# - ブランチ: snapshot のジョブが、公開せずに成果物を作って検査する（make snapshot）。
+# - タグ: release のジョブが、タグの形式、main からの到達、CHANGELOG.md の節を検査してから GitHub Releases に公開する。
+#
+# バージョン番号の形式は docs/design.md の「リリース成果物」に、リリースの手順と所要時間は CODEBASE.md の「リリース」に書いている。
+name: Release
+
+on:
+  workflow_dispatch:
+
+# ワークフローの既定の権限は、リポジトリの読み取りだけにする。公開する権限は release のジョブにだけ与える。
+permissions:
+  contents: read
+
+jobs:
+  # ブランチで開始したとき、公開せずにワークフローと .goreleaser.yaml を GitHub のランナーで確かめる。
+  snapshot:
+    if: github.ref_type == 'branch'
+    runs-on: ubuntu-26.04
+    # 止まらなくなったジョブが既定の 6 時間まで利用枠を消費するのを防ぐ。
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      # アクションは ci.yml と同じくコミットハッシュで固定する。ハッシュと版のコメントは Dependabot が更新する。
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # GoReleaser が前のタグを探すのに履歴が要る。
+          fetch-depth: 0
+          # 後のステップがトークンを使えないように、git の設定にトークンを残さない。
+          persist-credentials: false
+      # mise.toml の版の go と goreleaser を導入する。CI 専用に版を書かない。
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+      - run: make snapshot
+
+  # タグで開始したとき、検査を通ったら GitHub Releases に公開する。
+  release:
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      # リリースの作成とアセットの追加に要る。
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # origin/main からの到達の検査と、GoReleaser が前のタグを探すのに履歴が要る。
+          fetch-depth: 0
+          persist-credentials: false
+      # タグの名前が yyyy.mm.patch の形式（mm は 2 桁、patch は 1 から、v を付けない）に合うかを確かめる。
+      - name: Check tag format
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if ! [[ "$TAG" =~ ^[0-9]{4}\.(0[1-9]|1[0-2])\.[1-9][0-9]*$ ]]; then
+            echo "::error::tag $TAG does not match yyyy.mm.patch"
+            exit 1
+          fi
+      # ブランチの途中のコミットを公開しないように、タグのコミットが origin/main から辿れるかを確かめる。
+      - name: Check tag is on main
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::tag $TAG points to $(git rev-parse HEAD), which is not reachable from origin/main"
+            exit 1
+          fi
+      # CHANGELOG.md の `## <タグの名前>` の見出しから次の `## ` の見出しの手前までを、リリースノートとして書き出す。
+      - name: Extract release notes from CHANGELOG.md
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if ! awk -v heading="## $TAG" '
+            $0 == heading { found = 1; next }
+            found && /^## / { exit }
+            found { print }
+            END { if (!found) exit 1 }
+          ' CHANGELOG.md > "$RUNNER_TEMP/release-notes.md"; then
+            echo "::error::CHANGELOG.md has no section for $TAG"
+            exit 1
+          fi
+      # 公開するジョブでは、ほかの ref の実行が保存したキャッシュを使わない。
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+        with:
+          cache: false
+      - name: Publish with GoReleaser
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # 同じコミットに複数のタグがあっても、選んだタグで公開する。
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
+        run: goreleaser release --clean --release-notes "$RUNNER_TEMP/release-notes.md"

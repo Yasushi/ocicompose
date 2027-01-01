@@ -1,6 +1,9 @@
 # ビルドの成果物
 /bin/
 
+# GoReleaser の成果物。作業ツリーが汚れていると GoReleaser のリリースが失敗するので、コミットの対象から外す
+/dist/
+
 # 埋め込み用にビルドしたイメージ内用バイナリ（.gitkeep だけをコミットする）
 /internal/embedded/bin/*
 !/internal/embedded/bin/.gitkeep

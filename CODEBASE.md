@@ -15,6 +15,7 @@
 | `golangci-lint` | `2.16.0` | Go のコードの静的解析と整形 |
 | `arbitre` | `3.2.0` | GitHub Actions のワークフローと dependabot.yml の静的解析 |
 | `shellcheck` | `0.12.0` | arbitre が `run` のステップのシェルスクリプトを検査するのに使う |
+| `goreleaser` | `2.20.7` | リリースの成果物のビルドと GitHub Releases への公開 |
 
 初回は次のコマンドで導入する。
 
@@ -54,7 +55,8 @@ mise を有効にしたシェル（`mise activate`）で実行するか、`mise 
 | `make check` | `vet`、`lint`、`test` を順に実行する |
 | `make all` | `check` と `build` を実行する（既定のターゲット） |
 | `make e2e` | `build` のあと、手元の Docker で E2E テスト（`go test -tags e2e ./e2e/...`）を実行する |
-| `make clean` | `bin/` と、埋め込み用にビルドしたイメージ内用バイナリを消す |
+| `make snapshot` | 公開せずにリリースの成果物を `dist/` に作り（`goreleaser release --snapshot --clean`）、`tools/checkdist` で検査する |
+| `make clean` | `bin/`、`dist/` と、埋め込み用にビルドしたイメージ内用バイナリを消す |
 
 `go build` には、`make` 経由で常に次のオプションを付ける。
 
@@ -139,7 +141,7 @@ CI の結果は必須のステータスチェックにしていない。
 - `docker version` の出力は、検証した Docker Engine の版をリリースごとに記載するために残している。
 - `e2e` の `timeout-minutes` は、`make e2e` の `go test -timeout 30m` より長くしている。Go のテストが先にタイムアウトし、どのテストで止まったかを出力できるようにするためである。
 - macOS では E2E テストを実行しない。理由は docs/design.md の「テストと CI」のとおりである。
-- go、golangci-lint、arbitre、shellcheck は `jdx/mise-action` が [mise.toml](mise.toml) の版で導入する。CI 専用には版を書かない。
+- go、golangci-lint、arbitre、shellcheck、goreleaser は `jdx/mise-action` が [mise.toml](mise.toml) の版で導入する。CI 専用には版を書かない。
 - `make check` が `make lint` を通して arbitre を実行するので、`check` のジョブはワークフローと dependabot.yml の検査も行う。
 - ワークフローの `permissions` は `contents: read` だけにし、`actions/checkout` には `persist-credentials: false` を指定している。
 - Go のビルドキャッシュとモジュールのキャッシュは使っていない。`jdx/mise-action` が導入したツールは、そのアクションの既定の設定で GitHub Actions のキャッシュに残し、次の実行で再利用する。
@@ -168,11 +170,84 @@ private リポジトリでは、標準のランナーの利用がアカウント
 ランナーは `-latest` ではなく OS の版で指定している。
 arm64 の Ubuntu には `-latest` のラベルがなく、`-latest` を使うと amd64 と arm64 で OS と Docker Engine の版がずれるためである。
 2026-12-30 の時点で、`ubuntu-26.04` と `ubuntu-26.04-arm` の Docker Engine はどちらも 29.4.2 である。
-ランナーの版を上げるときは、`ci.yml` の matrix と、上の 2 つの表と、docs/design.md の「テストと CI」を同じ変更で変える。
+ランナーの版を上げるときは、`ci.yml` の matrix と、上の 2 つの表と、docs/design.md の「テストと CI」と、`release.yml` の `runs-on` を同じ変更で変える。
 amd64 と arm64 の Ubuntu は、同じ版に揃える。
 
 `actions/checkout` と `jdx/mise-action` は、タグの付け替えで中身が変わらないように、コミットハッシュで固定し、版をコメントで添えている。
 ハッシュとコメントは Dependabot が更新する。
+
+## リリース
+
+リリースの成果物は GoReleaser で作り、GitHub Releases に公開する。
+設定は [.goreleaser.yaml](.goreleaser.yaml) に、公開のワークフローは [.github/workflows/release.yml](.github/workflows/release.yml) に置く。
+バージョン番号の形式（`yyyy.mm.patch`、`v` を付けないタグ）と、immutable releases を前提にすることは、docs/design.md の「リリース成果物」に書いている。
+
+### release.yml
+
+`on` には `workflow_dispatch` だけを書いており、タグの push では動かない。
+入力（`inputs`）はなく、開始するときに選んだ ref の種類で動作を分ける。
+
+| 選んだ ref | ジョブ | 動作 | `permissions` |
+|---|---|---|---|
+| ブランチ | `snapshot` | `make snapshot`。公開しない | `contents: read` |
+| タグ | `release` | 次の検査のあと、`goreleaser release --clean --release-notes <節のファイル>` で公開する | `contents: write` |
+
+`release` のジョブは、GoReleaser を動かす前に次を検査し、1 つでも満たさなければ失敗する。
+
+- タグの名前がバージョン番号の形式に合う。
+- タグのコミットが `origin/main` から辿れる。ブランチの途中のコミットを公開しないためである。
+- CHANGELOG.md に `## <タグの名前>` の見出しがある。その見出しから次の `## ` の見出しの手前までを、リリースノートにする。
+
+- 同じコミットに複数のタグがあっても選んだタグで公開するように、`GORELEASER_CURRENT_TAG` に選んだタグの名前を渡す。
+- 公開には `GITHUB_TOKEN` を使う。
+- `actions/checkout` には `fetch-depth: 0` と `persist-credentials: false` を指定する。履歴は、`origin/main` からの到達の検査と、GoReleaser が前のタグを探すのに要る。
+- `release` のジョブでは `jdx/mise-action` のキャッシュを使わない。ほかの ref の実行が保存したキャッシュのツールで公開しないためである。
+- ランナーは `ubuntu-26.04`、`timeout-minutes` は 15 である。アクションは `ci.yml` と同じくコミットハッシュで固定している。
+
+開始は、Actions の画面でワークフローと ref を選ぶか、次のコマンドで行う。
+
+```sh
+gh workflow run release.yml --ref <ブランチかタグ>
+```
+
+`workflow_dispatch` のワークフローは、`main` にあるものだけが Actions の画面に出る。
+`release.yml` や `.goreleaser.yaml` を変えたときは、公開する前に、そのブランチを `--ref` で指定して `snapshot` のジョブで確かめる。
+ブランチでのスナップショットを `ci.yml` のジョブにしていないのは、CI を開始するたびに利用枠を消費するためである。
+
+### 手元での確認
+
+`make snapshot` は、公開せずに `dist/` に成果物を作り、`tools/checkdist` で次を検査する。
+
+- `dist/` に 4 種類のアーカイブと `checksums.txt` があり、`checksums.txt` のチェックサムが一致する。
+- 各アーカイブのホスト用 CLI に、Go のビルド情報の見出しが 3 つある。ホスト用 CLI の分と、埋め込んだ 2 つのイメージ内用バイナリの分である。埋め込みに失敗したホスト用 CLI も `embedded.ErrNotEmbedded` を返すだけでビルドは通るので、この数で確かめる。
+- 各アーカイブのホスト用 CLI に、`dist/metadata.json` の `version` の文字列が 3 つある。ホスト用 CLI とイメージ内用バイナリのバージョン文字列が揃っていることを確かめるためである。
+- 検査を実行したマシンと同じ OS とアーキテクチャのホスト用 CLI は、`ocicompose version` の出力が `version` と一致する。
+
+GoReleaser は `.goreleaser.yaml` の `before.hooks` で `make clean` と `make init VERSION=<版>` を実行する。
+手元に残った古いイメージ内用バイナリを埋め込まないためと、ホスト用 CLI とイメージ内用バイナリのバージョン文字列を揃えるためである。
+`make snapshot` の所要時間は、クラウドのコンテナ（Ubuntu 24.04、x86_64）で、モジュールのキャッシュがない状態から 50 秒ほどである。
+
+GoReleaser は、版によって `.goreleaser.yaml` の解釈が変わりうるので、パッチまで版を固定している。
+版を上げるときは、`mise.toml` と「開発ツールの導入」の表の版を変え、`goreleaser check` と `make snapshot` を実行する。
+
+### リリースの手順
+
+1. `gh api repos/Yasushi/ocicompose/immutable-releases` で `enabled` が true であることを確かめる。false なら、リリースの前に有効にする。設定はリポジトリの Settings の「Releases」にある「Enable release immutability」で切り替わる。
+2. `main` の最新を取り込んだリリース用のブランチを作り、`gh workflow run ci.yml --ref <ブランチ>` で CI を開始する。すべてのジョブが成功したら、`e2e` の 2 つのジョブの `docker version` の出力から Docker Engine の版を読む。
+3. macOS のホストで `make e2e` を実行し、`build` が動くことを確かめる（docs/design.md の「テストと CI」）。
+4. 同じブランチで CHANGELOG.md の `## develop` を `## <バージョン>` に改め、その節に 2 の Docker Engine の版を書く。README.md の Docker の版の記載を 2 の版に改める。これを PR にしてマージする。
+5. マージしたコミットに `<バージョン>` のタグを付けて push する。
+6. `gh workflow run release.yml --ref <バージョン>` で公開する。
+7. `gh release verify <バージョン>` で、リリースが immutable であることを確かめる。GitHub Releases に 4 種類のアーカイブと `checksums.txt` があることと、`mise use github:Yasushi/ocicompose@<バージョン>` でインストールした `ocicompose version` がバージョンと一致することを確かめる。リポジトリが private の間は、mise に GitHub のトークンを渡す。
+
+バージョン番号の年月は、タグを作る日の日本時間で決める。
+`patch` は同じ年月のリリースの連番で、1 から始め、月が変わったら 1 に戻す。
+
+公開したリリースは immutable なので、アセットもタグも直せない。
+失敗したときは、次のとおりにする。
+
+- `release` のジョブがアセットの途中で失敗すると、draft のリリースが残る。draft はまだ immutable ではないので、消してから 6 からやり直す。
+- 公開した後に成果物の誤りが見つかったら、次の `patch` の番号でリリースし直す。
 
 ## Dependabot
 
@@ -183,7 +258,7 @@ Dependabot の設定は [.github/dependabot.yml](.github/dependabot.yml) に置�
 Dependabot の PR でも CI は自動で動かないので、PR のブランチを指定して手動で開始して確かめる。
 PR をまとめるのは、開始の回数を抑えるためである。
 `mise.toml` の版は対象にしない。
-golangci-lint、arbitre、shellcheck の版は、「開発ツールの導入」と「静的解析と整形」の手順で上げる。
+golangci-lint、arbitre、shellcheck の版は「開発ツールの導入」と「静的解析と整形」の手順で、goreleaser の版は「リリース」の手順で上げる。
 
 ## イメージ内用バイナリの埋め込み
 
@@ -209,7 +284,7 @@ golangci-lint、arbitre、shellcheck の版は、「開発ツールの導入」�
 バージョン文字列は `internal/version` パッケージが提供し、ホスト用 CLI とイメージ内用バイナリの `version` サブコマンドが表示する。
 値は次の順で決まる。
 
-1. リンク時に `-X github.com/Yasushi/ocicompose/internal/version.Version=...` で埋め込んだ値。Makefile は `git describe --tags --always --dirty` の結果を埋め込む。
+1. リンク時に `-X github.com/Yasushi/ocicompose/internal/version.Version=...` で埋め込んだ値。Makefile は `git describe --tags --always --dirty` の結果を、GoReleaser はタグの名前（スナップショットでは `<版>-SNAPSHOT-<短縮ハッシュ>`）を埋め込む。
 2. ビルド情報に記録されたメインモジュールのバージョン。ただし `(devel)` は使わない。
 3. `dev`
 
@@ -256,7 +331,8 @@ Go のファイルと Makefile はタブでインデントし、それ以外は�
 | `e2e/` | E2E テスト。ビルドタグ `e2e` を付けたファイルにだけテストを置く。`e2e/testdata/` に、権限を落とした結果を出力する `check.sh` と、代替モード（`fallback/`）、停止の処理（`stop/`、`stop-kill/`）、unhealthy による終了（`unhealthy/`）、起動時の環境変数（`runtime-env/`）、`--no-bake-env`（`no-bake-env/`）、bind の焼き込み（`bake-binds/`）、`--pull` の値ごとの取得元（`pull/`）、`OCICOMPOSE_USER` によるユーザーの上書き（`runner-user/`、`runner-user-privileged/`）の確認に使う compose ファイルと入力を置く |
 | `docs/` | 設計書（`design.md`）と利用者向けの文書（`background.md`、`compose.md`、`runner.md`、`run.md`） |
 | `.github/ISSUE_TEMPLATE/` | GitHub の issue forms。不具合の報告と機能の要望のフォーム |
-| `.github/workflows/` | GitHub Actions のワークフロー。手動で開始する CI の `ci.yml` を置く |
+| `tools/checkdist/` | リリースの成果物の検査。`make snapshot` と `release.yml` の `snapshot` のジョブが、`dist/` を引数にして `go run` で実行する。検査の内容は「リリース」の「手元での確認」に書いている |
+| `.github/workflows/` | GitHub Actions のワークフロー。手動で開始する CI の `ci.yml` と、手動で開始するリリースの `release.yml` を置く |
 | `.github/dependabot.yml` | Dependabot の設定 |
 | `issues/` | issue の Markdown ファイル。運用は issues-workflow-pr スキルに従う |
 

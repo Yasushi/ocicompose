@@ -893,11 +893,35 @@ ocicompose が使う docker CLI の機能のうち、次の 2 つは Docker Engi
 
 ### リリース成果物
 
-タグを push すると、GitHub Actions が GoReleaser でビルドし、GitHub Releases に次のファイルを公開する。
+リリースのワークフロー（`.github/workflows/release.yml`）をタグを指定して手動で開始すると、GitHub Actions が GoReleaser でビルドし、GitHub Releases に次のファイルを公開する。
+タグの push では動かさない。
 
 - `ocicompose_<version>_<os>_<arch>.tar.gz`（darwin と linux の amd64、arm64 の 4 種類）
 - `checksums.txt`
 - `packslip.sigstore.json`（packslip に対応する場合）
+
+バージョン番号は `yyyy.mm.patch` の形式にする。
+
+- `yyyy` は西暦の 4 桁、`mm` は月の 2 桁（1 月は `01`）、`patch` は同じ年月のリリースの連番である。
+- `patch` は 1 から始め、月が変わったら 1 に戻す。例：`2027.01.1`、`2027.01.2`、`2027.02.1`。
+- 年月はタグを作る日の日本時間で決める。
+- タグの名前はバージョン番号そのものとし、`v` を付けない。Go のツールは `v` で始まるタグをモジュールのバージョンとして扱い、`v2027.01.1` は major が 2 以上なのでモジュールのパスに `/v2027` を要求するためである。`go install` には対応しないので、Go のツールにタグを読ませる理由もない。
+- 形式は正規表現 `^[0-9]{4}\.(0[1-9]|1[0-2])\.[1-9][0-9]*$` で検査する。
+- CHANGELOG.md のリリースの見出しは `## <バージョン>`（例：`## 2027.01.1`）とする。
+
+この形式は先頭に 0 のある `01` を含むので、semver としては正しくない。
+GoReleaser はタグを厳密でない semver の解析で読むので受け付け、`{{ .Version }}` は `2027.01.1` のまま 0 を保つ。
+
+リリースのワークフローは入力を持たず、開始するときに選んだ ref の種類で動作を分ける。
+
+- ブランチを選ぶと、`snapshot` のジョブが公開せずに成果物を作り、検査する。ワークフローと `.goreleaser.yaml` を、公開せずに GitHub のランナーで確かめるためである。
+- タグを選ぶと、`release` のジョブが次を検査し、すべて満たせば公開する。タグの名前が上の形式に合うこと、タグのコミットが `main` から辿れること、CHANGELOG.md にそのバージョンの見出しがあることである。リリースノートには、CHANGELOG.md のそのバージョンの節を使う。
+
+リリースは、GitHub の immutable releases を有効にしたリポジトリで行う。
+公開したリリースのアセットとタグは変えられず、消せない。
+公開の時点で GitHub が release attestation を作るので、利用者は `gh release verify <タグ>` と `gh release verify-asset <タグ> <ファイル>` でリリースとファイルを確かめられる。
+公開の後にアセットを足せないので、GoReleaser は draft のリリースにすべてのアセットを上げてから公開する。
+公開した後に成果物の誤りが見つかったら、そのリリースは直せないので、次の `patch` の番号でリリースし直す。
 
 ビルドの順序は次のとおりである。
 
@@ -949,6 +973,8 @@ packslip への対応は、GitHub Releases での配布ができてから追加�
 │   └── mysql-redis/      公式の mysql と redis を使う結合テストの例
 ├── e2e/                  E2E テスト（ビルドタグ e2e）
 │   └── testdata/         E2E テストの入力（compose ファイル、check.sh など）
+├── tools/
+│   └── checkdist/        リリースの成果物の検査（make snapshot と release.yml が使う）
 ├── docs/
 │   ├── design.md         この文書
 │   ├── background.md     背景と起動方式の比較
@@ -959,11 +985,13 @@ packslip への対応は、GitHub Releases での配布ができてから追加�
 ├── .github/
 │   ├── ISSUE_TEMPLATE/   issue のフォーム（不具合の報告、機能の要望）
 │   ├── workflows/
-│   │   └── ci.yml        手動で開始する CI
+│   │   ├── ci.yml        手動で開始する CI
+│   │   └── release.yml   手動で開始するリリース
 │   └── dependabot.yml    Dependabot の設定
 ├── .editorconfig
 ├── .gitignore
 ├── .golangci.yml         golangci-lint の設定
+├── .goreleaser.yaml      GoReleaser の設定
 ├── mise.toml             開発ツールの版
 ├── go.mod
 ├── go.sum
@@ -978,13 +1006,6 @@ packslip への対応は、GitHub Releases での配布ができてから追加�
 └── CLAUDE.md             コーディングエージェント向けの規約（AGENTS.md と同じ）
 ```
 
-次のファイルはまだない。
-予定の内容は issue にある。
-
-| ファイル | 内容 | issue |
-|---|---|---|
-| `.github/workflows/` のリリースのワークフローと `.goreleaser.yaml` | GitHub Releases への配布 | 0023 |
-
 ### OSS としての付帯ファイル
 
 | ファイル | 内容 |
@@ -996,6 +1017,7 @@ packslip への対応は、GitHub Releases での配布ができてから追加�
 | CHANGELOG.md | リリースごとの変更点。各変更を UPDATE（後方互換がある変更）、ADD（後方互換がある追加）、CHANGE（後方互換のない変更）、FIX（バグ修正）のどれかに分類し、リリース前の変更は `## develop` の見出しの下に書く |
 | .github/ISSUE_TEMPLATE | 不具合の報告（`ocicompose info` の出力を貼る「環境」、実行した `ocicompose build` のコマンド、統合イメージの起動のコマンド、compose.yml、起きたこと、期待した動作、ログの欄）と機能の要望のフォーム。`config.yml` で白紙の issue を許し、脆弱性は非公開の脆弱性報告に案内する |
 | .github/workflows/ci.yml | 手動で開始する CI（「テストと CI」を参照） |
+| .github/workflows/release.yml | 手動で開始するリリース（「リリース成果物」を参照） |
 | .github/dependabot.yml | Dependabot の設定 |
 
 依存ライブラリの更新は Dependabot で追う。
