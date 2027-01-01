@@ -44,9 +44,6 @@ docker CLI がない環境でも、イメージをすべてレジストリから
 mise use github:Yasushi/ocicompose
 ```
 
-`mise use` はカレントディレクトリの mise.toml に追記する。
-どのディレクトリでも使うときは `mise use -g` にする。
-版を固定するときは `github:Yasushi/ocicompose@2027.01.1` のように指定する。
 成果物は macOS と Linux の amd64 と arm64 向けである。
 
 リリースは immutable releases で公開しており、`gh release verify <バージョン> -R Yasushi/ocicompose` でリリースを確かめられる。
