@@ -23,6 +23,7 @@ docs/design.md は packslip に「可能な範囲で対応する」と定めて�
 ## 現状
 
 - リリースのワークフローは 0023 で作る予定である。0023 は、`workflow_dispatch` で手動で開始する `.github/workflows/release.yml` を作り、タグを選んで開始したときの `release` のジョブで GoReleaser を動かす方針である（0023 の「リリースのワークフロー」）。
+- 0023 は immutable releases を有効にしたリポジトリでのリリースを前提にする（0023 の「immutable releases」）。公開したリリースにはアセットを足せないので、`packslip.sigstore.json` は GoReleaser が draft のリリースを公開する前に上げる必要がある。
 
 ## 設計方針
 
