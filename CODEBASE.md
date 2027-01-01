@@ -277,6 +277,17 @@ PR をまとめるのは、開始の回数を抑えるためである。
 `mise.toml` の版は対象にしない。
 golangci-lint、arbitre、shellcheck の版は「開発ツールの導入」と「静的解析と整形」の手順で、goreleaser の版は「リリース」の手順で上げる。
 
+`go.mod` の `github.com/compose-spec/compose-go/v2` も `ignore` で対象から外す。
+compose-go の版は、compose-go の最新版ではなく、最新の docker compose のリリースが使う版に揃えるためである（[0016](issues/closed/0016-add-interpolate.md) の「compose-go の版」）。
+docker compose のリリースが compose-go を上げたら、次の手順で上げる。
+
+1. docker compose の `go.mod` で compose-go の版を確かめる（`go mod download -json github.com/docker/compose/v5@<版>` の `GoMod` のファイルを読む）。
+2. `go get github.com/compose-spec/compose-go/v2@<版>` と `go mod tidy` を実行する。
+3. 0016 の「現状」と同じく、上げる前の版との差分で `template` パッケージと `dotenv` パッケージの挙動が変わっていないかを確かめ、変わっていれば `internal/compose` とその説明を直す。
+4. ソースと文書に書いた compose-go の版（`v2.17.0` など）を書き換え、`make check` と `make e2e` を通す。
+
+`ignore` で外しても、Dependabot alerts は compose-go の脆弱性を知らせる。
+
 ## イメージ内用バイナリの埋め込み
 
 ホスト用 CLI（`cmd/ocicompose`）は、イメージ内用バイナリ（`cmd/ocicompose-init`）を `go:embed` で埋め込む。
