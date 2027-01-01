@@ -111,7 +111,9 @@ E2E テストを `make check` に含めないのは、Docker とネットワー�
 
 CI は GitHub Actions のワークフロー [.github/workflows/ci.yml](.github/workflows/ci.yml) で行う。
 `on` には `workflow_dispatch` だけを書いており、push、プルリクエスト、merge では動かない。
-private リポジトリではランナーの利用がアカウントの利用枠から引かれるので、確かめたいときだけ手動で開始する。
+手動で開始するだけにしたのは、リポジトリが private だった間、ランナーの利用がアカウントの利用枠から引かれたためである。
+リポジトリは 2027-01-01 に public にしたので、標準のランナーは無料で使える。
+プルリクエストと `main` への push で自動で動かすことは、issue 0035 で扱う。
 
 ### 開始の方法
 
@@ -146,22 +148,20 @@ CI の結果は必須のステータスチェックにしていない。
 - ワークフローの `permissions` は `contents: read` だけにし、`actions/checkout` には `persist-credentials: false` を指定している。
 - Go のビルドキャッシュとモジュールのキャッシュは使っていない。`jdx/mise-action` が導入したツールは、そのアクションの既定の設定で GitHub Actions のキャッシュに残し、次の実行で再利用する。
 
-### 所要時間と利用枠の消費
+### 所要時間
 
-private リポジトリでは、標準のランナーの利用がアカウントの利用枠（GitHub Free は月 12 ドル分、Pro は月 18 ドル分）から引かれる。
-時間はジョブごとに分単位で切り上げられる。
-支払い方法を登録していなければ、枠を使い切った時点で実行が止まり、請求は発生しない。
+public リポジトリでは、標準の GitHub-hosted runners を無料で使える（[How use of GitHub Actions is measured](https://docs.github.com/en/billing/concepts/product-billing/github-actions)）。
+`ci.yml` と `release.yml` のランナーは、どれも larger runners ではない標準のランナーである。
 
-| ジョブ | 1 分の単価 | 所要時間 | 切り上げた時間 | 額 |
-|---|---|---|---|---|
-| `check`（`ubuntu-26.04`） | 0.006 ドル | 2 分 51 秒 | 3 分 | 0.018 ドル |
-| `check`（`macos-26`） | 0.062 ドル | 1 分 0 秒 | 1 分 | 0.062 ドル |
-| `e2e`（`ubuntu-26.04`） | 0.006 ドル | 6 分 29 秒 | 7 分 | 0.042 ドル |
-| `e2e`（`ubuntu-26.04-arm`） | 0.005 ドル | 6 分 39 秒 | 7 分 | 0.035 ドル |
+| ジョブ | 所要時間 |
+|---|---|
+| `check`（`ubuntu-26.04`） | 2 分 51 秒 |
+| `check`（`macos-26`） | 1 分 0 秒 |
+| `e2e`（`ubuntu-26.04`） | 6 分 29 秒 |
+| `e2e`（`ubuntu-26.04-arm`） | 6 分 39 秒 |
 
 所要時間は、2026-12-31 に `main` を指定して開始した最初の実行で測った、ジョブの開始から終了までの時間である。
 `jdx/mise-action` のステップは、mise のキャッシュがなかった `check` で 8 秒から 13 秒、`check` が保存したキャッシュから復元した `e2e` で 6 秒から 9 秒だった。
-1 回の開始で約 0.16 ドルを消費し、GitHub Free の枠では月に 70 回ほど開始できる。
 開始から全ジョブの終了までは 10 分ほどかかる。
 `e2e` は `check` が両方の OS で終わってから始まるので、遅いほうの `check`（`ubuntu-26.04`）の時間だけ待つ。
 
@@ -220,7 +220,7 @@ gh workflow run release.yml --ref <ブランチかタグ>
 
 `workflow_dispatch` のワークフローは、`main` にあるものだけが Actions の画面に出る。
 `release.yml` や `.goreleaser.yaml` を変えたときは、公開する前にそのブランチを `--ref` で指定して `snapshot` のジョブで確かめる。
-ブランチでのスナップショットを `ci.yml` のジョブにしていないのは、CI を開始するたびに利用枠を消費するためである。
+ブランチでのスナップショットを `ci.yml` のジョブにしなかったのは、リポジトリが private だった間、CI を開始するたびに利用枠を消費したためである。
 
 ### 手元での確認
 
@@ -238,15 +238,13 @@ GoReleaser は `.goreleaser.yaml` の `before.hooks` で `make clean` と `make 
 GoReleaser は版によって `.goreleaser.yaml` の解釈が変わりうるので、パッチまで版を固定している。
 版を上げるときは、`mise.toml` と「開発ツールの導入」の表の版を変え、`goreleaser check` と `make snapshot` を実行する。
 
-### 所要時間と利用枠の消費
+### 所要時間
 
-`release.yml` のジョブも、`ci.yml` と同じくアカウントの利用枠から引かれる（「CI」の「所要時間と利用枠の消費」）。
-
-| ジョブ | 1 分の単価 | 所要時間 | 切り上げた時間 | 額 |
-|---|---|---|---|---|
-| `snapshot` | 0.006 ドル | 2 分 3 秒 | 3 分 | 0.018 ドル |
-| `release`（タグの形式の検査で失敗） | 0.006 ドル | 9 秒 | 1 分 | 0.006 ドル |
-| `release`（2027.01.1 の公開） | 0.006 ドル | 1 分 51 秒 | 2 分 | 0.012 ドル |
+| ジョブ | 所要時間 |
+|---|---|
+| `snapshot` | 2 分 3 秒 |
+| `release`（タグの形式の検査で失敗） | 9 秒 |
+| `release`（2027.01.1 の公開） | 1 分 51 秒 |
 
 所要時間は、2027-01-01 の実行で測った、ジョブの開始から終了までの時間である。
 `snapshot` は `main` を、1 つ目の `release` は形式に合わない一時的なタグ `test-0023` を、2 つ目の `release` は `2027.01.1` を指定して開始した。
@@ -263,7 +261,7 @@ GoReleaser は版によって `.goreleaser.yaml` の解釈が変わりうるの�
 4. 同じブランチで CHANGELOG.md の `## develop` を `## <バージョン>` に改め、その節に 2 の Docker Engine の版を書く。README.md の Docker の版の記載を 2 の版に改める。これを PR にしてマージする。
 5. マージしたコミットに `<バージョン>` のタグを付けて push する。
 6. `gh workflow run release.yml --ref <バージョン>` で公開する。
-7. `gh release verify <バージョン>` で、リリースが immutable であることを確かめる。GitHub Releases に 4 種類のアーカイブと `checksums.txt` があることと、`mise use github:Yasushi/ocicompose@<バージョン>` でインストールした `ocicompose version` がバージョンと一致することを確かめる。リポジトリが private の間は、mise に GitHub のトークンを渡す。
+7. `gh release verify <バージョン>` で、リリースが immutable であることを確かめる。GitHub Releases に 4 種類のアーカイブと `checksums.txt` があることと、`mise use github:Yasushi/ocicompose@<バージョン>` でインストールした `ocicompose version` がバージョンと一致することを確かめる。
 
 バージョン番号の年月は、タグを作る日の日本時間で決める。
 `patch` は同じ年月のリリースの連番で、1 から始め、月が変わったら 1 に戻す。
