@@ -1,7 +1,6 @@
 # 依存の更新を Dependabot で追う。
 #
-# Dependabot の PR でも CI は自動で動かない。確かめるには PR ごとに CI を手動で開始するので、
-# 開始の回数を抑えるために、エコシステムごとに更新を 1 つの PR にまとめる。
+# エコシステムごとに更新を 1 つの PR にまとめる。PR の数を抑えて、CI の実行とレビューを 1 回で済ませるためである。
 # 公開された直後の版を取り込まないように、どちらも cooldown で 7 日待つ。乗っ取られた版や壊れた版は、多くが数日で取り下げられるためである。
 # mise.toml の版（go、golangci-lint、arbitre、shellcheck）と、go.mod の compose-go は対象にしない。golangci-lint の版は CODEBASE.md の手順で上げる。
 version: 2

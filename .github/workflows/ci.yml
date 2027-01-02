@@ -1,13 +1,30 @@
-# 手動で開始する CI。
+# プルリクエストと main への push で自動で動く CI。
 #
-# push、プルリクエスト、merge では自動で動かさない。利用枠を消費するのは、手動で開始したときだけにするためである。
-# 開始は、GitHub の Actions の画面でブランチを選ぶか、`gh workflow run ci.yml --ref <ブランチ>` で行う。
-# 検証の対象は選んだブランチの先頭であり、main に merge した結果ではない。
-# ジョブの構成、所要時間、利用枠の消費は CODEBASE.md の「CI」に書いている。
+# main に向けたプルリクエストでは、作成と push のたびに、GitHub が作る PR のブランチと main を merge したコミットを確かめる。
+# main への push では、main に入ったコミットを確かめる。
+# PR のないブランチを確かめたいときは、GitHub の Actions の画面でブランチを選ぶか、`gh workflow run ci.yml --ref <ブランチ>` で開始する。
+# 4 つのジョブ（check と e2e の OS ごと）は、main の ruleset で必須のステータスチェックにする。
+# チェックの名前はジョブの name と matrix の OS から決まるので、どちらかを変えるときは ruleset も変える。
+# ジョブの構成と所要時間は CODEBASE.md の「CI」に書いている。
 name: CI
 
 on:
+  # fork からの PR に書き込みの権限と secrets を渡さないように、pull_request_target ではなく pull_request を使う。
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
   workflow_dispatch:
+
+# 同じ PR に続けて push したときは、前の実行を取り消す。
+# rebase して force push するたびに、古いコミットの実行がランナーを使い続けないようにするためである。
+# main への push と手動の開始は、実行ごとに別の group にして取り消さない。続けてマージしても、main のコミットごとに結果を残すためである。
+# group を同じにすると、cancel-in-progress が false でも、待っている実行は後から来た実行に置き換えられて取り消される。
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('ci-pr-{0}', github.event.pull_request.number) || format('ci-run-{0}', github.run_id) }}
+  cancel-in-progress: true
 
 # ワークフローに渡すトークンの権限は、リポジトリの読み取りだけにする。
 permissions:
@@ -26,7 +43,7 @@ jobs:
           - ubuntu-26.04
           - macos-26
     runs-on: ${{ matrix.os }}
-    # 止まらなくなったジョブが既定の 6 時間まで利用枠を消費するのを防ぐ。
+    # 止まらなくなったジョブが、ランナーを既定の 6 時間使い続けないようにする。
     timeout-minutes: 15
     steps:
       # アクションはコミットハッシュで固定する。ハッシュと版のコメントは Dependabot が更新する。
