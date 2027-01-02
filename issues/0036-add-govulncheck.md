@@ -6,11 +6,11 @@
 - Model: Claude
 - Branch: feature/add-govulncheck
 - Polished: 2027-01-01
-- Refreshed: {YYYY-MM-DD}
+- Refreshed: 2027-01-02
 
 ## 関連 issue
 
-- `0035`（open）: CI をプルリクエストと `main` への push で自動で動かす。同じ `ci.yml` を変えるので、この issue は 0035 の後に実装する。0035 の後なら、この検査も PR ごとに自動で動く。
+- `0035`（完了 2027-01-02）: CI をプルリクエストと `main` への push で自動で動かすようにした。この検査も PR ごとに自動で動く。
 - `0037`（open）: 公開後の確認を `release.yml` で行う。同じ `release.yml` の `release` のジョブを変えるので、どちらか先にマージしたほうにもう片方を合わせる。
 
 ## 目的
