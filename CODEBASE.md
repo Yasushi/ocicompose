@@ -16,6 +16,7 @@
 | `arbitre` | `3.2.0` | GitHub Actions のワークフローと dependabot.yml の静的解析 |
 | `shellcheck` | `0.12.0` | arbitre が `run` のステップのシェルスクリプトを検査するのに使う |
 | `goreleaser` | `2.20.7` | リリースの成果物のビルドと GitHub Releases への公開 |
+| `govulncheck` | `1.11.0` | 依存ライブラリの既知の脆弱性の検査 |
 
 初回は次のコマンドで導入する。
 
@@ -23,6 +24,10 @@
 mise trust
 mise install
 ```
+
+govulncheck は公式の配布物がないので、mise の go バックエンド（`go:golang.org/x/vuln/cmd/govulncheck`）で導入する。
+go バックエンドは `go install` でビルドする。
+mise は mise.toml の go を先に導入し、その go でビルドする。
 
 `go.mod` の `go` ディレクティブは `1.27.0` である。
 mise.toml の Go の系列を上げるときは、`go.mod` の `go` ディレクティブも同じ系列に揃える。
@@ -52,6 +57,7 @@ mise を有効にしたシェル（`mise activate`）で実行するか、`mise 
 | `make vet` | `go vet ./...` を実行する |
 | `make lint` | `golangci-lint run` と `arbitre` を実行する |
 | `make fmt` | `golangci-lint fmt` でコードを整形する |
+| `make vuln` | `GOOS=linux` と `GOOS=darwin` で `govulncheck ./...` を実行する（「脆弱性の検査」） |
 | `make check` | `vet`、`lint`、`test` を順に実行する |
 | `make all` | `check` と `build` を実行する（既定のターゲット） |
 | `make e2e` | `build` のあと、手元の Docker で E2E テスト（`go test -tags e2e ./e2e/...`）を実行する |
@@ -150,14 +156,15 @@ group を同じにすると、`cancel-in-progress` が false でも、待って�
 
 | ジョブ | ランナー | 実行する内容 | `timeout-minutes` |
 |---|---|---|---|
-| `check` | `ubuntu-26.04` と `macos-26` | `make check`、`make build` | 15 |
+| `check` | `ubuntu-26.04` と `macos-26` | `make check`、`make build`、`make vuln` | 15 |
 | `e2e` | `ubuntu-26.04` と `ubuntu-26.04-arm` | `docker version`、`make e2e` | 40 |
 
 - `e2e` は `check` が両方の OS で成功したときだけ動く。lint か単体テストが失敗したときに、E2E テストの時間を消費しないためである。
 - `docker version` の出力は、検証した Docker Engine の版をリリースごとに記載するために残している。
 - `e2e` の `timeout-minutes` は、`make e2e` の `go test -timeout 30m` より長くしている。Go のテストが先にタイムアウトし、どのテストで止まったかを出力できるようにするためである。
 - macOS では E2E テストを実行しない。理由は docs/design.md の「テストと CI」のとおりである。
-- go、golangci-lint、arbitre、shellcheck、goreleaser は `jdx/mise-action` が [mise.toml](mise.toml) の版で導入する。CI 専用には版を書かない。
+- `make vuln` は `make build` の後に実行する。脆弱性のデータベースに後から加わった報告でも失敗するので、ビルドの結果を先に残すためである。
+- go、golangci-lint、arbitre、shellcheck、goreleaser、govulncheck は `jdx/mise-action` が [mise.toml](mise.toml) の版で導入する。CI 専用には版を書かない。
 - `make check` が `make lint` を通して arbitre を実行するので、`check` のジョブはワークフローと dependabot.yml の検査も行う。
 - ワークフローの `permissions` は `contents: read` だけにし、`actions/checkout` には `persist-credentials: false` を指定している。
 - Go のビルドキャッシュとモジュールのキャッシュは使っていない。`jdx/mise-action` が導入したツールは、そのアクションの既定の設定で GitHub Actions のキャッシュに残し、次の実行で再利用する。
@@ -214,6 +221,7 @@ amd64 と arm64 の Ubuntu は、同じ版に揃える。
 - タグのコミットが `origin/main` から辿れる。ブランチの途中のコミットを公開しないためである。
 - CHANGELOG.md に `## <タグの名前>` の見出しがある。その見出しから次の `## ` の見出しの手前までを、リリースノートにする。
 - リリースノートに空白以外の文字がある。
+- `make vuln` で脆弱性の報告がない。`ci.yml` の `check` のジョブが成功したコミットでも、公開の直前のデータベースで検査し直す。公開したリリースは直せないためである。
 
 公開したあと、リリースの本文が CHANGELOG.md から取り出した節と一致するかを REST API で確かめ、一致しなければ失敗する。
 比べる前に、改行の CR と、先頭と末尾の空行を取り除く。
@@ -361,6 +369,22 @@ arbitre と shellcheck は、版によって指摘が変わるので、パッチ
 
 エディターの基本設定（文字コード、改行、インデント）は [.editorconfig](.editorconfig) に置く。
 Go のファイルと Makefile はタブでインデントし、それ以外は空白 2 つでインデントする。
+
+## 脆弱性の検査
+
+依存ライブラリの既知の脆弱性は govulncheck で検査する（`make vuln`）。
+govulncheck は脆弱性のデータベース（vuln.go.dev）の報告のうち、コードから脆弱なシンボルに到達する呼び出しがあるものを示し、0 以外で終わる。
+`ci.yml` の `check` のジョブと、`release.yml` の `release` のジョブの公開の前で実行する。
+2027.01.1 の公開の直前に手で実行して GO-2026-6865 を見つけたので、0036 で自動で実行するようにした。
+
+- OS ごとにビルドするファイルが違い、解析の対象が変わるので、リリースの成果物の OS（`.goreleaser.yaml` の `goos`）ごとに `GOOS` を変えて解析する。`release` のジョブは Linux のランナーだけで動くが、`GOOS=darwin` の解析で macOS の成果物の分も検査する。
+- `make check` には含めない。データベースに接続するので、ネットワークのない環境で `make check` が失敗するのを避けるためである。
+- 報告を除外する仕組みは作らない。GO-2026-6865 で govulncheck が示したトレース（`internal/supervisor` の `logger.Printf` から）は実際には通らないが、ホスト用 CLI の `internal/image` で zstd のレイヤーを展開する経路では、コードを読んだ限り同じ脆弱性に到達する。示したトレースが通らないことは、報告を除外してよい根拠にならない。修正版がない脆弱性で止まったときは、その時点で対応を決める。
+- データベースに報告が加わると、コードを変えていない PR でも `check` のジョブが失敗する。依存を修正版に上げてから進める。
+- 公開した版の依存に後から見つかった脆弱性は、Dependabot alerts が知らせる。定期的な実行（`schedule`）はしない。
+
+govulncheck は版によって報告の形式や解析が変わりうるので、パッチまで版を固定している。
+版を上げるときは、`mise.toml` と「開発ツールの導入」の表の版を変え、`mise install` と `mise exec -- make vuln` を実行する。
 
 ## コードの配置
 

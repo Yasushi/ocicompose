@@ -5,7 +5,7 @@
 # 入力（inputs）は設けず、選んだ ref の種類で動作を分ける。
 #
 # - ブランチ: snapshot のジョブが、公開せずに成果物を作って検査する（make snapshot）。
-# - タグ: release のジョブが、タグの形式、main からの到達、CHANGELOG.md の節を検査してから GitHub Releases に公開する。
+# - タグ: release のジョブが、タグの形式、main からの到達、CHANGELOG.md の節、依存の脆弱性（make vuln）を検査してから GitHub Releases に公開する。
 #
 # バージョン番号の形式は docs/design.md の「リリース成果物」に、リリースの手順と所要時間は CODEBASE.md の「リリース」に書いている。
 name: Release
@@ -93,6 +93,10 @@ jobs:
       - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
           cache: false
+      # 依存ライブラリの既知の脆弱性にコードが到達するなら、公開しない。
+      # 公開したリリースは immutable で直せないので、ci.yml の check のジョブが成功したコミットでも、公開の直前のデータベースで検査し直す。
+      - name: Check vulnerabilities
+        run: make vuln
       - name: Publish with GoReleaser
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

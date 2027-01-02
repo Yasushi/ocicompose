@@ -13,6 +13,8 @@
 
 - UPDATE
   - CI を `main` に向けたプルリクエストと `main` への push で自動で動かすようにした。これまでは手動で開始したときだけ動いていた。同じプルリクエストに続けて push したときは前の実行を取り消す。手動での開始もこれまでどおりできる
+- ADD
+  - 依存ライブラリの既知の脆弱性を govulncheck で検査するようにした（`make vuln`）。CI とリリースの公開の前に実行し、コードが脆弱なシンボルに到達する報告があれば CI を失敗させ、リリースを公開しない
 - FIX
   - GitHub Releases のリリースノートに CHANGELOG.md のそのバージョンの節が入るようにした。2027.01.1 は本文が空のまま公開していた。`.goreleaser.yaml` の `changelog.disable` を true にしていたため、GoReleaser が `--release-notes` のファイルを読まなかった。リリースのワークフローは、公開したあとに本文が CHANGELOG.md の節と一致するかを確かめる
 
