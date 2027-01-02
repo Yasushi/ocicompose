@@ -5,7 +5,7 @@
 - Completed: {YYYY-MM-DD}
 - Model: Claude
 - Branch: feature/add-govulncheck
-- Polished: 2027-01-01
+- Polished: 2027-01-02
 - Refreshed: 2027-01-02
 
 ## 関連 issue
@@ -50,10 +50,10 @@ govulncheck の版はほかのツールと同じく `mise.toml` で固定する�
 
 ### 実行するところ
 
-- `Makefile` に `vuln` を加え、`govulncheck ./...` を実行する。
+- `Makefile` に `vuln` を加え、`GOOS=linux` と `GOOS=darwin` で `govulncheck ./...` を実行する。OS ごとにビルドするファイルが違い（例：`cmd/ocicompose/info_darwin.go`）、解析の対象が変わるので、リリースの成果物の OS（`.goreleaser.yaml` の `goos`）ごとに解析する。
 - `make check` には含めない。govulncheck は脆弱性のデータベース（vuln.go.dev）に接続するので、ネットワークのない環境で `make check` が失敗するのを避けるためである。
-- `ci.yml` の `check` のジョブで、`make check` の後に `make vuln` を実行する。両方の OS で実行するのは、OS ごとにビルドするファイルが違い、解析の対象が変わるためである。
-- `release.yml` の `release` のジョブで、GoReleaser を動かす前に `make vuln` を実行し、報告があれば公開しない。
+- `ci.yml` の `check` のジョブ（`ubuntu-26.04`、`macos-26`）で、`make build` の後に `make vuln` を実行する。データベースに後から加わった報告でも失敗するので、ビルドの結果を先に残すためである。
+- `release.yml` の `release` のジョブで、GoReleaser を動かす前に `make vuln` を実行し、報告があれば公開しない。`release` のジョブは Linux のランナーだけで動くが、`make vuln` が `GOOS=darwin` でも解析するので、macOS の成果物の分も検査できる。
 
 govulncheck は脆弱なシンボルに到達する呼び出しがあると 0 以外で終わる。
 GO-2026-6865 のように、示したトレースが実際には通らなくても同じ脆弱性に別の経路で到達することがあるので、報告を除外する仕組みは作らない。
@@ -71,8 +71,8 @@ GO-2026-6865 のように、示したトレースが実際には通らなくて�
 
 ## テスト方針
 
-- 手元で `make vuln` を実行し、今の `main` で報告がないことを確かめる。
-- `github.com/klauspost/compress` を v1.19.2 に戻した一時的な変更で `make vuln` が失敗し、GO-2026-6865 を報告することを確かめる。一時的な変更はコミットしない。
+- 手元で `make vuln` を実行し、今の `main` で両方の `GOOS` とも報告がないことを確かめる。
+- `github.com/klauspost/compress` を v1.19.2 に戻した一時的な変更で `make vuln` が失敗し、GO-2026-6865 を報告することを確かめる。`GOOS=darwin` の解析でも同じく報告することを確かめる。一時的な変更はコミットしない。
 - CI の `check` のジョブで `make vuln` が両方の OS で動くことを確かめる。
 - `release.yml` の変更はブランチで開始した `snapshot` のジョブでは確かめられない。`release` のジョブの `make vuln` は、`ci.yml` の `check` のジョブと同じコマンドであることで確かめたとし、次のリリースで動いたことを確かめる。
 
@@ -83,7 +83,7 @@ GO-2026-6865 のように、示したトレースが実際には通らなくて�
 
 ## 完了条件
 
-- `mise.toml` で govulncheck の版を固定し、`make vuln` で `govulncheck ./...` を実行できる。
+- `mise.toml` で govulncheck の版を固定し、`make vuln` で `GOOS=linux` と `GOOS=darwin` の `govulncheck ./...` を実行できる。
 - `ci.yml` の `check` のジョブが両方の OS で `make vuln` を実行し、成功している。
 - `release.yml` の `release` のジョブが、GoReleaser の前に `make vuln` を実行する。
 - 脆弱な版に戻した一時的な変更で `make vuln` が失敗することを確かめ、結果を `## 解決方法` に書いている。
