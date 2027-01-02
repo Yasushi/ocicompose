@@ -6,12 +6,12 @@
 - Model: Claude
 - Branch: feature/add-release-verify
 - Polished: 2027-01-01
-- Refreshed: {YYYY-MM-DD}
+- Refreshed: 2027-01-02
 
 ## 関連 issue
 
 - `0023`（完了 2027-01-01）: リリースのワークフローと手順を作った。この issue は手順の 2 と 7 を変える。
-- `0035`（open）: CI をプルリクエストと `main` への push で自動で動かす。同じ `ci.yml` を変えるので、この issue は 0035 の後に実装する。
+- `0035`（完了 2027-01-02）: CI をプルリクエストと `main` への push で自動で動かすようにした。リリースの手順の 2 は、リリース用の PR で自動で動いた CI の `docker version` の出力から版を読む形になった。
 - `0036`（open）: govulncheck を `release.yml` の `release` のジョブに加える。同じジョブを変えるので、どちらか先にマージしたほうにもう片方を合わせる。
 - `0038`（open）: `release.yml` でタグを作ってから公開する。この issue を前提にする。
 
