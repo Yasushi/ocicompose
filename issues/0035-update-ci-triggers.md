@@ -2,7 +2,7 @@
 
 - Priority: Medium
 - Created: 2027-01-01
-- Completed: {YYYY-MM-DD}
+- Completed: 2027-01-02
 - Model: Claude
 - Branch: feature/update-ci-triggers
 - Polished: 2027-01-02
@@ -130,3 +130,30 @@ ruleset の変更はユーザーが行う。
 - CHANGELOG.md の `## develop` に、`UPDATE` として CI をプルリクエストと `main` への push で自動で動かすようにしたことを記載している。
 
 ## 解決方法
+
+`.github/workflows/ci.yml` の `on` を `pull_request`（`main`）、`push`（`main`）、`workflow_dispatch` にした。
+`pull_request_target` は使わない。
+`concurrency` は、PR の実行を PR の番号で同じ group にして前の実行を取り消し、PR 以外の実行は `github.run_id` で実行ごとに別の group にした。
+設計方針の例からこの形に変えた理由は「同じ PR の古い実行の取り消し」に書いた（実装 PR の polished のコミット）。
+
+ワークフローと文書から、利用枠の消費を理由にした記述と、CI を手動で開始したときだけ動かすという記述を消した。
+
+- `ci.yml` の冒頭のコメントを開始の契機の説明にし、ジョブの名前か matrix の OS を変えるときは ruleset も変えることを書いた。`ci.yml` と `release.yml` の `timeout-minutes` のコメントを、ランナーを既定の 6 時間使い続けないようにすると改めた。
+- `dependabot.yml` の `groups` の理由を、PR の数を抑えて CI の実行とレビューを 1 回で済ませるためと改めた。
+- CODEBASE.md の「CI」に、開始の契機と検証の対象の表、`concurrency` の説明、「必須のステータスチェック」の節を書いた。ランナーの版を上げる手順に ruleset の更新を加えた。「release.yml」のスナップショットを `ci.yml` のジョブにしない理由を、スコープ外に書いた理由に改めた。リリースの手順の 2 と 4 を、リリース用の PR で CI が自動で動く形にした。「Dependabot」と「コードの配置」の記述も改めた。
+- docs/design.md の「テストと CI」、「OSS としての付帯ファイル」の表とその下の段落、「リポジトリの構成」の `ci.yml` の説明を改めた。
+- CHANGELOG.md の `## develop` の `UPDATE` に記載した。
+
+### 検証結果
+
+- 実装 PR の最初の push（2027-01-02）で、`pull_request` の実行（run 53300994507）が手で開始せずに動き、4 つのジョブがすべて成功した。`check` の `make lint` で、arbitre がワークフローと `dependabot.yml` を検査して指摘がなかった。コミットに付いたチェックの名前は `check (ubuntu-26.04)`、`check (macos-26)`、`e2e (ubuntu-26.04)`、`e2e (ubuntu-26.04-arm)` だった。
+- 実行の開始から全ジョブの終了までは 8 分 24 秒だった。
+
+### ユーザーの操作
+
+`main` の ruleset（id 27429431）に 4 つの必須のステータスチェックを加えるのは、ユーザーが行う。
+このアプリのセッションからは ruleset を変えられない。
+
+### PR とマージコミット
+
+- PR: https://github.com/Yasushi/ocicompose/pull/81
