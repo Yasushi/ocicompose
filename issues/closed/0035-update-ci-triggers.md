@@ -2,10 +2,10 @@
 
 - Priority: Medium
 - Created: 2027-01-01
-- Completed: {YYYY-MM-DD}
+- Completed: 2027-01-02
 - Model: Claude
 - Branch: feature/update-ci-triggers
-- Polished: 2027-01-01
+- Polished: 2027-01-02
 - Refreshed: {YYYY-MM-DD}
 
 ## 関連 issue
@@ -67,12 +67,15 @@ rebase して force push するたびに、古いコミットの実行がラン�
 
 ```yaml
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.event_name == 'pull_request' && format('ci-pr-{0}', github.event.pull_request.number) || format('ci-run-{0}', github.run_id) }}
+  cancel-in-progress: true
 ```
 
-`main` への push の実行は取り消さない。
+`main` への push と手動の開始の実行は取り消さない。
 続けてマージしたときもそれぞれのコミットの結果を残すためである。
+そのために、PR 以外の実行は `github.run_id` で実行ごとに別の group にする。
+`main` への push を `github.ref` の同じ group にすると、`cancel-in-progress` が false でも、待っている実行は後から来た実行に置き換えられて取り消される（GitHub の `concurrency` の仕様）。
+1 つ目の実行が終わる前に 2 つ目と 3 つ目をマージすると、待っていた 2 つ目の実行が取り消される。
 
 ### 必須のステータスチェック
 
@@ -92,7 +95,7 @@ ruleset の変更はユーザーが行う。
 
 ワークフローと文書から、利用枠の消費を理由にした記述を消す。
 
-- `ci.yml` の冒頭のコメントを、開始の契機の説明に書き換える。
+- `ci.yml` の冒頭のコメントを、開始の契機の説明に書き換える。ジョブの名前か matrix の OS を変えるときは ruleset も変えることを書き添える。
 - `timeout-minutes` は残し、コメントを「止まったジョブがランナーを既定の 6 時間使い続けないようにする」に改める。`release.yml` の同じコメントも改める。
 - `dependabot.yml` の `groups` は残す。理由のコメントを、PR の数を抑えて CI の実行とレビューを 1 回にまとめるためと改める。
 
@@ -101,7 +104,7 @@ ruleset の変更はユーザーが行う。
 - `.github/workflows/ci.yml`
 - `.github/workflows/release.yml`（`timeout-minutes` のコメントだけ）
 - `.github/dependabot.yml`（コメントだけ）
-- CODEBASE.md：「CI」（開始の契機、検証の対象、必須のステータスチェック、所要時間の節の開始から終了までの説明）、「Dependabot」、「リリース」の手順の 2
+- CODEBASE.md：「CI」（開始の契機、検証の対象、必須のステータスチェック、所要時間の節の開始から終了までの説明、ランナーの版を上げるときに ruleset も変えること）、「Dependabot」、「リリース」の「release.yml」のスナップショットを `ci.yml` のジョブにしなかった理由と、手順の 2 と 4、「コードの配置」の `.github/workflows/` の説明
 - docs/design.md：「テストと CI」、「OSS としての付帯ファイル」の表の `ci.yml` の行とその下の段落、「リポジトリの構成」の `ci.yml` の説明
 - CHANGELOG.md の `## develop`
 
@@ -127,3 +130,34 @@ ruleset の変更はユーザーが行う。
 - CHANGELOG.md の `## develop` に、`UPDATE` として CI をプルリクエストと `main` への push で自動で動かすようにしたことを記載している。
 
 ## 解決方法
+
+`.github/workflows/ci.yml` の `on` を `pull_request`（`main`）、`push`（`main`）、`workflow_dispatch` にした。
+`pull_request_target` は使わない。
+`concurrency` は、PR の実行を PR の番号で同じ group にして前の実行を取り消し、PR 以外の実行は `github.run_id` で実行ごとに別の group にした。
+設計方針の例からこの形に変えた理由は「同じ PR の古い実行の取り消し」に書いた（実装 PR の polished のコミット）。
+
+ワークフローと文書から、利用枠の消費を理由にした記述と、CI を手動で開始したときだけ動かすという記述を消した。
+
+- `ci.yml` の冒頭のコメントを開始の契機の説明にし、ジョブの名前か matrix の OS を変えるときは ruleset も変えることを書いた。`ci.yml` と `release.yml` の `timeout-minutes` のコメントを、ランナーを既定の 6 時間使い続けないようにすると改めた。
+- `dependabot.yml` の `groups` の理由を、PR の数を抑えて CI の実行とレビューを 1 回で済ませるためと改めた。
+- CODEBASE.md の「CI」に、開始の契機と検証の対象の表、`concurrency` の説明、「必須のステータスチェック」の節を書いた。ランナーの版を上げる手順に ruleset の更新を加えた。「release.yml」のスナップショットを `ci.yml` のジョブにしない理由を、スコープ外に書いた理由に改めた。リリースの手順の 2 と 4 を、リリース用の PR で CI が自動で動く形にした。「Dependabot」と「コードの配置」の記述も改めた。
+- docs/design.md の「テストと CI」、「OSS としての付帯ファイル」の表とその下の段落、「リポジトリの構成」の `ci.yml` の説明を改めた。
+- CHANGELOG.md の `## develop` の `UPDATE` に記載した。
+
+### 検証結果
+
+- 実装 PR の最初の push（2027-01-02）で、`pull_request` の実行（run 53300994507）が手で開始せずに動き、4 つのジョブがすべて成功した。`check` の `make lint` で、arbitre がワークフローと `dependabot.yml` を検査して指摘がなかった。コミットに付いたチェックの名前は `check (ubuntu-26.04)`、`check (macos-26)`、`e2e (ubuntu-26.04)`、`e2e (ubuntu-26.04-arm)` だった。
+- 実行の開始から全ジョブの終了までは 8 分 24 秒だった。
+- 同じ PR に続けて 2 回 push した（解決方法の追記と close のコミット）。1 回目の push の実行（run 53302278698）は、2 回目の push の実行（run 53302318132）が始まったところで `cancelled` になり、3 つのジョブがすべて取り消された。
+- `main` への push での実行は、マージの後に確かめ、マージ後の追記の課題 PR でここに書く。
+
+### ユーザーの操作
+
+`main` の ruleset（id 27429431）に 4 つの必須のステータスチェックを加えるのは、ユーザーが行う。
+このアプリのセッションからは ruleset を変えられない。
+この PR をマージして 4 つのチェックが付くことを確かめてから加える。
+加えたことは、マージ後の追記の課題 PR でここに書く。
+
+### PR とマージコミット
+
+- PR: https://github.com/Yasushi/ocicompose/pull/81

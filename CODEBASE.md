@@ -110,27 +110,41 @@ E2E テストを `make check` に含めないのは、Docker とネットワー�
 ## CI
 
 CI は GitHub Actions のワークフロー [.github/workflows/ci.yml](.github/workflows/ci.yml) で行う。
-`on` には `workflow_dispatch` だけを書いており、push、プルリクエスト、merge では動かない。
-手動で開始するだけにしたのは、リポジトリが private だった間、ランナーの利用がアカウントの利用枠から引かれたためである。
-リポジトリは 2027-01-01 に public にしたので、標準のランナーは無料で使える。
-プルリクエストと `main` への push で自動で動かすことは、issue 0035 で扱う。
+`main` に向けたプルリクエストと `main` への push で自動で動く。
+0001 で作ったときは、`on` を `workflow_dispatch` だけにしていた。
+リポジトリを public にして標準のランナーを無料で使えるようになったので、0035 で自動で動かすようにした。
 
-### 開始の方法
+### 開始の契機
 
-GitHub の Actions の画面で CI のワークフローとブランチを選んで開始するか、次のコマンドで開始する。
+| 契機 | 検証の対象 |
+|---|---|
+| `main` に向けた PR の作成と push（`pull_request`） | GitHub が作る、PR のブランチと `main` を merge したコミット |
+| `main` への push（`push`） | `main` に入ったコミット |
+| 手動の開始（`workflow_dispatch`） | 選んだブランチの先頭のコミット |
 
-```sh
-gh workflow run ci.yml --ref <ブランチ>
-```
+- `pull_request_target` は使わない。`pull_request` では fork からの PR のトークンは読み取りだけになり、secrets も渡らない。外部の contributor の PR は、リポジトリの Actions の設定で承認するまで動かない。
+- `pull_request` の実行は、検証の対象の merge したコミットにある `ci.yml` で動く。`ci.yml` を変えた PR は、マージする前にその PR の中で確かめられる。
+- `paths` で対象を絞らない。文書だけの PR でも 10 分ほど待つが、CI を飛ばすと必須のステータスチェックが付かず、マージできなくなるためである。
+- PR のないブランチを確かめたいときは、Actions の画面で CI のワークフローとブランチを選ぶか、`gh workflow run ci.yml --ref <ブランチ>` で開始する。`main` が進んでいるときは、先にブランチに `main` を取り込む。入力（`inputs`）はなく、1 回の開始で下の表のジョブをすべて動かす。
 
-検証の対象は、選んだブランチの先頭のコミットであり、`main` に merge した結果ではない。
-`main` が進んでいるときは、先にブランチに `main` を取り込んでから開始する。
-入力（`inputs`）はなく、1 回の開始で下の表のジョブをすべて動かす。
-CI の結果は必須のステータスチェックにしていない。
-開始しない限り結果が付かず、マージできなくなるためである。
+同じ PR に続けて push すると、`concurrency` で前の実行を取り消す。
+rebase して force push するたびに、古いコミットの実行がランナーを使い続けないようにするためである。
+`main` への push と手動の開始は `concurrency` の group を実行ごとに分け、取り消さない。
+続けてマージしても、`main` のコミットごとに結果を残すためである。
+group を同じにすると、`cancel-in-progress` が false でも、待っている実行は後から来た実行に置き換えられて取り消される。
 
-`workflow_dispatch` のワークフローは、`main` にあるものだけが Actions の画面に出る。
-`ci.yml` を変えたブランチでは、`--ref` でそのブランチを指定すると、そのブランチの `ci.yml` で動く。
+### 必須のステータスチェック
+
+`main` の ruleset（id 27429431）で、次の 4 つを必須のステータスチェックにする。
+
+- `check (ubuntu-26.04)`
+- `check (macos-26)`
+- `e2e (ubuntu-26.04)`
+- `e2e (ubuntu-26.04-arm)`
+
+チェックの名前は `ci.yml` のジョブの `name` と matrix の OS から決まる。
+ジョブの名前か matrix の OS を変えるときは、ruleset の必須のステータスチェックも同じときに変える。
+変えないと ruleset が求める名前のチェックが付かず、PR をマージできなくなる。
 
 ### ジョブの構成
 
@@ -162,7 +176,8 @@ public リポジトリでは、標準の GitHub-hosted runners を無料で使�
 
 所要時間は、2026-12-31 に `main` を指定して開始した最初の実行で測った、ジョブの開始から終了までの時間である。
 `jdx/mise-action` のステップは、mise のキャッシュがなかった `check` で 8 秒から 13 秒、`check` が保存したキャッシュから復元した `e2e` で 6 秒から 9 秒だった。
-開始から全ジョブの終了までは 10 分ほどかかる。
+実行の開始から全ジョブの終了までは 10 分ほどかかる。
+4 つのジョブは必須のステータスチェックなので、PR はこの時間を待ってからマージする。
 `e2e` は `check` が両方の OS で終わってから始まるので、遅いほうの `check`（`ubuntu-26.04`）の時間だけ待つ。
 
 ### ランナーとアクションの版
@@ -171,6 +186,7 @@ public リポジトリでは、標準の GitHub-hosted runners を無料で使�
 arm64 の Ubuntu には `-latest` のラベルがなく、`-latest` を使うと amd64 と arm64 で OS と Docker Engine の版がずれるためである。
 2026-12-30 の時点で、`ubuntu-26.04` と `ubuntu-26.04-arm` の Docker Engine はどちらも 29.4.2 である。
 ランナーの版を上げるときは、`ci.yml` の matrix と、上の 2 つの表と、docs/design.md の「テストと CI」と、`release.yml` の `runs-on` を同じ変更で変える。
+`main` の ruleset の必須のステータスチェックの名前も変える（「必須のステータスチェック」）。
 amd64 と arm64 の Ubuntu は、同じ版に揃える。
 
 `actions/checkout` と `jdx/mise-action` は、タグの付け替えで中身が変わらないように、コミットハッシュで固定し、版をコメントで添えている。
@@ -220,7 +236,8 @@ gh workflow run release.yml --ref <ブランチかタグ>
 
 `workflow_dispatch` のワークフローは、`main` にあるものだけが Actions の画面に出る。
 `release.yml` や `.goreleaser.yaml` を変えたときは、公開する前にそのブランチを `--ref` で指定して `snapshot` のジョブで確かめる。
-ブランチでのスナップショットを `ci.yml` のジョブにしなかったのは、リポジトリが private だった間、CI を開始するたびに利用枠を消費したためである。
+0035 で CI を自動で動かすようにしたときも、ブランチでのスナップショットは `ci.yml` のジョブにしなかった。
+`make snapshot` は GoReleaser の changelog の処理を飛ばすので、2027.01.1 で本文が空になった誤りは見つけられなかったためである。
 
 ### 手元での確認
 
@@ -256,9 +273,9 @@ GoReleaser は版によって `.goreleaser.yaml` の解釈が変わりうるの�
 ### リリースの手順
 
 1. `gh api repos/Yasushi/ocicompose/immutable-releases` で `enabled` が true であることを確かめる。false なら、リリースの前に有効にする。設定はリポジトリの Settings の「Releases」にある「Enable release immutability」で切り替わる。
-2. `main` の最新を取り込んだリリース用のブランチを作り、`gh workflow run ci.yml --ref <ブランチ>` で CI を開始する。すべてのジョブが成功したら、`e2e` の 2 つのジョブの `docker version` の出力から Docker Engine の版を読む。
+2. `main` の最新を取り込んだリリース用のブランチを作り、push して `main` に向けた PR を作る。CI が自動で動くので、すべてのジョブが成功したら、`e2e` の 2 つのジョブの `docker version` の出力から Docker Engine の版を読む。
 3. macOS のホストで `make e2e` を実行し、`build` が動くことを確かめる（docs/design.md の「テストと CI」）。
-4. 同じブランチで CHANGELOG.md の `## develop` を `## <バージョン>` に改め、その節に 2 の Docker Engine の版を書く。README.md の Docker の版の記載を 2 の版に改める。これを PR にしてマージする。
+4. 同じブランチで CHANGELOG.md の `## develop` を `## <バージョン>` に改め、その節に 2 の Docker Engine の版を書く。README.md の Docker の版の記載を 2 の版に改める。これを 2 の PR に push し、CI が成功したらマージする。
 5. マージしたコミットに `<バージョン>` のタグを付けて push する。
 6. `gh workflow run release.yml --ref <バージョン>` で公開する。
 7. `gh release verify <バージョン>` で、リリースが immutable であることを確かめる。GitHub Releases に 4 種類のアーカイブと `checksums.txt` があることと、`mise use github:Yasushi/ocicompose@<バージョン>` でインストールした `ocicompose version` がバージョンと一致することを確かめる。
@@ -279,8 +296,8 @@ Dependabot の設定は [.github/dependabot.yml](.github/dependabot.yml) に置�
 `gomod`（`go.mod` の依存）と `github-actions`（`.github/workflows/` のアクション）を週 1 回確かめ、それぞれの更新を `groups` で 1 つの PR にまとめる。
 どちらも `cooldown.default-days` を 7 にし、公開されてから 7 日たった版だけを取り込む。
 乗っ取られた版や壊れた版は、多くが数日で取り下げられるためである。
-Dependabot の PR でも CI は自動で動かないので、PR のブランチを指定して手動で開始して確かめる。
-PR をまとめるのは、開始の回数を抑えるためである。
+Dependabot の PR でも CI は自動で動く。
+PR をまとめるのは、PR の数を抑えて、CI の実行とレビューを 1 回で済ませるためである。
 `mise.toml` の版は対象にしない。
 golangci-lint、arbitre、shellcheck の版は「開発ツールの導入」と「静的解析と整形」の手順で、goreleaser の版は「リリース」の手順で上げる。
 
@@ -367,7 +384,7 @@ Go のファイルと Makefile はタブでインデントし、それ以外は�
 | `docs/` | 設計書（`design.md`）と利用者向けの文書（`background.md`、`compose.md`、`runner.md`、`run.md`） |
 | `.github/ISSUE_TEMPLATE/` | GitHub の issue forms。不具合の報告と機能の要望のフォーム |
 | `tools/checkdist/` | リリースの成果物の検査。`make snapshot` と `release.yml` の `snapshot` のジョブが、`dist/` を引数にして `go run` で実行する。検査の内容は「リリース」の「手元での確認」に書いている |
-| `.github/workflows/` | GitHub Actions のワークフロー。手動で開始する CI の `ci.yml` と、手動で開始するリリースの `release.yml` を置く |
+| `.github/workflows/` | GitHub Actions のワークフロー。プルリクエストと `main` への push で動く CI の `ci.yml` と、手動で開始するリリースの `release.yml` を置く |
 | `.github/dependabot.yml` | Dependabot の設定 |
 | `issues/` | issue の Markdown ファイル。運用は issues-workflow-pr スキルに従う |
 

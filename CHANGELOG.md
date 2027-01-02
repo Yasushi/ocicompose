@@ -11,6 +11,8 @@
 
 ## develop
 
+- UPDATE
+  - CI を `main` に向けたプルリクエストと `main` への push で自動で動かすようにした。これまでは手動で開始したときだけ動いていた。同じプルリクエストに続けて push したときは前の実行を取り消す。手動での開始もこれまでどおりできる
 - FIX
   - GitHub Releases のリリースノートに CHANGELOG.md のそのバージョンの節が入るようにした。2027.01.1 は本文が空のまま公開していた。`.goreleaser.yaml` の `changelog.disable` を true にしていたため、GoReleaser が `--release-notes` のファイルを読まなかった。リリースのワークフローは、公開したあとに本文が CHANGELOG.md の節と一致するかを確かめる
 

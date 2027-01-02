@@ -22,7 +22,7 @@ jobs:
   snapshot:
     if: github.ref_type == 'branch'
     runs-on: ubuntu-26.04
-    # 止まらなくなったジョブが既定の 6 時間まで利用枠を消費するのを防ぐ。
+    # 止まらなくなったジョブが、ランナーを既定の 6 時間使い続けないようにする。
     timeout-minutes: 15
     permissions:
       contents: read

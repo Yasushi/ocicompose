@@ -985,7 +985,7 @@ packslip への対応は、GitHub Releases での配布ができてから追加�
 ├── .github/
 │   ├── ISSUE_TEMPLATE/   issue のフォーム（不具合の報告、機能の要望）
 │   ├── workflows/
-│   │   ├── ci.yml        手動で開始する CI
+│   │   ├── ci.yml        プルリクエストと main への push で動く CI
 │   │   └── release.yml   手動で開始するリリース
 │   └── dependabot.yml    Dependabot の設定
 ├── .editorconfig
@@ -1016,13 +1016,13 @@ packslip への対応は、GitHub Releases での配布ができてから追加�
 | SECURITY.md | 安全性を保証しない範囲（「権限と安全性」の節の内容）と、不具合の報告先 |
 | CHANGELOG.md | リリースごとの変更点。各変更を UPDATE（後方互換がある変更）、ADD（後方互換がある追加）、CHANGE（後方互換のない変更）、FIX（バグ修正）のどれかに分類し、リリース前の変更は `## develop` の見出しの下に書く |
 | .github/ISSUE_TEMPLATE | 不具合の報告（`ocicompose info` の出力を貼る「環境」、実行した `ocicompose build` のコマンド、統合イメージの起動のコマンド、compose.yml、起きたこと、期待した動作、ログの欄）と機能の要望のフォーム。`config.yml` で白紙の issue を許し、脆弱性は非公開の脆弱性報告に案内する |
-| .github/workflows/ci.yml | 手動で開始する CI（「テストと CI」を参照） |
+| .github/workflows/ci.yml | プルリクエストと `main` への push で動く CI（「テストと CI」を参照） |
 | .github/workflows/release.yml | 手動で開始するリリース（「リリース成果物」を参照） |
 | .github/dependabot.yml | Dependabot の設定 |
 
 依存ライブラリの更新は Dependabot で追う。
 `go.mod` の依存と GitHub Actions のアクションを週 1 回確かめ、それぞれの更新を 1 つの PR にまとめる。
-Dependabot の PR でも CI は自動で動かないので、PR ごとに手動で開始して確かめる。
+Dependabot の PR でも CI は自動で動く。
 公開された直後の版を取り込まないように、`cooldown` で 7 日待つ。
 
 ## テストと CI
@@ -1041,10 +1041,7 @@ macOS 上で確かめる対象は `build` の動作（イメージの取得、�
 
 静的解析には、Go のコードに golangci-lint を、GitHub Actions のワークフローと dependabot.yml に arbitre を使う。
 
-CI は GitHub Actions のワークフロー（`.github/workflows/ci.yml`）で、手動で開始したときだけ動かす。
-push、プルリクエスト、merge では自動で動かさない。
-リポジトリが private だった間、ランナーの利用がアカウントの利用枠から引かれたので、確かめたいときだけ消費するために手動にした。
-2027-01-01 に public にしてからは標準のランナーを無料で使えるので、自動で動かすことを issue 0035 で扱う。
-1 回の開始で、`ubuntu-26.04` と `macos-26` での `make check` と `make build` を行い、それが成功したら `ubuntu-26.04` と `ubuntu-26.04-arm` での `make e2e` を行う。
-CI の結果は必須のステータスチェックにしない。
-開始しない限り結果が付かず、マージできなくなるためである。
+CI は GitHub Actions のワークフロー（`.github/workflows/ci.yml`）で、`main` に向けたプルリクエストと `main` への push で自動で動かす。
+PR のないブランチは手動で開始して確かめられる。
+1 回の実行で、`ubuntu-26.04` と `macos-26` での `make check` と `make build` を行い、それが成功したら `ubuntu-26.04` と `ubuntu-26.04-arm` での `make e2e` を行う。
+4 つのジョブの結果は、`main` の必須のステータスチェックにする。
