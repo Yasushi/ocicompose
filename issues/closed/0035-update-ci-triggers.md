@@ -149,15 +149,17 @@ ruleset の変更はユーザーが行う。
 - 実装 PR の最初の push（2027-01-02）で、`pull_request` の実行（run 53300994507）が手で開始せずに動き、4 つのジョブがすべて成功した。`check` の `make lint` で、arbitre がワークフローと `dependabot.yml` を検査して指摘がなかった。コミットに付いたチェックの名前は `check (ubuntu-26.04)`、`check (macos-26)`、`e2e (ubuntu-26.04)`、`e2e (ubuntu-26.04-arm)` だった。
 - 実行の開始から全ジョブの終了までは 8 分 24 秒だった。
 - 同じ PR に続けて 2 回 push した（解決方法の追記と close のコミット）。1 回目の push の実行（run 53302278698）は、2 回目の push の実行（run 53302318132）が始まったところで `cancelled` になり、3 つのジョブがすべて取り消された。
-- `main` への push での実行は、マージの後に確かめ、マージ後の追記の課題 PR でここに書く。
+- マージした `c60bc97` の `main` への push で、`push` の実行（run 53304117637）が動き、4 つのジョブがすべて成功した（2027-01-02、開始から終了まで 8 分 25 秒）。
 
 ### ユーザーの操作
 
 `main` の ruleset（id 27429431）に 4 つの必須のステータスチェックを加えるのは、ユーザーが行う。
 このアプリのセッションからは ruleset を変えられない。
-この PR をマージして 4 つのチェックが付くことを確かめてから加える。
-加えたことは、マージ後の追記の課題 PR でここに書く。
+ユーザーは実装 PR のマージの後（2027-01-02）に、ruleset に「Require status checks to pass」の規則を加えた。
+`gh api repos/Yasushi/ocicompose/rulesets/27429431` で、`required_status_checks` に `check (macos-26)`、`check (ubuntu-26.04)`、`e2e (ubuntu-26.04)`、`e2e (ubuntu-26.04-arm)` の 4 つがあり、どれも GitHub Actions（`integration_id` 15368）のチェックであることを確かめた。
+`strict_required_status_checks_policy` は false で、マージの前に PR のブランチを `main` に追いつかせることは求めない。
 
 ### PR とマージコミット
 
 - PR: https://github.com/Yasushi/ocicompose/pull/81
+- マージコミット: `c60bc97` (`0035 CI をプルリクエストと main への push で自動で動かす (#81)`)
