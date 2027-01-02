@@ -51,10 +51,13 @@ jobs:
         with:
           # 後のステップがトークンを使えないように、git の設定にトークンを残さない。
           persist-credentials: false
-      # mise.toml の版の go と golangci-lint を導入する。CI 専用に版を書かない。
+      # mise.toml の版の go、golangci-lint、govulncheck などを導入する。CI 専用に版を書かない。
       - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
       - run: make check
       - run: make build
+      # 依存ライブラリの既知の脆弱性を検査する。make vuln は Linux と macOS の両方の GOOS で解析する。
+      # 脆弱性のデータベースに後から加わった報告でも失敗するので、ビルドの結果を先に残すように最後に置く。
+      - run: make vuln
 
   # 手元の Docker Engine で E2E テストを行う。
   # macOS では実行しない。理由は docs/design.md の「テストと CI」に書いている。

@@ -10,3 +10,6 @@ arbitre = "3.2.0"
 shellcheck = "0.12.0"
 # リリースの成果物のビルドと公開に使う。.goreleaser.yaml の解釈が版ごとに変わりうるので、パッチまで固定する。
 goreleaser = "2.20.7"
+# 依存ライブラリの既知の脆弱性の検査に使う（make vuln）。版によって報告の形式や解析が変わりうるので、パッチまで固定する。
+# 公式の配布物がないので、mise の go バックエンドで `go install` する。mise はこのファイルの go を先に導入し、その go でビルドする。
+"go:golang.org/x/vuln/cmd/govulncheck" = "1.11.0"

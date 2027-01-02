@@ -1040,8 +1040,10 @@ GitHub Actions の Apple Silicon の macOS ランナーは入れ子の仮想化�
 macOS 上で確かめる対象は `build` の動作（イメージの取得、平坦化、`--load`）であり、コンテナ内の動作は Linux の E2E テストと変わらない。
 
 静的解析には、Go のコードに golangci-lint を、GitHub Actions のワークフローと dependabot.yml に arbitre を使う。
+依存ライブラリの既知の脆弱性は govulncheck で検査し、CI とリリースの公開の前に実行する。
+コードから脆弱なシンボルに到達する報告があれば CI は失敗し、リリースは公開しない。
 
 CI は GitHub Actions のワークフロー（`.github/workflows/ci.yml`）で、`main` に向けたプルリクエストと `main` への push で自動で動かす。
 PR のないブランチは手動で開始して確かめられる。
-1 回の実行で、`ubuntu-26.04` と `macos-26` での `make check` と `make build` を行い、それが成功したら `ubuntu-26.04` と `ubuntu-26.04-arm` での `make e2e` を行う。
+1 回の実行で、`ubuntu-26.04` と `macos-26` での `make check`、`make build`、`make vuln` を行い、それが成功したら `ubuntu-26.04` と `ubuntu-26.04-arm` での `make e2e` を行う。
 4 つのジョブの結果は、`main` の必須のステータスチェックにする。

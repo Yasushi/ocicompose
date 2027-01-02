@@ -1,6 +1,6 @@
 # ocicompose のビルドタスク。
 #
-# ツール（go、golangci-lint、arbitre、shellcheck、goreleaser）は mise.toml で版を固定している。
+# ツール（go、golangci-lint、arbitre、shellcheck、goreleaser、govulncheck）は mise.toml で版を固定している。
 # mise を有効にしたシェル（mise activate）か、`mise exec -- make <target>` で実行する。
 #
 # ビルドの順序は docs/design.md の「リリース成果物」に従う。
@@ -30,7 +30,7 @@ GO_SOURCES := go.mod go.sum $(shell find . -name '*.go')
 
 INIT_BINARIES := $(addprefix $(EMBED_DIR)/ocicompose-init-linux-,$(INIT_ARCHS))
 
-.PHONY: all build init test e2e lint fmt vet check snapshot clean
+.PHONY: all build init test e2e lint fmt vet vuln check snapshot clean
 
 # all: vet、lint、テスト、ビルドをすべて行う
 all: check build
@@ -68,6 +68,14 @@ fmt:
 # vet: go vet を実行する
 vet:
 	go vet ./...
+
+# vuln: govulncheck で、依存ライブラリの既知の脆弱性にコードが到達するかを検査する
+# OS ごとにビルドするファイルが違い、解析の対象が変わるので、リリースの成果物の OS（.goreleaser.yaml の goos）ごとに GOOS を変えて解析する。
+# 脆弱なシンボルに到達する呼び出しがあると 0 以外で終わる。報告を除外する仕組みは設けない（理由は CODEBASE.md の「脆弱性の検査」）。
+# 脆弱性のデータベース（vuln.go.dev）に接続するので、ネットワークのない環境でも動く check には含めない。
+vuln:
+	GOOS=linux govulncheck ./...
+	GOOS=darwin govulncheck ./...
 
 # check: vet、lint、テストをまとめて行う
 check: vet lint test
