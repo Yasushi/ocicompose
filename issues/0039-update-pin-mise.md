@@ -6,11 +6,11 @@
 - Model: Claude
 - Branch: feature/update-pin-mise
 - Polished: 2027-01-01
-- Refreshed: {YYYY-MM-DD}
+- Refreshed: 2027-01-02
 
 ## 関連 issue
 
-- `0035`（open）、`0036`（open）、`0037`（open）、`0038`（open）: どれも `ci.yml` か `release.yml` を変える。この issue は `jdx/mise-action` のステップの入力を変えるので、先にマージしたほうにもう片方を合わせる。
+- `0035`（完了 2027-01-02）、`0036`（open）、`0037`（open）、`0038`（open）: どれも `ci.yml` か `release.yml` を変える。この issue は `jdx/mise-action` のステップの入力を変えるので、先にマージしたほうにもう片方を合わせる。
 
 ## 目的
 
